@@ -172,4 +172,4 @@ Caracal runs everywhere from desktop `AVX-512` / `AVX2` down to baseline `ARMv8.
 
 ## License
 
-BSD-3-Clause — Copyright (c) 2026 Christopher A. Taylor. See [License.md](License.md).
+BSD-3-Clause — Copyright (c) 2026 Christopher A. Taylor. See **[License.md](License.md)** and **[PATENTS.md](PATENTS.md)** (irrevocable patent grant & non-assertion pledge).
