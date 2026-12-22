@@ -1,8 +1,6 @@
 # <img src="docs/logo.svg" alt="Caracal logo" width="64" height="64" align="absmiddle">&nbsp; Caracal — Soft-Decision, Zero-Corner 3D Fiducial Markers
 
 > **Preview Status (`0.1.0-alpha`):** Early research preview — APIs and print dictionaries are **not frozen yet** and will evolve before `1.0`. See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for optical, SIMD, and null-clutter benchmarks.
-- **Multi-scale drone landing pad shootout (`30 m -> 5 cm`, wind drift, defocus & `140k` `H0` clutter):** [docs/DRONE_LANDING_SHOOTOUT.md](docs/DRONE_LANDING_SHOOTOUT.md)
-  Compares single-code `M1`/`M3` (`99.9%` `1080p` descent, `100%` close-wind & defocus, `< 2 ms` `p50`, `0 / 140k` `H0`) against nested `FAR` / external multi-tag (`US 9,791,865 B2` arrangements), AprilTag 3 `Custom48h12`, and nested QR.
 
 Classic fiducial markers like AprilTag and ArUco work well at medium range, straight on, when all four outer corners are cleanly visible. Push them into real robotics and drone flight — `80°` grazing approach angles, heavy motion blur, specular glare, or hovering inches off the ground where the outer border crops out of frame — and hard-threshold quad detectors drop lock right when you need pose most.
 
@@ -155,6 +153,8 @@ int main(void) {
 ```
 
 - **Detailed measurements & `0.x` roadmap:** [docs/BENCHMARKS.md](docs/BENCHMARKS.md)
+- **Multi-scale drone landing pad shootout (`30 m -> 5 cm`, wind drift, defocus & `140k` `H0` clutter):** [docs/DRONE_LANDING_SHOOTOUT.md](docs/DRONE_LANDING_SHOOTOUT.md)
+  Compares single-code `M1`/`M3` (`99.9%` `1080p` descent, `100%` close-wind & defocus, `< 2 ms` `p50`, `0 / 140k` `H0`) against nested `FAR` / external multi-tag (`US 9,791,865 B2` arrangements), AprilTag 3 `Custom48h12`, and nested QR.
 - **Blender 4.3 Cycles scene & live-HUD scripts:** [tools/blender_showcase/](tools/blender_showcase/README.md)
 
 ### Mobile, Edge & WebAssembly (ARM64 NEON, WASM SIMD128, Optional Multiscale)
