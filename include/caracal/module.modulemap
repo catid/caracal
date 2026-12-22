@@ -1,0 +1,4 @@
+module Caracal {
+    header "caracal.h"
+    export *
+}

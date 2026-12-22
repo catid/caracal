@@ -66,12 +66,12 @@ Instead of relying on a single binary threshold and four outer quad corners, Car
 
 ---
 
-### 5. Research Preview: Polarity-Invariant Direct Part Marking (`D₄ × {±1}`)
+### 5. Mirror- & Polarity-Aware Direct Part Marking (`D₄ × {±1}`)
 
 ![Laser-etched polarity-inverted Caracal marker on dark-anodized brushed aerospace aluminum under raking specular glare](docs/images/04_caracal_dpm_brushed_metal_glare.png)
 
 - **Visual design:** Contrast-inverted laser-etched or dot-peened marker on brushed aluminum where raking glare flips dark marks brighter than the metal surface.
-- **Why it looks this way:** Our `D₄ × {±1}` signed orbit codebook (`3,664` unique IDs at `d = 24` across all `16` rotation, mirror, and polarity states) makes normal, mirrored, and contrast-inverted reads algebraically unambiguous (`600 / 600` on globally inverted brushed metal, `0` wrong IDs).
+- **Why it looks this way:** `CARACAL_FAR` and `CARACAL_GRID` use a `D₄ × {±1}` signed-orbit codebook (`3,664` IDs `0..3663` at exact `d = 24` across all `16` rotation, mirror, and polarity states). By default (`CARACAL_FLAG_NONE`), mirrored reflections and contrast-inverted prints are strictly rejected with `0` wrong IDs; enabling `CARACAL_FLAG_ALLOW_MIRRORED` or `CARACAL_FLAG_ALLOW_INVERTED` auto-detects mirrored (`det.mirrored == 1`, right-handed `det(R) = +1`, zero caller buffer copy) and contrast-inverted (`det.inverted == 1`) markers across all three profiles.
 
 ---
 
@@ -92,7 +92,7 @@ Instead of relying on a single binary threshold and four outer quad corners, Car
 | **`CARACAL_GRID`** | `8×8` hybrid (`11×11`, `49` `X`-saddles) | `d = 24` coarse + unique `4×4` interior window | Continuous far-to-near tracking & zero-corner occlusion |
 | **`CARACAL_ARRAY16`** | Frameless `16×16` (`225` `X`-saddles) | Unique `4×4` window, `1.0 ms` VGA | Close-up borderless hover & workbench tracking |
 | **`erasure_mask`** | Known center hole (`≤ 4×4` cells) | `d = 12` residual (`180/180` even at `82°`) | Branded docks, fasteners, optical ports, charging pads |
-| **DPM (`D₄ × {±1}`)** *(preview)* | Polarity & mirror-invariant `8×8` | `3,664` IDs, `d = 24` across all `16` states | Etched metal, backlit glass, mirrors, harsh glare |
+| **`ALLOW_MIRRORED` / `ALLOW_INVERTED`** | `D₄ × {±1}` orbit code (`0..3663`) + saddle chirality | `d = 24` across all `16` states (`0` mirror/invert aliases) | Etched metal DPM, backlit glass, mirrors, selfie cameras |
 | **Fisheye / Curved** *(preview)* | Local `X`-saddle lattice | `80.3%` outer `170°` corners, `360/360` `40°` pipes | Multi-camera fisheye calibration & cylindrical robotics |
 
 ---
@@ -154,6 +154,12 @@ int main(void) {
 
 - **Detailed measurements & `0.x` roadmap:** [docs/BENCHMARKS.md](docs/BENCHMARKS.md)
 - **Blender 4.3 Cycles scene & live-HUD scripts:** [tools/blender_showcase/](tools/blender_showcase/README.md)
+
+### Mobile & Edge Builds (iOS / SwiftPM, Android `16 KiB`, Raspberry Pi)
+
+- **Swift Package Manager / Xcode (`iOS 14+`, `macOS 11+`, `visionOS 1+`):** Add the repository directly via [`Package.swift`](Package.swift) (`import Caracal`, zero custom compiler flags), or build a universal iOS + Simulator `Caracal.xcframework` on macOS via `./scripts/build_ios_xcframework.sh`.
+- **Android NDK (`arm64-v8a`, `armeabi-v7a`, `x86_64` with `16 KiB` ELF `PT_LOAD` alignment):** Run `./scripts/build_android.sh` with `ANDROID_NDK_HOME` set.
+- **Raspberry Pi (`64-bit aarch64` baseline `ARMv8.0-A` NEON & `32-bit armhf`):** Standard CMake (`cmake -B build -DCMAKE_BUILD_TYPE=Release`); pass the camera Y-plane row pitch (`CVPixelBufferGetBytesPerRowOfPlane` / Android `Image.Plane.getRowStride()`) directly as `stride` to `caracal_detect()` for zero-copy grayscale scanning.
 
 ## Full Showcase Contact Sheet
 

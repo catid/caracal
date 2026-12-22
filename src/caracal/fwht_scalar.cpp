@@ -1,24 +1,47 @@
 #include "fwht.hpp"
+#include <cstdlib>
 namespace caracal {
-caracal_score_t fwht_scalar(int16_t *t, const int8_t *y) {
-  if (y)
-    seed(t, y);
+namespace {
+inline void fwht4096_scalar_raw(int16_t *t) {
   for (int d = 1; d < 4096; d *= 4)
     for (int j = 0; j < 4096; j += 4 * d)
       for (int i = j; i < j + d; i++) {
         int a = t[i] + t[i + d], b = t[i] - t[i + d];
         int c = t[i + 2 * d] + t[i + 3 * d], e = t[i + 2 * d] - t[i + 3 * d];
-        t[i] = a + c;
-        t[i + d] = b + e;
-        t[i + 2 * d] = a - c;
-        t[i + 3 * d] = b - e;
+        t[i] = int16_t(a + c);
+        t[i + d] = int16_t(b + e);
+        t[i + 2 * d] = int16_t(a - c);
+        t[i + 3 * d] = int16_t(b - e);
       }
-  caracal_score_t r{-1, -32768, -32768};
-  for (int i = 0; i < 4096; i++)
-    if (t[i] > r.best)
-      r = {i, t[i], r.best};
-    else if (t[i] > r.next)
-      r.next = t[i];
-  return r;
+}
+} // namespace
+
+caracal_score_t fwht_scalar(int16_t *t, const int8_t *y) {
+  if (y == kRawTransformTag) {
+    fwht4096_scalar_raw(t);
+    return {0, 0, 0, 0, 0, 0};
+  }
+  if (!y) {
+    fwht4096_scalar_raw(t);
+    caracal_score_t r{-1, -32768, -32768, 0, 0, 0};
+    for (int i = 0; i < 4096; i++)
+      if (t[i] > r.best)
+        r = {i, t[i], r.best, 0, 0, 0};
+      else if (t[i] > r.next)
+        r.next = t[i];
+    return r;
+  }
+  int best = -1, next = -1, win_id = -1, win_st = 0;
+  for (int q = 0; q < 8; ++q) {
+    seedD4Coset(t, y, q);
+    fwht4096_scalar_raw(t);
+    for (int i = 0; i < 4096; ++i) {
+      int sc = std::abs(int(t[i]));
+      if (sc > next || sc == best)
+        updateD4Top(sc, i, q, t[i], best, next, win_id, win_st);
+    }
+  }
+  return {win_id, best, next, win_st & 3, uint8_t((win_st >> 2) & 1),
+          uint8_t((win_st >> 3) & 1)};
 }
 } // namespace caracal

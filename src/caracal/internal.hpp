@@ -1,5 +1,11 @@
 #pragma once
 #include "caracal/caracal.h"
+#if defined(__GNUC__) || defined(__clang__)
+#define CARACAL_EXPORT extern "C" __attribute__((visibility("default")))
+#else
+#define CARACAL_EXPORT extern "C"
+#endif
+#include "d4_codebook.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -32,6 +38,7 @@ struct H {
     return {(a * x + b * y + c) * z, (d * x + e * y + f) * z};
   }
   H turn() const { return {b, -a, c, e, -d, f, h, -g}; }
+  H flipX() const { return {-a, b, c, -d, e, f, -g, h}; }
   H scale(double k) const {
     return {a * k, b * k, c, d * k, e * k, f, g * k, h * k};
   }
@@ -60,21 +67,35 @@ inline H fromQuad(Quad q, double r) {
 struct Image {
   const uint8_t *data;
   int w, h, stride;
-  int at(int x, int y) const { return data[ptrdiff_t(y) * stride + x]; }
+  bool hflip = false;
+  bool invert = false;
+  int at(int x, int y) const {
+    if (!hflip && !invert) [[likely]]
+      return data[ptrdiff_t(y) * stride + x];
+    int rx = hflip ? (w - 1 - x) : x;
+    int v = data[ptrdiff_t(y) * stride + rx];
+    return invert ? min(245, 255 - v) : v;
+  }
   double operator()(P p) const {
     if (!(p.x >= 0 && p.x < w - 1 && p.y >= 0 && p.y < h - 1))
       return -1;
     int x = int(p.x), y = int(p.y);
-    auto a = data + ptrdiff_t(y) * stride + x;
     double u = p.x - x, v = p.y - y;
-    return (a[0] + u * (a[1] - a[0])) * (1 - v) +
-           v * (a[stride] + u * (a[stride + 1] - a[stride]));
+    if (!hflip && !invert) [[likely]] {
+      auto a = data + ptrdiff_t(y) * stride + x;
+      return (a[0] + u * (a[1] - a[0])) * (1 - v) +
+             v * (a[stride] + u * (a[stride + 1] - a[stride]));
+    }
+    double a00 = at(x, y), a10 = at(x + 1, y);
+    double a01 = at(x, y + 1), a11 = at(x + 1, y + 1);
+    return (a00 + u * (a10 - a00)) * (1 - v) + v * (a01 + u * (a11 - a01));
   }
 };
 struct Layout {
   bool grid, sheet;
   double width, edge;
   U mask = 0;
+  uint32_t flags = 0;
   bool linear = false;
   int cells() const { return sheet ? 16 : 8; }
   bool valid() const {
@@ -89,11 +110,19 @@ inline Layout layout(caracal_profile_t p, double w) {
 }
 extern const U generator[3][12];
 extern const array<array<uint16_t, 64>, 3> columns;
+extern const array<array<uint16_t, 64>, 2> gridFineColumns;
+extern const array<array<U, 8>, 2> gridFineCosetWords;
+
+inline int maxIdCount(caracal_profile_t p) {
+  return p == CARACAL_ARRAY16 ? 4096 : kD4OrbitCount;
+}
 U word(int id, int plane = 0);
 int micro(int id, int x, int y, bool sheet = false);
 caracal_score_t transform(int16_t *scores, caracal_backend_t b = CARACAL_AUTO);
+void transformRaw(int16_t *scores, caracal_backend_t b = CARACAL_AUTO);
 inline int sign(U a, int i) { return (a >> i & 1) ? -1 : 1; }
 inline int slot(int p) { return p < 4 ? p : p ^ 3; }
+
 // ARRAY16 repeats a 4x4 restriction of the linear generator. Independent
 // affine offsets break the resulting translation symmetry of the payload.
 constexpr U offsets[4][4] = {{0x4ea5bcec114795f2, 0x54266fec691dc881,
@@ -105,18 +134,52 @@ constexpr U offsets[4][4] = {{0x4ea5bcec114795f2, 0x54266fec691dc881,
                              {0xeebd0dab468ee2d7, 0x8e303455ae04802c,
                               0x48e4c811413dc14e, 0x30c4017d8989f20a}};
 inline int column(bool sheet, int plane, int i) {
-  return columns[plane][sheet ? ((i & 3) + ((i >> 1) & 24)) : i];
+  if (sheet)
+    return columns[plane][(i & 3) + ((i >> 1) & 24)];
+  return plane == 0 ? kD4Col[i] : gridFineColumns[plane - 1][i];
+}
+inline int cosetPhase(int q, int plane, int i) {
+  if (plane == 3)
+    return sign(syncMask, i);
+  if (plane == 0)
+    return sign(kD4Coset[q], i);
+  return sign(gridFineCosetWords[plane - 1][q], i);
 }
 inline int phase(bool sheet, int plane, int i) {
   if (sheet)
     return sign(offsets[plane][i / 64], i % 64);
-  return sign(plane == 3 ? syncMask : plane ? 0 : 0xe7c61ad554a79c18ULL, i);
+  return cosetPhase(0, plane, i);
 }
 inline int symbol(bool sheet, int id, int plane, int i) {
-  int s = phase(sheet, plane, i);
-  return plane < 3 && (popcount(unsigned(id & column(sheet, plane, i))) & 1)
-             ? -s
-             : s;
+  if (sheet) {
+    int s = sign(offsets[plane][i / 64], i % 64);
+    return plane < 3 && (popcount(unsigned(id & column(true, plane, i))) & 1)
+               ? -s
+               : s;
+  }
+  if (plane == 3)
+    return sign(syncMask, i);
+  if (plane == 0)
+    return sign(kD4Words[id], i);
+  unsigned u15 = kD4IdU15[id];
+  int q = int(u15 >> 12);
+  unsigned u12 = u15 & 4095u;
+  int s = cosetPhase(q, plane, i);
+  return (popcount(u12 & unsigned(gridFineColumns[plane - 1][i])) & 1) ? -s : s;
+}
+inline int rotCell8(int i) { return (i % 8) * 8 + 7 - (i / 8); }
+inline U rotMask8(U m) {
+  U v = 0;
+  for (; m; m &= m - 1)
+    v |= (U(1) << rotCell8(countr_zero(m)));
+  return v;
+}
+inline U mirrorMask8(U m) {
+  U v = 0;
+  for (int i = 0; i < 64; ++i)
+    if (m & (U(1) << i))
+      v |= (U(1) << (i - (i % 8) + 7 - (i % 8)));
+  return v;
 }
 struct Levels {
   double black, white, range, shade = 255;
@@ -128,6 +191,8 @@ struct Hit {
   double bits = -100, margin = 0;
   int count = 0;
   P mesh[225]{};
+  uint8_t mirrored = 0, inverted = 0;
+  bool payload_inverted_only = false;
 };
 inline double logEvidence(double x) {
   return 1 - log1p(exp(-2 * x)) / numbers::ln2;
@@ -184,7 +249,7 @@ inline bool fitH(Normal<8> &eq, H &h) {
 int saddleCount(Image im);
 int linearDetect(const caracal_config_t *, caracal_workspace_t, Image,
                  caracal_detection_t *);
-int latticeBases(Image im, H *bases); // caller supplies 24 homographies
+int latticeBases(Image im, H *bases);
 Hit scoreWindow(Image im, H h);
 Hit mesh(Image im, Layout l, const caracal_detection_t *known = nullptr,
          int count = 0);

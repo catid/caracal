@@ -1,4 +1,10 @@
+#include "fwht.hpp"
 #include "internal.hpp"
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#elif defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 namespace caracal {
 Levels measure(Image im, Layout l, H h) {
   // 5th/95th percentiles over the tile and measured guard strips. The
@@ -72,13 +78,53 @@ struct Scene {
     // Fused extrema and saturation density. Saturated tiles can connect two
     // fragments across a highlight, but never contribute contour samples.
     if (!pass)
-      for (int y = 0; y < ny; y++)
-        for (int x = 0; x < nx; x++) {
-          auto p = im.data + 4 * (ptrdiff_t(y) * im.stride + x);
+      for (int y = 0; y < ny; y++) {
+        int x = 0;
+#if defined(__aarch64__)
+        if (!im.hflip && !im.invert) {
+          const uint8_t *r0 = im.data + ptrdiff_t(4 * y) * im.stride;
+          const uint8_t *r1 = r0 + im.stride;
+          const uint8_t *r2 = r1 + im.stride;
+          const uint8_t *r3 = r2 + im.stride;
+          const uint8x16_t v246 = vdupq_n_u8(246);
+          const uint8x16_t vz = vdupq_n_u8(0);
+          for (; x + 4 <= nx; x += 4) {
+            uint8x16_t v0 = vld1q_u8(r0 + 4 * x);
+            uint8x16_t v1 = vld1q_u8(r1 + 4 * x);
+            uint8x16_t v2 = vld1q_u8(r2 + 4 * x);
+            uint8x16_t v3 = vld1q_u8(r3 + 4 * x);
+            uint8x16_t mn = vminq_u8(vminq_u8(v0, v1), vminq_u8(v2, v3));
+            uint8x16_t mx = vmaxq_u8(vmaxq_u8(v0, v1), vmaxq_u8(v2, v3));
+            uint8x8_t mn2 = vpmin_u8(vget_low_u8(mn), vget_high_u8(mn));
+            uint8x8_t mn4 = vpmin_u8(mn2, mn2);
+            uint8x8_t mx2 = vpmax_u8(vget_low_u8(mx), vget_high_u8(mx));
+            uint8x8_t mx4 = vpmax_u8(mx2, mx2);
+
+            uint8x16_t s = vsubq_u8(vsubq_u8(vz, vcgeq_u8(v0, v246)), vcgeq_u8(v1, v246));
+            s = vsubq_u8(vsubq_u8(s, vcgeq_u8(v2, v246)), vcgeq_u8(v3, v246));
+            uint32x4_t sat4 = vpaddlq_u16(vpaddlq_u8(s));
+
+            uint32_t lo_pack = vget_lane_u32(vreinterpret_u32_u8(mn4), 0);
+            uint32_t hi_pack = vget_lane_u32(vreinterpret_u32_u8(mx4), 0);
+            uint32_t sats[4];
+            vst1q_u32(sats, sat4);
+            for (int k = 0; k < 4; ++k) {
+              auto &a = t[y * nx + x + k];
+              a.low = uint8_t((lo_pack >> (8 * k)) & 0xFFu);
+              a.high = uint8_t((hi_pack >> (8 * k)) & 0xFFu);
+              a.head = -1;
+              a.parent = -1;
+              a.count = 1;
+              a.energy = sats[k] >= 7 ? -1 : 0;
+            }
+          }
+        }
+#endif
+        for (; x < nx; x++) {
           int lo = 255, hi = 0, sat = 0;
-          for (int j = 0; j < 4; j++, p += im.stride)
+          for (int j = 0; j < 4; j++)
             for (int k = 0; k < 4; k++) {
-              int v = p[k];
+              int v = im.at(4 * x + k, 4 * y + j);
               sat += v >= 246;
               lo = min(lo, v);
               hi = max(hi, v);
@@ -91,6 +137,7 @@ struct Scene {
           a.count = 1;
           a.energy = sat >= 7 ? -1 : 0;
         }
+      }
     else
       for (int i = 0; i < nx * ny; i++) {
         auto &a = t[i];
@@ -147,6 +194,23 @@ struct Scene {
       int th = pass == 3   ? 32
                : pass == 1 ? 116
                            : (pass == 2 ? 92 : (hi >= 170 ? 48 : 14));
+#if defined(__aarch64__)
+      if (!im.hflip && !im.invert && x >= 2 && x + 6 <= im.w && y >= 2 && y + 6 <= im.h) {
+        const uint8_t *r0 = im.data + ptrdiff_t(y) * im.stride + x;
+        uint32x4_t rows4 = vdupq_n_u32(0);
+        uint32_t w0, w1, w2, w3;
+        memcpy(&w0, r0, 4);
+        memcpy(&w1, r0 + im.stride, 4);
+        memcpy(&w2, r0 + 2 * im.stride, 4);
+        memcpy(&w3, r0 + 3 * im.stride, 4);
+        rows4 = vsetq_lane_u32(w0, rows4, 0);
+        rows4 = vsetq_lane_u32(w1, rows4, 1);
+        rows4 = vsetq_lane_u32(w2, rows4, 2);
+        rows4 = vsetq_lane_u32(w3, rows4, 3);
+        if (vminvq_u8(vreinterpretq_u8_u32(rows4)) >= uint8_t(th))
+          continue;
+      }
+#endif
       for (int j = y; j < y + 4; j++)
         for (int k = x; k < x + 4; k++) {
           int z = im.at(k, j);
@@ -490,31 +554,108 @@ Hit decode(Image im, Layout l, H h, double bs, bool raw = false, int small = 0,
     if (norm < 7500)
       return {};
   }
+  bool allow_mir = (l.flags & CARACAL_FLAG_ALLOW_MIRRORED) != 0;
+  bool allow_inv = (l.flags & CARACAL_FLAG_ALLOW_INVERTED) != 0;
   int best = -20000, next = -20000, id = -1, rot = 0;
-  for (int j = 0; j < 4; j++) {
-    caracal_score_t r;
+  uint8_t hit_mir = 0, raw_inv = 0;
+
+  if (!l.mask || (rotMask8(l.mask) == l.mask && mirrorMask8(l.mask) == l.mask)) {
+    caracal_score_t r{};
     int8_t observed[64];
     if (l.mask) {
-      // Rotate the samples first. The caller specifies print coordinates.
       for (int k = 0; k < 64; ++k)
         observed[k] = (l.mask >> k & 1) ? 0 : y[k];
     }
     caracal_score(l.mask ? observed : y, CARACAL_AUTO, &r);
-    if (r.best > best)
-      next = max(best, r.next), best = r.best, id = r.id, rot = j;
-    else
-      next = max(next, r.best);
-    int8_t tmp[64];
-    for (int k = 0; k < 64; k++)
-      tmp[k] = y[k % 8 * 8 + 7 - k / 8];
-    memcpy(y, tmp, 64);
+    if (r.id < 0)
+      return {};
+    if (r.mirrored && !allow_mir)
+      return {};
+    if (im.invert) {
+      // In inverted-border pass, payload must also be inverted in the original image (so r.inverted == 0 in im)
+      if (r.inverted)
+        return {};
+    } else {
+      if (r.inverted && !allow_inv)
+        return {};
+    }
+    id = r.id;
+    best = r.best;
+    next = r.next;
+    rot = r.rot;
+    hit_mir = r.mirrored;
+    raw_inv = r.inverted;
+  } else {
+    // Asymmetric erasure_mask: align y to each candidate D4 orientation before applying canonical l.mask
+    for (int mir = 0; mir < 2; ++mir) {
+      int8_t cur[64];
+      memcpy(cur, y, 64);
+      for (int j = 0; j < 4; ++j) {
+        int8_t yc[64];
+        memcpy(yc, cur, 64);
+        if (mir) {
+          for (int row = 0; row < 8; ++row)
+            for (int col = 0; col < 4; ++col)
+              swap(yc[row * 8 + col], yc[row * 8 + (7 - col)]);
+        }
+        for (int k = 0; k < 64; ++k)
+          if (l.mask >> k & 1)
+            yc[k] = 0;
+        alignas(64) int16_t t[4096];
+        for (int q = 0; q < 8; ++q) {
+          seedD4Coset(t, yc, q);
+          transformRaw(t);
+          for (int u = 0; u < 4096; ++u) {
+            int sc = abs(int(t[u]));
+            if (sc <= next && sc < best)
+              continue;
+            uint16_t packed = kD4Lut[(q << 12) | u];
+            if (packed == 0xFFFFu || (packed & 15u) != 0u)
+              continue;
+            int cid = packed >> 4;
+            uint8_t cinv = uint8_t(t[u] < 0);
+            if (sc > best ||
+                (sc == best && (id < 0 || cid < id || (cid == id && cinv < raw_inv)))) {
+              if (id >= 0)
+                next = best;
+              best = sc;
+              id = cid;
+              rot = j;
+              hit_mir = uint8_t(mir);
+              raw_inv = cinv;
+            } else if (sc > next) {
+              next = sc;
+            }
+          }
+        }
+        int8_t tmp[64];
+        for (int k = 0; k < 64; k++)
+          tmp[k] = cur[k % 8 * 8 + 7 - k / 8];
+        memcpy(cur, tmp, 64);
+      }
+    }
+    if (id < 0 || (hit_mir && !allow_mir))
+      return {};
+    if (im.invert ? (raw_inv != 0) : (raw_inv && !allow_inv))
+      return {};
   }
+
   for (int j = 0; j < rot; j++) {
     h = h.turn();
     int8_t tmp[64];
     for (int k = 0; k < 64; k++)
       tmp[k] = y[k % 8 * 8 + 7 - k / 8];
     memcpy(y, tmp, 64);
+  }
+  if (hit_mir) {
+    h = h.flipX();
+    for (int row = 0; row < 8; ++row)
+      for (int col = 0; col < 4; ++col)
+        swap(y[row * 8 + col], y[row * 8 + (7 - col)]);
+  }
+  if (raw_inv) {
+    for (int k = 0; k < 64; ++k)
+      y[k] = int8_t(-clamp(int(y[k]), -127, 127));
   }
   if (l.mask) {
     norm = 0;
@@ -531,9 +672,10 @@ Hit decode(Image im, Layout l, H h, double bs, bool raw = false, int small = 0,
       best < (small ? 4.6 : 4.55) * sqrt(norm))
     return {};
   U w = word(id);
+  double prior_debit = 14.0 + (allow_mir ? 1.0 : 0.0) + (allow_inv ? 1.0 : 0.0);
   double bits = -100;
   for (double b : {.5, 1., 2., 4., 8.}) {
-    double s = -14 - log2(5.), scale = b * 8 / sqrt(norm);
+    double s = -prior_debit - log2(5.), scale = b * 8 / sqrt(norm);
     for (int j = 0; j < 64; j++)
       s += logEvidence(y[j] * sign(w, j) * scale);
     bits = max(bits, s);
@@ -578,7 +720,11 @@ Hit decode(Image im, Layout l, H h, double bs, bool raw = false, int small = 0,
         return {};
     }
   }
-  return {h, id, bits, margin};
+  Hit ret{h, id, bits, margin};
+  ret.mirrored = hit_mir;
+  ret.inverted = uint8_t(im.invert ? 1 : raw_inv);
+  ret.payload_inverted_only = (!im.invert && raw_inv != 0);
+  return ret;
 }
 Hit tiny(Image im, Layout l, P center, double size);
 // A quiet strip can be narrower than a segmentation tile, especially on
@@ -612,16 +758,95 @@ bool contours(Image im, Run *runs, int capacity, P *points, int threshold,
     return i;
   };
   for (int y = 0; y < im.h; y++) {
-    const auto *row = im.data + ptrdiff_t(y) * im.stride;
     int prev = first;
     first = n;
+#if defined(__aarch64__)
+    if (!bridge && !im.hflip && !im.invert) {
+      const uint8_t *row = im.data + ptrdiff_t(y) * im.stride;
+      const uint8_t th8 = uint8_t(threshold);
+      for (int x = 0; x < im.w;) {
+        while (x + 16 <= im.w && vminvq_u8(vld1q_u8(row + x)) >= th8)
+          x += 16;
+        while (x < im.w && row[x] >= th8)
+          ++x;
+        if (x == im.w)
+          break;
+        int a = x++;
+        while (x + 16 <= im.w && vmaxvq_u8(vld1q_u8(row + x)) < th8)
+          x += 16;
+        while (x < im.w && row[x] < th8)
+          ++x;
+        if (n == capacity)
+          return false;
+        runs[n] = {n, -1, -1, x - a, uint16_t(a), uint16_t(x), uint16_t(y)};
+        while (prev < first && runs[prev].end < a + (threshold > 100))
+          ++prev;
+        int r = n++;
+        for (int j = prev; j < first && runs[j].x <= x - (threshold > 100); j++) {
+          int k = root(j);
+          if (k == r)
+            continue;
+          if (runs[r].count < runs[k].count)
+            swap(r, k);
+          runs[k].parent = r;
+          runs[r].count += runs[k].count;
+        }
+      }
+      continue;
+    }
+#elif defined(__SSE2__)
+    if (!bridge && !im.hflip && !im.invert) {
+      const uint8_t *row = im.data + ptrdiff_t(y) * im.stride;
+      const __m128i vth = _mm_set1_epi8(char(uint8_t(threshold)));
+      const __m128i vthm1 = _mm_set1_epi8(char(uint8_t(threshold - 1)));
+      for (int x = 0; x < im.w;) {
+        while (x + 16 <= im.w) {
+          __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i *>(row + x));
+          // Unsigned v >= threshold  <=>  min_epu8(v, threshold) == threshold
+          if (_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_min_epu8(v, vth), vth)) != 0xFFFF)
+            break;
+          x += 16;
+        }
+        while (x < im.w && row[x] >= threshold)
+          ++x;
+        if (x == im.w)
+          break;
+        int a = x++;
+        while (x + 16 <= im.w) {
+          __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i *>(row + x));
+          // Unsigned v <= threshold-1  <=>  max_epu8(v, threshold-1) == threshold-1
+          if (_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_max_epu8(v, vthm1), vthm1)) != 0xFFFF)
+            break;
+          x += 16;
+        }
+        while (x < im.w && row[x] < threshold)
+          ++x;
+        if (n == capacity)
+          return false;
+        runs[n] = {n, -1, -1, x - a, uint16_t(a), uint16_t(x), uint16_t(y)};
+        while (prev < first && runs[prev].end < a + (threshold > 100))
+          ++prev;
+        int r = n++;
+        for (int j = prev; j < first && runs[j].x <= x - (threshold > 100); j++) {
+          int k = root(j);
+          if (k == r)
+            continue;
+          if (runs[r].count < runs[k].count)
+            swap(r, k);
+          runs[k].parent = r;
+          runs[r].count += runs[k].count;
+        }
+      }
+      continue;
+    }
+#endif
     for (int x = 0; x < im.w;) {
-      while (x < im.w && !ink(row[x], x, y))
+      while (x < im.w && !ink(im.at(x, y), x, y))
         ++x;
       if (x == im.w)
         break;
       int a = x++;
-      while (x < im.w && ink(row[x], x, y))
+      while (x < im.w && ink(im.at(x, y), x, y))
         ++x;
       if (n == capacity)
         return false;
@@ -698,6 +923,24 @@ int peaks(Image im, Tile *t, int nx, int ny, Peak *peaks) {
       if (z.high - z.low < 34 || z.low > 150)
         continue;
       int a = 0, b = 0, c = 0;
+#if defined(__aarch64__)
+      if (!im.hflip && !im.invert) {
+        int32x4_t va = vdupq_n_s32(0), vb = va, vc = va;
+        for (int j = y * 4; j < y * 4 + 4; j++) {
+          const uint8_t *r0 = im.data + ptrdiff_t(j) * im.stride + x * 4;
+          const uint8_t *rm = r0 - im.stride;
+          const uint8_t *rp = r0 + im.stride;
+          int16x4_t u4 = vget_low_s16(vreinterpretq_s16_u16(vsubl_u8(vld1_u8(r0 + 1), vld1_u8(r0 - 1))));
+          int16x4_t v4 = vget_low_s16(vreinterpretq_s16_u16(vsubl_u8(vld1_u8(rp), vld1_u8(rm))));
+          va = vmlal_s16(va, u4, u4);
+          vb = vmlal_s16(vb, v4, v4);
+          vc = vmlal_s16(vc, u4, v4);
+        }
+        a = vaddvq_s32(va);
+        b = vaddvq_s32(vb);
+        c = vaddvq_s32(vc);
+      } else
+#endif
       for (int j = y * 4; j < y * 4 + 4; j++)
         for (int i = x * 4; i < x * 4 + 4; i++) {
           int u = im.at(i + 1, j) - im.at(i - 1, j),
@@ -744,7 +987,7 @@ int peaks(Image im, Tile *t, int nx, int ny, Peak *peaks) {
 }
 } // namespace
 } // namespace caracal
-extern "C" size_t caracal_workspace_size(int w, int h) {
+CARACAL_EXPORT size_t caracal_workspace_size(int w, int h) {
   using namespace caracal;
   if (w < 16 || h < 16 || w > 32768 || h > 32768)
     return 0;
@@ -759,44 +1002,79 @@ static int detectImpl(const caracal_config_t *cfg, caracal_workspace_t ws,
   if (!need || ws.bytes < need || !cfg || !data || !ws.data || !out ||
       capacity < 1 || stride < w || !caracal_print_width(cfg->profile))
     return -1;
+  if (popcount(cfg->erasure_mask) > 16)
+    return -1;
   Layout l = layout(cfg->profile, cfg->print_width);
   l.mask = cfg->erasure_mask;
+  l.flags = cfg->detect_flags;
   l.linear = linear;
   if (!l.valid() || (l.sheet && l.mask))
     return -1;
-  Image im{data, w, h, stride};
+  bool allow_mir = (l.flags & CARACAL_FLAG_ALLOW_MIRRORED) != 0;
+  bool allow_inv = (l.flags & CARACAL_FLAG_ALLOW_INVERTED) != 0;
   int nx = w / 4, ny = h / 4;
   auto mem = reinterpret_cast<void *>(
       (reinterpret_cast<uintptr_t>(ws.data) + 7) & ~uintptr_t(7));
   P *pts = new (mem) P[24576];
   auto t = new (pts + 24576) Tile[nx * ny];
   auto comps = new (t + nx * ny) Component[nx * ny];
-  caracal::Scene sc{im, l, t, nx, ny};
   int found = 0;
-  auto commit = [&](Hit hit) {
+  auto unflip_hit = [&](Hit &hit) {
+    H h0 = hit.h;
+    double wm1 = w - 1.0;
+    hit.h = {wm1 * h0.g - h0.a, wm1 * h0.h - h0.b, wm1 - h0.c,
+             h0.d,              h0.e,              h0.f,
+             h0.g,              h0.h};
+    for (int i = 0; i < hit.count; ++i)
+      hit.mesh[i].x = wm1 - hit.mesh[i].x;
+    hit.mirrored = 1;
+  };
+  auto commit_on = [&](Hit hit, Image active_im) {
     if (hit.id < 0)
       return false;
-    for (int j = 0; j < found; j++)
-      if (out[j].id == hit.id) {
-        P p{};
-        for (int i = 0; i < 4; i++)
-          p = p + P{out[j].corners[2 * i], out[j].corners[2 * i + 1]} * .25;
-        if ((p - hit.h()).len() < max(5., (hit.h(3, 0) - hit.h()).len()))
-          return false;
-      }
-    refine(im, l, hit);
+    for (int j = 0; j < found; j++) {
+      P p{};
+      for (int i = 0; i < 4; i++)
+        p = p + P{out[j].corners[2 * i], out[j].corners[2 * i + 1]} * .25;
+      if ((p - hit.h()).len() < max(5., (hit.h(3, 0) - hit.h()).len()))
+        return false;
+    }
+    refine(active_im, l, hit);
     pose(*cfg, l, hit, out[found++]);
     return !cfg->multiple || found == capacity;
   };
+  auto run_mesh_modes = [&](bool inv_mode) {
+    for (int mir_mode = 0; mir_mode < (allow_mir ? 2 : 1); ++mir_mode) {
+      if (found && !cfg->multiple)
+        return true;
+      Image mim{data, w, h, stride, mir_mode != 0, inv_mode};
+      do {
+        int before = found;
+        Hit mh = mesh(mim, l, cfg->multiple ? out : nullptr, found);
+        if (mh.id < 0)
+          break;
+        if (mir_mode)
+          unflip_hit(mh);
+        if (inv_mode)
+          mh.inverted = 1;
+        if (commit_on(mh, Image{data, w, h, stride, false, inv_mode}) ||
+            before == found)
+          break;
+      } while (cfg->multiple && found < capacity);
+    }
+    return found > 0 && (!cfg->multiple || found == capacity);
+  };
   if (l.sheet) {
-    do {
-      int before = found;
-      if (commit(mesh(im, l, cfg->multiple ? out : nullptr, found)) ||
-          before == found)
-        break;
-    } while (cfg->multiple);
+    if (run_mesh_modes(false))
+      return found;
+    if (allow_inv)
+      run_mesh_modes(true);
     return found;
   }
+  auto run_outer_pass = [&](bool inv_mode) -> bool {
+    Image im{data, w, h, stride, false, inv_mode};
+    caracal::Scene sc{im, l, t, nx, ny};
+    auto commit = [&](Hit hit) { return commit_on(hit, im); };
   for (int pass = 0; pass < 4; pass++) {
     int n = sc.segment(comps, pass == 0 ? 0 : 4 - pass);
     struct Spot {
@@ -843,11 +1121,11 @@ static int detectImpl(const caracal_config_t *cfg, caracal_workspace_t ws,
       if (hit.id < 0 && bs > .15)
         hit = decode(im, l, a, bs, true, 0, true);
       if (commit(hit))
-        return found;
+        return true;
     }
     for (int i = 0; i < min(ns, 3); i++)
       if (commit(tiny(im, l, spots[i].p, spots[i].d)))
-        return found;
+        return true;
   }
   auto runs = new (comps + nx * ny) Run[nx * ny];
   auto trace = [&](Quad q) {
@@ -908,7 +1186,7 @@ static int detectImpl(const caracal_config_t *cfg, caracal_workspace_t ws,
   };
   for (int threshold : {64, 96, 124, 148, 82, 110})
     if (contours(im, runs, nx * ny, pts, threshold, trace))
-      return found;
+      return true;
   int saturated = 0;
   for (int i = 0; i < nx * ny; i++)
     saturated += t[i].low >= 240;
@@ -930,14 +1208,14 @@ static int detectImpl(const caracal_config_t *cfg, caracal_workspace_t ws,
         }
       for (int th : {64, 98, 130, 80, 110, 150})
         if (contours(im, runs, nx * ny, pts, th, trace, t))
-          return found;
+          return true;
     }
   }
   Peak ps[8]{};
   int np = peaks(im, t, nx, ny, ps);
   for (int j = 0; j < min(np, 4); j++) {
     if (commit(tiny(im, l, ps[j].p, 0)))
-      return found;
+      return true;
     if (j < 2 && ps[j].weight > 40000) {
       P center = ps[j].p;
       double best = -1e9;
@@ -960,18 +1238,28 @@ static int detectImpl(const caracal_config_t *cfg, caracal_workspace_t ws,
               best = s, q = p, size = 2 * r + 1;
           }
       if (best > 250 && commit(tiny(im, l, q, size)))
-        return found;
+        return true;
       if (best > 510 && size <= 23) {
         // Two displaced ring centers can produce the same circular average.
         for (int u : {-1, 1})
           for (int v : {-1, 1})
             if (commit(tiny(im, l, center + P{1.75 * u, 1.75 * v}, size)))
-              return found;
+              return true;
       }
     }
   }
-  if (!l.mask && l.grid && (!found || cfg->multiple))
-    commit(mesh(im, l));
+  return false;
+  };
+  for (int pass_inv = 0; pass_inv < (allow_inv ? 2 : 1); ++pass_inv) {
+    if (found && (!cfg->multiple || found == capacity))
+      break;
+    if (run_outer_pass(pass_inv != 0))
+      return found;
+    if (!l.mask && l.grid && (!found || cfg->multiple)) {
+      if (run_mesh_modes(pass_inv != 0))
+        return found;
+    }
+  }
   return found;
 }
 namespace caracal {
@@ -1088,7 +1376,7 @@ Hit tiny(Image im, Layout l, P center, double size) {
 } // namespace
 } // namespace caracal
 
-extern "C" int caracal_detect(const caracal_config_t *cfg,
+CARACAL_EXPORT int caracal_detect(const caracal_config_t *cfg,
                               caracal_workspace_t ws, const uint8_t *data,
                               int w, int h, int stride,
                               caracal_detection_t *out, int capacity) {

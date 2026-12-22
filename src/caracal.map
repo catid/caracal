@@ -1,0 +1,11 @@
+CARACAL_0.1 {
+  global:
+    caracal_available;
+    caracal_detect;
+    caracal_ink;
+    caracal_print_width;
+    caracal_score;
+    caracal_workspace_size;
+  local:
+    *;
+};

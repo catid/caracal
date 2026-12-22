@@ -7,30 +7,35 @@ using namespace caracal;
 namespace {
 struct Window {
   unsigned sync = 0;
-  array<U, 4096> payload{};
+  vector<U> payload;
 };
 void certify(bool sheet) {
-  int n = sheet ? 16 : 8, intra = 48;
+  int n = sheet ? 16 : 8, ids = sheet ? 4096 : kD4OrbitCount, intra = 48;
   vector<Window> windows;
   windows.reserve(2 * (n - 3) * (n - 3));
   for (int y = 0; y <= n - 4; y++)
     for (int x = 0; x <= n - 4; x++)
       for (int r : {0, 1}) {
         Window &w = windows.emplace_back();
+        w.payload.assign(ids, 0);
         for (int j = 0; j < 16; j++) {
           int k = r ? 15 - j : j;
           int i = x + k % 4 + n * (y + k / 4);
-          // A half turn complements the three rim bits, never the core.
           w.sync |= ((symbol(sheet, 0, 3, i) < 0) ^ r) << j;
           for (int plane = 0; plane < 3; plane++)
-            for (int id = 0; id < 4096; id++)
+            for (int id = 0; id < ids; id++)
               w.payload[id] |=
                   U((symbol(sheet, id, plane, i) < 0) ^ (r && plane))
                   << (3 * j + plane);
         }
-        // Every nonzero message difference occurs against the affine origin.
-        for (int id = 1; id < 4096; id++)
-          intra = min(intra, popcount(w.payload[id] ^ w.payload[0]));
+        if (sheet) {
+          for (int id = 1; id < ids; id++)
+            intra = min(intra, popcount(w.payload[id] ^ w.payload[0]));
+        } else {
+          for (int a = 0; a < ids; a++)
+            for (int b = 0; b < a; b++)
+              intra = min(intra, popcount(w.payload[a] ^ w.payload[b]));
+        }
       }
   int sync = 16;
   vector<pair<int, int>> pairs;
@@ -61,8 +66,10 @@ void certify(bool sheet) {
   printf("%s states=%zu pairs=%zu sync=%d intra=%d joint=%d\n",
          sheet ? "ARRAY16" : "GRID", windows.size(), pairs.size(), sync, intra,
          int(joint));
-  if (windows.size() != (sheet ? 338u : 50u) || intra < 13 ||
-      sync < (sheet ? 3 : 4) || joint < (sheet ? 6 : 10))
+  if (windows.size() != (sheet ? 338u : 50u) ||
+      intra < (sheet ? 13 : 11) ||
+      sync < (sheet ? 3 : 4) ||
+      joint < (sheet ? 6 : 10))
     abort();
 }
 } // namespace

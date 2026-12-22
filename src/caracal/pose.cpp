@@ -33,7 +33,7 @@ struct Pattern {
   U mask;
   float ink[36][36];
   double line[37];
-  Pattern(Layout l, int id)
+  Pattern(Layout l, int id, bool inv_payload = false)
       : n(l.grid ? 32 : 8), step(8. / n), edge(l.edge), width(l.width),
         mask(l.mask) {
     line[0] = -width * .5;
@@ -48,7 +48,7 @@ struct Pattern {
         ink[j][i] = a == 0   ? 1
                     : a == 1 ? 0
                     : l.grid ? micro(id, i - 2, j - 2)
-                             : sign(word(id), i - 2 + (j - 2) * 8) > 0;
+                             : ((sign(word(id), i - 2 + (j - 2) * 8) > 0) ^ inv_payload);
       }
   }
   struct Axis {
@@ -285,7 +285,7 @@ struct Rigid {
 };
 } // namespace
 bool verifySmall(Image im, Layout l, Hit &hit) {
-  Pattern t(l, hit.id);
+  Pattern t(l, hit.id, hit.payload_inverted_only);
   auto z = measure(im, l, hit.h);
   double mid = (z.black + z.white) * .5;
   z.white = min(255., mid + .86 * z.range);
@@ -339,7 +339,7 @@ void refine(Image im, Layout l, Hit &hit) {
   double pitch = max((h(1, 0) - h()).len(), (h(0, 1) - h()).len());
   if (l.sheet || hit.count || pitch < 1.15 || pitch > 80)
     return;
-  Pattern t(l, hit.id);
+  Pattern t(l, hit.id, hit.payload_inverted_only);
   Model m{h, measure(im, l, h)};
   double loss = fit(im, t, m, 6);
   if (m.sigma > 1.08 && loss > .052 && loss < .195 && pitch > 5 && pitch < 16) {
@@ -375,6 +375,8 @@ void pose(const caracal_config_t &c, Layout l, const Hit &hit,
   out.vtc_bits = hit.bits;
   out.margin = hit.margin;
   out.mesh_count = hit.count;
+  out.mirrored = hit.mirrored;
+  out.inverted = hit.inverted;
   for (int i = 0; i < hit.count; i++)
     out.mesh_xy[2 * i] = hit.mesh[i].x, out.mesh_xy[2 * i + 1] = hit.mesh[i].y;
   auto corners = hit.h.corners(l.width * .5);
@@ -383,7 +385,8 @@ void pose(const caracal_config_t &c, Layout l, const Hit &hit,
   if (!(c.fx > 0 && c.fy > 0 && c.side_m > 0))
     return;
   double radius = l.cells() * .5;
-  H h = hit.h.scale(radius);
+  H pose_h = hit.mirrored ? hit.h.flipX() : hit.h;
+  H h = pose_h.scale(radius);
   V x{(h.a - c.cx * h.g) / c.fx, (h.d - c.cy * h.g) / c.fy, h.g},
       y{(h.b - c.cx * h.h) / c.fx, (h.e - c.cy * h.h) / c.fy, h.h},
       z{(h.c - c.cx) / c.fx, (h.f - c.cy) / c.fy, 1};

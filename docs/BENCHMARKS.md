@@ -6,7 +6,7 @@
 
 ## 1. Algebraic Parameters of Shipped `0.1.0-alpha` Profiles
 
-`CARACAL_FAR` and `CARACAL_GRID` share the `[64, 12]` coarse Walsh–Hadamard coset over leader `0xe7c61ad554a79c18` (`4,096` IDs, minimum cyclic Hamming distance $`d = 24`$ across all four $`90^\circ`$ rotations).
+`CARACAL_FAR` and `CARACAL_GRID` share the `[64, 16]` 8-coset $`D_4 \times \{\pm 1\}`$ semilinear trace-orbit codebook (`3,664` free orbits `0..3663`, exact minimum Hamming distance $`d = 24`$ across all `16` rotation, mirror, and contrast-polarity states, with residual distance $`d_{\mathrm{res}} = 20`$ under a $`2 \times 2`$ center cutout and $`d_{\mathrm{res}} = 12`$ under any $`\le 16`$-cell `erasure_mask`). `CARACAL_ARRAY16` provides `4,096` borderless `16×16` sheet IDs (`0..4095`).
 
 | Profile | Print Width (Cells) | Payload Structure | Fixed Interior `X`-Saddles | Coarse Rotational Distance |
 | :--- | ---: | :--- | ---: | ---: |
@@ -14,11 +14,11 @@
 | `CARACAL_GRID` | `11` | `CSHC-16` `8×8` + `1`-cell black border + `0.5`-cell white quiet zone | `49` | `24` |
 | `CARACAL_ARRAY16` | `16` | Frameless `CSHC-16` `16×16` (`64×64` microgrid, no outer border) | `225` | Window-synchronized |
 
-For zero-corner interior crops (`0 / 4` outer corners visible), every $`4 \times 4`$ cell window (`16` cells = `16` sync bits + `48` fine payload bits) is certified across all `4,095` nonzero message differences and all signed window state pairs (`tests/caracal_windows.cpp`):
+For zero-corner interior crops (`0 / 4` outer corners visible), every $`4 \times 4`$ cell window (`16` cells = `16` sync bits + `48` fine payload bits) is certified across all dictionary ID pairs (`3,664` `CARACAL_GRID` IDs and `4,096` `CARACAL_ARRAY16` IDs) and all signed window state pairs (`tests/caracal_windows.cpp`):
 
 | Family | Signed `4×4` Window States | Distinct State Pairs | Min Sync Distance (`/16`) | Within-State ID Distance (`/48`) | Min Joint Cross-State Distance (`/64`) |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| `CARACAL_GRID` | `50` | `1,225` | `4` | `13` | `10` |
+| `CARACAL_GRID` | `50` | `1,225` | `4` | `11` | `10` |
 | `CARACAL_ARRAY16` | `338` | `56,953` | `3` | `13` | `6` |
 
 ---
@@ -45,6 +45,21 @@ End-to-end single-thread full-frame detection + 6-DoF pose estimation latency in
 | `1920×1080` | `CARACAL_FAR` | **`3.26 / 4.59`** | **`32.51 / 43.93`** | **`39.36 / 114.72`** |
 | `1920×1080` | `CARACAL_GRID` | **`4.14 / 6.30`** | **`36.77 / 52.81`** | **`47.47 / 125.79`** |
 | `1920×1080` | `CARACAL_ARRAY16` | **`2.98 / 8.18`** | **`11.95 / 18.37`** | **`10.08 / 15.45`** |
+
+Bare-metal `ARM64` (`Neoverse-V2` `aarch64`, `64 KiB` pages, baseline `ARMv8.0-A` NEON with `0` Q-register spills, padded mobile Y-plane `stride = width + 64`) single-thread full-frame detection + 6-DoF pose latency (`p50` ms and FPS across `GCC 13.3` and `Clang 18.1` with the full 16-state $`D_4 \times \{\pm 1\}`$ codebook):
+
+| Resolution | Profile | Mode | `GCC 13.3` `p50` (`ms` / `FPS`) | `Clang 18.1` `p50` (`ms` / `FPS`) |
+| :--- | :--- | :--- | ---: | ---: |
+| `1280×720` | `CARACAL_FAR` | Single-Tag | **`4.86 ms` (`205.9 FPS`)** | **`5.76 ms` (`173.7 FPS`)** |
+| `1280×720` | `CARACAL_FAR` | Tag-Free $`H_0`$ Clutter | `16.31 ms` (`61.3 FPS`) | `15.96 ms` (`62.7 FPS`) |
+| `1280×720` | `CARACAL_GRID` | Single-Tag | **`7.94 ms` (`126.0 FPS`)** | **`9.54 ms` (`104.9 FPS`)** |
+| `1280×720` | `CARACAL_GRID` | Tag-Free $`H_0`$ Clutter | `16.84 ms` (`59.4 FPS`) | `16.48 ms` (`60.7 FPS`) |
+| `1280×720` | `CARACAL_ARRAY16` | Single-Tag | **`1.92 ms` (`521.9 FPS`)** | **`1.62 ms` (`615.7 FPS`)** |
+| `1280×720` | `CARACAL_ARRAY16` | Tag-Free $`H_0`$ Clutter | **`0.59 ms` (`1,707.3 FPS`)** | **`0.60 ms` (`1,677.8 FPS`)** |
+| `1920×1080` | `CARACAL_FAR` | Single-Tag | **`8.52 ms` (`117.4 FPS`)** | **`10.04 ms` (`99.6 FPS`)** |
+| `1920×1080` | `CARACAL_GRID` | Single-Tag | **`13.34 ms` (`75.0 FPS`)** | **`16.06 ms` (`62.3 FPS`)** |
+| `1920×1080` | `CARACAL_ARRAY16` | Single-Tag | **`2.63 ms` (`380.3 FPS`)** | **`2.26 ms` (`443.1 FPS`)** |
+| `1920×1080` | `CARACAL_ARRAY16` | Tag-Free $`H_0`$ Clutter | **`1.33 ms` (`753.3 FPS`)** | **`1.34 ms` (`743.7 FPS`)** |
 | `1920×1080` | AprilTag 3 `36h11` (`decimate=1`) | `96.06 / 132.16` | `96.06 / 132.16` | `83.64 / 112.65` |
 
 ---
@@ -98,7 +113,7 @@ Replacing the central $`4 \times 4`$ payload cells (`16` of `64` cells, `erasure
 | Long range (`15 px` tag) | `58 / 180` | **`180 / 180`** | `67 / 180` | **`177 / 180`** |
 | `4:1` shadow + `15%` specular glare | `133 / 180` | **`156 / 180`** | `142 / 180` | **`171 / 180`** |
 
-### B. Polarity- & Mirror-Invariant Direct Part Marking ($`D_4 \times \{\pm 1\}`$ Research Preview)
+### B. Polarity- & Mirror-Aware Direct Part Marking ($`D_4 \times \{\pm 1\}`$ — Shipped via `detect_flags`)
 A `[64, 16]` 8-coset `GF(64)` trace subcode quotiented by the `16`-element symmetry group $`D_4 \times \{\pm 1\}`$ (`4` rotations × `2` reflections × `2` global contrast polarities) yields **`3,664` free signed orbits** at exact minimum Hamming distance $`d = 24`$ (`0` mirror or polarity aliases; `0.49 µs` positive / `0.93 µs` $`H_0`$ full 8-coset `AVX-512BW` `FWHT`):
 - **Globally contrast-inverted brushed metal (`30 / 45 / 60 DN` anisotropic grain):** **`600 / 600` (`100%`)** recall, **`0` wrong IDs**, and **`0 / 20,000`** $`H_0`$ clutter accepts (vs `0 / 600` for polarity-fixed `CARACAL_FAR` and default single-pass `AprilTag`).
 
@@ -117,9 +132,8 @@ p \le \frac{20\sqrt{2}}{4.5} \approx 6.285\text{ mm}
 ```
 
 Accordingly, on a `420 mm` `CARACAL_GRID` (`38.2 mm` pitch) or `500 mm` `CARACAL_ARRAY16` (`31.25 mm` pitch), uninterrupted full-window lock extends from `15–20 m` down to `~0.16–0.18 m` (as shown in the rooftop drone descent). Reaching `50 mm` contact altitude on a `500 mm` pad requires finer micro-subdivision, which is an active target for the `1.0` print specification alongside:
-1. Unifying the $`D_4 \times \{\pm 1\}`$ signed-orbit codebook (`CARACAL_ALLOW_INVERTED`) into the core C99 API;
-2. Adding an optional user-supplied pixel-to-ray lens distortion callback (`struct_size`-versioned `caracal_config_t`) for direct fisheye PnP;
-3. Expanding empirical validation from synthetic Cycles + real negative photos to physical printed markers across global-shutter and rolling-shutter cameras.
+1. Adding an optional user-supplied pixel-to-ray lens distortion callback (`struct_size`-versioned `caracal_config_t`) for direct fisheye PnP;
+2. Expanding empirical validation from synthetic Cycles + real negative photos to physical printed markers across global-shutter and rolling-shutter cameras.
 
 ---
 
