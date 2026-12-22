@@ -86,4 +86,5 @@ caracal_score_t fwht_scalar(int16_t *, const int8_t *);
 caracal_score_t fwht_avx2(int16_t *, const int8_t *);
 caracal_score_t fwht_avx512(int16_t *, const int8_t *);
 caracal_score_t fwht_neon(int16_t *, const int8_t *);
+caracal_score_t fwht_wasm_simd128(int16_t *, const int8_t *);
 } // namespace caracal

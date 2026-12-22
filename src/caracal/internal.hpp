@@ -257,4 +257,38 @@ bool verifySmall(Image im, Layout l, Hit &hit);
 void refine(Image im, Layout l, Hit &hit);
 void pose(const caracal_config_t &cfg, Layout l, const Hit &hit,
           caracal_detection_t &out);
+#if defined(CARACAL_WASM_SIMD128_ENABLED)
+void wasm_segment_4tiles(const uint8_t *r0, const uint8_t *r1,
+                         const uint8_t *r2, const uint8_t *r3,
+                         bool invert, uint32_t &lo_pack, uint32_t &hi_pack,
+                         uint32_t &sat_mask4);
+bool wasm_tile4x4_all_ge(const uint8_t *r0, int stride, uint8_t th);
+uint32_t wasm_edges_4x4_mask(const uint8_t *p, ptrdiff_t stride, int th, int pass, int hi);
+int wasm_skip_ge_u8(const uint8_t *row, int x, int w, uint8_t th, bool invert);
+int wasm_skip_lt_u8(const uint8_t *row, int x, int w, uint8_t th, bool invert);
+void wasm_tile_grad_tensor(const uint8_t *r0, int stride, int &a, int &b, int &c);
+uint32_t wasm_fine_saddle_mask8(const uint8_t *rm1, const uint8_t *r0,
+                                const uint8_t *rp1, int x);
+uint32_t wasm_coarse_vertex_mask8_s1(const uint8_t *rm3, const uint8_t *rm2,
+                                     const uint8_t *r0, const uint8_t *rp2,
+                                     const uint8_t *rp3, int x);
+uint32_t wasm_coarse_vertex_mask8_s2(const uint8_t *rm6, const uint8_t *rm4,
+                                     const uint8_t *r0, const uint8_t *rp4,
+                                     const uint8_t *rp6, int x);
+int wasm_segment_row(const uint8_t *r0, const uint8_t *r1,
+                     const uint8_t *r2, const uint8_t *r3,
+                     int nx, bool invert,
+                     uint8_t *lo_out, uint8_t *hi_out, int8_t *energy_out);
+int wasm_fine_saddle_row(const uint8_t *rm1, const uint8_t *r0, const uint8_t *rp1,
+                         int x_start, int x_limit, uint16_t *out_xs);
+int wasm_coarse_vertex_row_s1(const uint8_t *rm3, const uint8_t *rm2, const uint8_t *r0,
+                              const uint8_t *rp2, const uint8_t *rp3,
+                              int x_start, int x_limit, uint16_t *out_xs);
+int wasm_coarse_vertex_row_s2(const uint8_t *rm6, const uint8_t *rm4, const uint8_t *r0,
+                              const uint8_t *rp4, const uint8_t *rp6,
+                              int x_start, int x_limit, uint16_t *out_xs);
+bool wasm_read_cell_16(const Image &im, const H &h, int x, int y,
+                       double *z, double &lo, double &hi);
+int16_t wasm_max_s16_4096(const int16_t *t);
+#endif
 } // namespace caracal

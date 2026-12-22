@@ -91,6 +91,9 @@ static Kernel dispatch(caracal_backend_t b) {
 #elif defined(__aarch64__) || defined(__ARM_NEON)
   if (b == CARACAL_AUTO || b == CARACAL_NEON)
     return fwht_neon;
+#elif defined(CARACAL_WASM_SIMD128_ENABLED)
+  if (b == CARACAL_AUTO || b == CARACAL_WASM_SIMD128)
+    return fwht_wasm_simd128;
 #endif
   return b == CARACAL_AUTO || b == CARACAL_SCALAR ? fwht_scalar : nullptr;
 }

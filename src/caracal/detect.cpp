@@ -119,6 +119,25 @@ struct Scene {
             }
           }
         }
+#elif defined(CARACAL_WASM_SIMD128_ENABLED)
+        if (!im.hflip && nx <= 8192) {
+          const uint8_t *r0 = im.data + ptrdiff_t(4 * y) * im.stride;
+          const uint8_t *r1 = r0 + im.stride;
+          const uint8_t *r2 = r1 + im.stride;
+          const uint8_t *r3 = r2 + im.stride;
+          uint8_t lo_row[8192], hi_row[8192];
+          int8_t en_row[8192];
+          x = wasm_segment_row(r0, r1, r2, r3, nx, im.invert, lo_row, hi_row, en_row);
+          for (int k = 0; k < x; ++k) {
+            auto &a = t[y * nx + k];
+            a.low = lo_row[k];
+            a.high = hi_row[k];
+            a.head = -1;
+            a.parent = -1;
+            a.count = 1;
+            a.energy = en_row[k];
+          }
+        }
 #endif
         for (; x < nx; x++) {
           int lo = 255, hi = 0, sat = 0;
@@ -209,6 +228,18 @@ struct Scene {
         rows4 = vsetq_lane_u32(w3, rows4, 3);
         if (vminvq_u8(vreinterpretq_u8_u32(rows4)) >= uint8_t(th))
           continue;
+      }
+#elif defined(CARACAL_WASM_SIMD128_ENABLED)
+      if (!im.hflip && !im.invert && x >= 2 && x + 6 <= im.w && y >= 2 && y + 6 <= im.h) {
+        uint32_t mask = wasm_edges_4x4_mask(
+            im.data + ptrdiff_t(y) * im.stride + x, im.stride, th, pass, hi);
+        for (; mask; mask &= mask - 1u) {
+          int i = __builtin_ctz(mask);
+          pts[n++] = {double(x + (i & 3)), double(y + (i >> 2))};
+          if (n == 8192)
+            return n;
+        }
+        continue;
       }
 #endif
       for (int j = y; j < y + 4; j++)
@@ -794,6 +825,34 @@ bool contours(Image im, Run *runs, int capacity, P *points, int threshold,
       }
       continue;
     }
+#elif defined(CARACAL_WASM_SIMD128_ENABLED)
+    if (!bridge && !im.hflip) {
+      const uint8_t *row = im.data + ptrdiff_t(y) * im.stride;
+      const uint8_t th8 = uint8_t(threshold);
+      for (int x = 0; x < im.w;) {
+        x = wasm_skip_ge_u8(row, x, im.w, th8, im.invert);
+        if (x == im.w)
+          break;
+        int a = x++;
+        x = wasm_skip_lt_u8(row, x, im.w, th8, im.invert);
+        if (n == capacity)
+          return false;
+        runs[n] = {n, -1, -1, x - a, uint16_t(a), uint16_t(x), uint16_t(y)};
+        while (prev < first && runs[prev].end < a + (threshold > 100))
+          ++prev;
+        int r = n++;
+        for (int j = prev; j < first && runs[j].x <= x - (threshold > 100); j++) {
+          int k = root(j);
+          if (k == r)
+            continue;
+          if (runs[r].count < runs[k].count)
+            swap(r, k);
+          runs[k].parent = r;
+          runs[r].count += runs[k].count;
+        }
+      }
+      continue;
+    }
 #elif defined(__SSE2__)
     if (!bridge && !im.hflip && !im.invert) {
       const uint8_t *row = im.data + ptrdiff_t(y) * im.stride;
@@ -940,6 +999,11 @@ int peaks(Image im, Tile *t, int nx, int ny, Peak *peaks) {
         b = vaddvq_s32(vb);
         c = vaddvq_s32(vc);
       } else
+#elif defined(CARACAL_WASM_SIMD128_ENABLED)
+      if (!im.hflip && !im.invert) {
+        wasm_tile_grad_tensor(im.data + ptrdiff_t(y * 4) * im.stride + x * 4,
+                              im.stride, a, b, c);
+      } else
 #endif
       for (int j = y * 4; j < y * 4 + 4; j++)
         for (int i = x * 4; i < x * 4 + 4; i++) {
@@ -991,8 +1055,10 @@ CARACAL_EXPORT size_t caracal_workspace_size(int w, int h) {
   using namespace caracal;
   if (w < 16 || h < 16 || w > 32768 || h > 32768)
     return 0;
-  return 64 + size_t(w / 4) * (h / 4) * (sizeof(Tile) + sizeof(Component)) +
-         24576 * sizeof(P) + size_t(w / 4) * (h / 4) * sizeof(Run);
+  const uint64_t tiles = uint64_t(w / 4) * uint64_t(h / 4);
+  const uint64_t bytes = 64 + 24576 * uint64_t(sizeof(P)) +
+                         tiles * uint64_t(sizeof(Tile) + sizeof(Component) + sizeof(Run));
+  return bytes > uint64_t(PTRDIFF_MAX) ? 0 : size_t(bytes);
 }
 static int detectImpl(const caracal_config_t *cfg, caracal_workspace_t ws,
                       const uint8_t *data, int w, int h, int stride,
@@ -1000,7 +1066,8 @@ static int detectImpl(const caracal_config_t *cfg, caracal_workspace_t ws,
   using namespace caracal;
   auto need = caracal_workspace_size(w, h);
   if (!need || ws.bytes < need || !cfg || !data || !ws.data || !out ||
-      capacity < 1 || stride < w || !caracal_print_width(cfg->profile))
+      capacity < 1 || stride < w || !caracal_print_width(cfg->profile) ||
+      uint64_t(stride) * uint64_t(h) > uint64_t(PTRDIFF_MAX))
     return -1;
   if (popcount(cfg->erasure_mask) > 16)
     return -1;
@@ -1221,6 +1288,11 @@ static int detectImpl(const caracal_config_t *cfg, caracal_workspace_t ws,
       double best = -1e9;
       P q = center;
       double size = 0;
+      P ring[16];
+      for (int a = 0; a < 16; a++) {
+        double ang = a * pi / 8;
+        ring[a] = {cos(ang), sin(ang)};
+      }
       // Optimize contrast of a dark square against the surrounding field.
       for (int y = -4; y <= 4; y++)
         for (int x = -4; x <= 4; x++)
@@ -1228,8 +1300,7 @@ static int detectImpl(const caracal_config_t *cfg, caracal_workspace_t ws,
             P p = center + P{double(x), double(y)};
             double dark = 0, bright = 0;
             for (int a = 0; a < 16; a++) {
-              double t = a * pi / 8;
-              P d{cos(t), sin(t)};
+              P d = ring[a];
               dark += im(p + d * (r - .5));
               bright += im(p + d * (r + 1.5));
             }

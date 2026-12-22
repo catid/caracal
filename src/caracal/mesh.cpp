@@ -171,6 +171,17 @@ int fine(Image im, Vertex *v, bool sharpOnly = false) {
         }
       }
     }
+#elif defined(CARACAL_WASM_SIMD128_ENABLED)
+    if (!im.hflip && !im.invert && im.w <= 32768) {
+      const uint8_t *rm1 = im.data + ptrdiff_t(y - 1) * im.stride;
+      const uint8_t *r0  = im.data + ptrdiff_t(y) * im.stride;
+      const uint8_t *rp1 = im.data + ptrdiff_t(y + 1) * im.stride;
+      uint16_t hit_xs[32768];
+      const int nhits = wasm_fine_saddle_row(rm1, r0, rp1, x, im.w - 3, hit_xs);
+      x += ((im.w - 3 - x) & ~7);
+      for (int hi = 0; hi < nhits; ++hi)
+        process_px(int(hit_xs[hi]), y);
+    }
 #elif defined(__SSE2__)
     if (direct) {
       const uint8_t *rm1 = im.data + ptrdiff_t(y - 1) * im.stride;
@@ -320,6 +331,30 @@ int vertices(Image im, Vertex *v) {
           }
         }
       }
+#elif defined(CARACAL_WASM_SIMD128_ENABLED)
+      if (s == 1 && !im.hflip && !im.invert && im.w <= 32768) {
+        const uint8_t *rm3 = im.data + ptrdiff_t(y - 3) * im.stride;
+        const uint8_t *rm2 = im.data + ptrdiff_t(y - 2) * im.stride;
+        const uint8_t *r0  = im.data + ptrdiff_t(y) * im.stride;
+        const uint8_t *rp2 = im.data + ptrdiff_t(y + 2) * im.stride;
+        const uint8_t *rp3 = im.data + ptrdiff_t(y + 3) * im.stride;
+        uint16_t hit_xs[16384];
+        const int nhits = wasm_coarse_vertex_row_s1(rm3, rm2, r0, rp2, rp3, x, im.w - pad, hit_xs);
+        x += ((im.w - pad - x) & ~15);
+        for (int hi = 0; hi < nhits; ++hi)
+          visit_site(int(hit_xs[hi]), y);
+      } else if (s == 2 && !im.hflip && !im.invert && im.w <= 32768) {
+        const uint8_t *rm6 = im.data + ptrdiff_t(y - 6) * im.stride;
+        const uint8_t *rm4 = im.data + ptrdiff_t(y - 4) * im.stride;
+        const uint8_t *r0  = im.data + ptrdiff_t(y) * im.stride;
+        const uint8_t *rp4 = im.data + ptrdiff_t(y + 4) * im.stride;
+        const uint8_t *rp6 = im.data + ptrdiff_t(y + 6) * im.stride;
+        uint16_t hit_xs[8192];
+        const int nhits = wasm_coarse_vertex_row_s2(rm6, rm4, r0, rp4, rp6, x, im.w - pad, hit_xs);
+        x += ((im.w - pad - x) & ~31);
+        for (int hi = 0; hi < nhits; ++hi)
+          visit_site(int(hit_xs[hi]), y);
+      }
 #elif defined(__SSE2__)
       if (s == 1 && !im.hflip && !im.invert) {
         const uint8_t *rm3 = im.data + ptrdiff_t(y - 3) * im.stride;
@@ -377,6 +412,12 @@ struct CellRead {
 };
 bool read(Image im, H h, int x, int y, CellRead &cell) {
   double z[16], lo = 255, hi = 0;
+#if defined(CARACAL_WASM_SIMD128_ENABLED)
+  if (!im.hflip && !im.invert) {
+    if (!wasm_read_cell_16(im, h, x, y, z, lo, hi))
+      return false;
+  } else
+#endif
   for (int i = 0; i < 16; i++) {
     double v = im(h(x + .125 + .25 * (i % 4), y + .125 + .25 * (i / 4)));
     if (v < 0)
@@ -540,6 +581,8 @@ Hit local(Image im, Layout l, H h, int xmin, int xmax, int ymin, int ymax) {
           m3 = vmaxq_s16(m3, vld1q_s16(t + u + 24));
         }
         cmax = vmaxvq_s16(vmaxq_s16(vmaxq_s16(m0, m1), vmaxq_s16(m2, m3)));
+#elif defined(CARACAL_WASM_SIMD128_ENABLED)
+        cmax = wasm_max_s16_4096(t);
 #elif defined(__SSE2__)
         __m128i m0 = _mm_load_si128(reinterpret_cast<const __m128i *>(t));
         __m128i m1 = _mm_load_si128(reinterpret_cast<const __m128i *>(t + 8));

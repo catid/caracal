@@ -11,7 +11,8 @@ typedef enum {
   CARACAL_SCALAR,
   CARACAL_AVX2,
   CARACAL_AVX512BW,
-  CARACAL_NEON
+  CARACAL_NEON,
+  CARACAL_WASM_SIMD128
 } caracal_backend_t;
 typedef enum {
   CARACAL_FLAG_NONE = 0,

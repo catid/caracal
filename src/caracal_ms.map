@@ -1,0 +1,10 @@
+CARACAL_MS_0.1 {
+  global:
+    cms_available;
+    cms_coarse;
+    cms_detect;
+    cms_ink;
+    cms_workspace_size;
+  local:
+    *;
+};
