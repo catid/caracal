@@ -1,0 +1,409 @@
+#include "internal.hpp"
+namespace caracal {
+namespace {
+// Pixel-integrated edge model. The table includes a Gaussian approximation
+// to the pixel aperture. The fit estimates its effective width from the data.
+struct Kernel {
+  float cdf, pdf;
+};
+// Integrate the Gaussian power series on [0,4]. Computed by the compiler
+// in C++20 (std::erfc and std::exp need not be constexpr).
+constexpr Kernel gaussian(double x) {
+  double term = 1, density = 1, integral = 1;
+  for (int k = 1; k <= 44; k++) {
+    term *= -.5 * x * x / k;
+    density += term;
+    integral += term / (2 * k + 1);
+  }
+  constexpr double inv = .39894228040143268;
+  return {float(.5 + inv * x * integral), float(inv * density)};
+}
+constexpr auto table = [] {
+  array<Kernel, 4097> t{};
+  for (int i = 0; i <= 2048; i++) {
+    auto k = gaussian(i / 512.);
+    t[2048 + i] = k;
+    t[2048 - i] = {1 - k.cdf, k.pdf};
+  }
+  return t;
+}();
+struct Pattern {
+  int n;
+  double step, edge, width;
+  U mask;
+  float ink[36][36];
+  double line[37];
+  Pattern(Layout l, int id)
+      : n(l.grid ? 32 : 8), step(8. / n), edge(l.edge), width(l.width),
+        mask(l.mask) {
+    line[0] = -width * .5;
+    line[1] = -edge;
+    line[n + 3] = edge;
+    line[n + 4] = width * .5;
+    for (int i = 0; i <= n; i++)
+      line[i + 2] = -4 + i * step;
+    for (int j = 0; j < n + 4; j++)
+      for (int i = 0; i < n + 4; i++) {
+        int a = min({i, j, n + 3 - i, n + 3 - j});
+        ink[j][i] = a == 0   ? 1
+                    : a == 1 ? 0
+                    : l.grid ? micro(id, i - 2, j - 2)
+                             : sign(word(id), i - 2 + (j - 2) * 8) > 0;
+      }
+  }
+  struct Axis {
+    int first, end;
+    double wt[36], du[36], ds[36];
+  };
+  void weights(double u, double r, Axis &ax) const {
+    double reach = r * 3.25;
+    int k = clamp(int((u - reach + 4) / step) + 2, 0, n + 2);
+    if (u - reach < -4)
+      k = u - reach < -edge ? 0 : 1;
+    ax.first = k;
+    double a = 0, b = 0, c = 0;
+    for (; k < n + 4; k++) {
+      double z = (line[k + 1] - u) / r;
+      auto t = table[clamp(int(z * 512 + 2048.5), 0, 4096)];
+      ax.wt[k] = t.cdf - a;
+      ax.du[k] = b - t.pdf;
+      ax.ds[k] = c - z * t.pdf;
+      a = t.cdf;
+      b = t.pdf;
+      c = z * b;
+      if (z > 3.25) {
+        k++;
+        break;
+      }
+    }
+    ax.end = k;
+  }
+  struct Value {
+    double v, x, y, s;
+  };
+  Value sample(P p, double rx, double ry) const {
+    Axis x, y;
+    weights(p.x, rx, x);
+    weights(p.y, ry, y);
+    Value v{};
+    for (int j = y.first; j < y.end; j++) {
+      double a = 0, b = 0, c = 0;
+      for (int i = x.first; i < x.end; i++) {
+        double t = ink[j][i];
+        a += x.wt[i] * t;
+        b += x.du[i] * t;
+        c += x.ds[i] * t;
+      }
+      v.v += a * y.wt[j];
+      v.x += b * y.wt[j];
+      v.y += a * y.du[j];
+      v.s += c * y.wt[j] + a * y.ds[j];
+    }
+    v.x /= rx;
+    v.y /= ry;
+    return v;
+  }
+};
+// Compose an inverse warp correction in macro-cell coordinates.
+H compose(H a, H b) {
+  double z = 1 / (a.g * b.c + a.h * b.f + 1);
+  return {(a.a * b.a + a.b * b.d + a.c * b.g) * z,
+          (a.a * b.b + a.b * b.e + a.c * b.h) * z,
+          (a.a * b.c + a.b * b.f + a.c) * z,
+          (a.d * b.a + a.e * b.d + a.f * b.g) * z,
+          (a.d * b.b + a.e * b.e + a.f * b.h) * z,
+          (a.d * b.c + a.e * b.f + a.f) * z,
+          (a.g * b.a + a.h * b.d + b.g) * z,
+          (a.g * b.b + a.h * b.e + b.h) * z};
+}
+struct Model {
+  H h;
+  double sigma = .75, white, black;
+  Model(H a, Levels z) : h(a), white(z.white), black(z.black) {}
+  P motion{};
+};
+double fit(Image im, const Pattern &t, Model &m, int rounds,
+           bool moving = false) {
+  double error = 1;
+  for (int iter = 0; iter < rounds; iter++) {
+    H inv = m.h.inv();
+    auto q = m.h.corners(t.edge);
+    double x0 = im.w, y0 = im.h, x1 = 0, y1 = 0;
+    for (P p : q) {
+      x0 = min(x0, p.x);
+      y0 = min(y0, p.y);
+      x1 = max(x1, p.x);
+      y1 = max(y1, p.y);
+    }
+    if (!(x0 > -1e6 && x1 < 1e6 && y0 > -1e6 && y1 < 1e6 && x1 > x0 && y1 > y0))
+      return 1;
+    int skip = moving ? 2 : max(1, int(sqrt((x1 - x0) * (y1 - y0) / 20000)));
+    Normal<13> eq;
+    int n = 0;
+    double loss = 0;
+    for (int y = max(0, int(y0) - 1); y <= min(im.h - 1, int(y1) + 1);
+         y += skip) {
+      for (int x = max(0, int(x0) - 1); x <= min(im.w - 1, int(x1) + 1);
+           x += skip) {
+        P p = inv(x, y);
+        double r = max(abs(p.x), abs(p.y));
+        if (!(r < t.edge + .42))
+          continue;
+        if (t.mask && r < 4 &&
+            ((t.mask >> (int(p.x + 4) + 8 * int(p.y + 4))) & 1))
+          continue;
+        double z = 1 / (1 + inv.g * x + inv.h * y);
+        P a{(inv.a - p.x * inv.g) * z, (inv.b - p.x * inv.h) * z},
+            b{(inv.d - p.y * inv.g) * z, (inv.e - p.y * inv.h) * z};
+        double rx = a.len() * m.sigma, ry = b.len() * m.sigma;
+        if (!(rx > .00001 && ry > .00001 && rx < 2.5 && ry < 2.5))
+          continue;
+        double bound = t.width * .5;
+        if (abs(p.x) > min(t.edge + 2.65 * rx, bound - min(.4, rx * 1.6)) ||
+            abs(p.y) > min(t.edge + 2.65 * ry, bound - min(.4, ry * 1.6)))
+          continue;
+        if (!moving && r < 4 &&
+            abs(p.x / t.step - round(p.x / t.step)) > 2.8 * rx / t.step &&
+            abs(p.y / t.step - round(p.y / t.step)) > 2.8 * ry / t.step)
+          continue;
+        int intensity = im.at(x, y);
+        if (intensity >= 246)
+          continue;
+        Pattern::Value v{};
+        P dm{};
+        if (!moving)
+          v = t.sample(p, rx, ry);
+        else {
+          P shift{a.dot(m.motion), b.dot(m.motion)};
+          if (abs(p.x) + abs(shift.x) * .5 > t.width * .5 - .08 ||
+              abs(p.y) + abs(shift.y) * .5 > t.width * .5 - .08)
+            continue;
+          for (int j = -6; j <= 6; j++) {
+            double u = j / 13.;
+            auto f = t.sample(p + shift * u, rx, ry);
+            v.v += f.v / 13;
+            v.x += f.x / 13;
+            v.y += f.y / 13;
+            v.s += f.s / 13;
+            dm = dm + (a * f.x + b * f.y) * (u / 13);
+          }
+        }
+        if (max(rx, ry) > .25 && !moving) {
+          // The surroundings are unknown beyond the edge of the print. Use
+          // mid-gray as a nuisance background for a partially covered aperture.
+          auto cover = [&](double p, double r) {
+            return table[clamp(int((bound - abs(p)) / r * 512 + 2048.5), 0,
+                               4096)]
+                .cdf;
+          };
+          v.v += .5 * (1 - cover(p.x, rx) * cover(p.y, ry));
+        }
+        double range = m.white - m.black,
+               res = (intensity - m.black) / range - v.v;
+        double uv = p.x * v.x + p.y * v.y;
+        double robust = iter == 0 ? .35 : .13;
+        double weight = 1 / (1 + res * res / (robust * robust));
+        if (r < 3.99 && min(rx, ry) > .15 && t.n == 32)
+          weight *= .38;
+        double jac[] = {
+            v.x * p.x, v.x * p.y,     v.x, v.y * p.x, v.y * p.y, v.y, -p.x * uv,
+            -p.y * uv, v.s / m.sigma, v.v, 1 - v.v,   dm.x,      dm.y};
+        eq.add(jac, res, weight);
+        loss += min(.25, res * res);
+        n++;
+      }
+    }
+    if (n < 40)
+      return 1;
+    error = sqrt(loss / n);
+    double d[13];
+    if (!eq.solve(d, .0001))
+      break;
+    if (abs(d[6]) + abs(d[7]) > .06 || abs(d[0]) + abs(d[4]) > .3)
+      break;
+    H delta{1 + d[0], d[1], d[2], d[3], 1 + d[4], d[5], d[6], d[7]};
+    m.h = compose(m.h, delta.inv());
+    m.sigma = clamp(m.sigma + d[8], .24, 3.5);
+    double contrast = m.white - m.black;
+    m.white = clamp(m.white + d[9] * contrast, 25., 255.);
+    m.black = clamp(m.black + d[10] * contrast, 0., m.white - 20.);
+    if (moving)
+      m.motion = m.motion + P{clamp(d[11], -2., 2.), clamp(d[12], -2., 2.)};
+    if (iter >= 2 && abs(d[2]) + abs(d[5]) + abs(d[0]) + abs(d[4]) < .00012 &&
+        abs(d[8]) < .002)
+      break;
+  }
+  return error;
+}
+struct V {
+  double x, y, z;
+  V operator+(V b) const { return {x + b.x, y + b.y, z + b.z}; }
+  V operator-(V b) const { return {x - b.x, y - b.y, z - b.z}; }
+  V operator*(double k) const { return {x * k, y * k, z * k}; }
+  double dot(V b) const { return x * b.x + y * b.y + z * b.z; }
+  V cross(V b) const {
+    return {y * b.z - z * b.y, z * b.x - x * b.z, x * b.y - y * b.x};
+  }
+  double len() const { return sqrt(dot(*this)); }
+  V unit() const { return *this * (1 / max(len(), 1e-12)); }
+};
+struct Rigid {
+  V a, b, t;
+  void fix() {
+    a = a.unit();
+    b = a.cross(b).cross(a).unit();
+  }
+  double optimize(const caracal_config_t &c, H h) {
+    double cost = 0;
+    for (int iter = 0; iter < 18; iter++) {
+      Normal<6> eq;
+      cost = 0;
+      for (double u : {-1., 0., 1.})
+        for (double v : {-1., 0., 1.}) {
+          auto q = a * u + b * v, p = q + t;
+          double x = p.x / p.z, y = p.y / p.z;
+          auto goal = h(u, v);
+          double dx = (goal.x - c.cx) / c.fx - x,
+                 dy = (goal.y - c.cy) / c.fy - y;
+          cost += dx * dx + dy * dy;
+          eq.add({1., 0., -x, -x * q.y, q.z + x * q.x, -q.y}, dx * p.z);
+          eq.add({0., 1., -y, -q.z - y * q.y, y * q.x, q.x}, dy * p.z);
+        }
+      double d[6];
+      if (!eq.solve(d))
+        return 1e10;
+      t = t + V{d[0], d[1], d[2]};
+      V w{d[3], d[4], d[5]};
+      a = a + w.cross(a);
+      b = b + w.cross(b);
+      fix();
+      if (w.len() < 1e-9)
+        break;
+    }
+    return t.z > 0 ? cost : 1e10;
+  }
+};
+} // namespace
+bool verifySmall(Image im, Layout l, Hit &hit) {
+  Pattern t(l, hit.id);
+  auto z = measure(im, l, hit.h);
+  double mid = (z.black + z.white) * .5;
+  z.white = min(255., mid + .86 * z.range);
+  z.black = max(0., mid - .86 * z.range);
+  Model m{hit.h, z};
+  double loss = fit(im, t, m, 8);
+  if (loss > .065 && z.range < 125) {
+    Model broad{hit.h, z};
+    broad.sigma = 1.15;
+    double err = fit(im, t, broad, 9);
+    if (err < loss)
+      m = broad, loss = err;
+  }
+  // Compare to the physical template including the two guard zones.
+  if (loss > (l.grid ? .09 : .085) || m.sigma < .30 || m.sigma > 1.60 ||
+      m.white - m.black < max(36., .35 * z.range))
+    return false;
+  // Under severe blur the frame alone can fit a chance alias.
+  // Require independent payload support for weak optical fits.
+  if (hit.bits < 7 && (m.sigma > .94 || hit.margin < 1.4))
+    return false;
+  // A sub-30 px, near-square candidate permits very little perspective.
+  // Reject spurious fits which shrink the visible support to a sliver.
+  auto a = m.h(1, 0) - m.h(), b = m.h(0, 1) - m.h();
+  if (abs(m.h.g) + abs(m.h.h) > .028 ||
+      abs(a.dot(b)) > .24 * a.len() * b.len() ||
+      min(a.len(), b.len()) < .76 * max(a.len(), b.len()))
+    return false;
+  int strong = 0;
+  double sum = 0;
+  auto g = m.h;
+  for (int i = 0; i < 4; i++, g = g.turn()) {
+    double edge = 0;
+    for (int j = -4; j <= 4; j++) {
+      double w = im(g(j, -(l.width * .5 + l.edge) * .5)),
+             z = im(g(j, -(4 + l.edge) * .5));
+      if (min(w, z) < 0)
+        return false;
+      edge += w - z;
+    }
+    strong += edge > max(40., .40 * (m.white - m.black));
+    sum += edge;
+  }
+  if (strong < 3 || sum < max(320., 2.6 * (m.white - m.black)))
+    return false;
+  hit.h = m.h;
+  return true;
+}
+void refine(Image im, Layout l, Hit &hit) {
+  H h = hit.h;
+  double pitch = max((h(1, 0) - h()).len(), (h(0, 1) - h()).len());
+  if (l.sheet || hit.count || pitch < 1.15 || pitch > 80)
+    return;
+  Pattern t(l, hit.id);
+  Model m{h, measure(im, l, h)};
+  double loss = fit(im, t, m, 6);
+  if (m.sigma > 1.08 && loss > .052 && loss < .195 && pitch > 5 && pitch < 16) {
+    // Estimate the streak axis from the small eigenvector of the image
+    // structure tensor. Jointly fit its components and the inverse warp.
+    double xx = 0, xy = 0, yy = 0;
+    for (int y = -30; y <= 30; y++)
+      for (int x = -30; x <= 30; x++) {
+        auto p = m.h(x / 8., y / 8.);
+        double a = im(p + P{1, 0}) - im(p - P{1, 0}),
+               b = im(p + P{0, 1}) - im(p - P{0, 1});
+        xx += a * a;
+        xy += a * b;
+        yy += b * b;
+      }
+    double angle = .5 * atan2(2 * xy, xx - yy) + pi * .5;
+    Model motion = m;
+    motion.sigma = .8;
+    motion.motion = P{cos(angle), sin(angle)} * clamp(m.sigma * 4.6, 4., 13.);
+    double err = fit(im, t, motion, 8, true);
+    if (err < loss * .85) {
+      m = motion;
+      loss = err;
+    }
+  }
+  if (loss < .235)
+    hit.h = m.h;
+}
+void pose(const caracal_config_t &c, Layout l, const Hit &hit,
+          caracal_detection_t &out) {
+  out = {};
+  out.id = hit.id;
+  out.vtc_bits = hit.bits;
+  out.margin = hit.margin;
+  out.mesh_count = hit.count;
+  for (int i = 0; i < hit.count; i++)
+    out.mesh_xy[2 * i] = hit.mesh[i].x, out.mesh_xy[2 * i + 1] = hit.mesh[i].y;
+  auto corners = hit.h.corners(l.width * .5);
+  for (int i = 0; i < 4; i++)
+    out.corners[2 * i] = corners[i].x, out.corners[2 * i + 1] = corners[i].y;
+  if (!(c.fx > 0 && c.fy > 0 && c.side_m > 0))
+    return;
+  double radius = l.cells() * .5;
+  H h = hit.h.scale(radius);
+  V x{(h.a - c.cx * h.g) / c.fx, (h.d - c.cy * h.g) / c.fy, h.g},
+      y{(h.b - c.cx * h.h) / c.fx, (h.e - c.cy * h.h) / c.fy, h.h},
+      z{(h.c - c.cx) / c.fx, (h.f - c.cy) / c.fy, 1};
+  Rigid p{x, y, z * (2 / (x.len() + y.len()))};
+  p.fix();
+  V ray = z.unit();
+  Rigid alt{p.a - ray * (2 * p.a.dot(ray)), p.b - ray * (2 * p.b.dot(ray)),
+            p.t};
+  alt.fix();
+  double e = p.optimize(c, h), other = alt.optimize(c, h);
+  if (other < e)
+    p = alt, e = other;
+  if (!(e < 1e8))
+    return;
+  V t = p.t * (c.side_m * radius / l.width), a = p.a, b = p.b, d = a.cross(b);
+  double r[] = {a.x, b.x, d.x, a.y, b.y, d.y, a.z, b.z, d.z};
+  copy_n(r, 9, out.rotation);
+  out.translation[0] = t.x;
+  out.translation[1] = t.y;
+  out.translation[2] = t.z;
+  out.pose_valid = 1;
+}
+} // namespace caracal

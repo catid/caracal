@@ -1,6 +1,6 @@
 # Caracal — Soft-Decision, Zero-Corner 3D Fiducial Markers
 
-> **Preview Status (`0.1.0-alpha`):** Early research preview — the C99 library, `CMake` build, tests, and full benchmark tables are landing next. APIs and print dictionaries are **not frozen yet**.
+> **Preview Status (`0.1.0-alpha`):** Early research preview — APIs and print dictionaries are **not frozen yet** and will evolve before `1.0`. See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for optical, SIMD, and null-clutter benchmarks.
 
 Classic fiducial markers like AprilTag and ArUco work well at medium range, straight on, when all four outer corners are cleanly visible. Push them into real robotics and drone flight — `80°` grazing approach angles, heavy motion blur, specular glare, or hovering inches off the ground where the outer border crops out of frame — and hard-threshold quad detectors drop lock right when you need pose most.
 
@@ -94,6 +94,66 @@ Instead of relying on a single binary threshold and four outer quad corners, Car
 | **`erasure_mask`** | Known center hole ($`\le 4 \times 4`$ cells) | `d = 12` residual (`180/180` even at `82°`) | Branded docks, fasteners, optical ports, charging pads |
 | **DPM ($`D_4 \times \{\pm 1\}`$)** *(preview)* | Polarity & mirror-invariant `8×8` | `3,664` IDs, `d = 24` across all `16` states | Etched metal, backlit glass, mirrors, harsh glare |
 | **Fisheye / Curved** *(preview)* | Local `X`-saddle lattice | `80.3%` outer `170°` corners, `360/360` `40°` pipes | Multi-camera fisheye calibration & cylindrical robotics |
+
+---
+
+## Quick Start (C99)
+
+`libcaracal` has zero external runtime dependencies, zero static mutable state (`0` BSS bytes), and zero internal heap allocations — callers supply one reusable scratch buffer sized by `caracal_workspace_size()`.
+
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+```
+
+Render a `CARACAL_GRID` marker with `caracal_ink()` and decode its 6-DoF pose with `caracal_detect()`:
+
+```c
+#include <caracal/caracal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void) {
+    enum { W = 640, H = 480, TAG_PX = 264 };
+    uint8_t *gray = (uint8_t *)malloc(W * H);
+    size_t ws_bytes = caracal_workspace_size(W, H);
+    void *ws_mem = malloc(ws_bytes);
+    if (!gray || !ws_mem) return 1;
+
+    for (int i = 0; i < W * H; ++i) gray[i] = 148;
+    for (int y = 0; y < TAG_PX; ++y) {
+        for (int x = 0; x < TAG_PX; ++x) {
+            double u = (x + 0.5) / TAG_PX - 0.5;
+            double v = (y + 0.5) / TAG_PX - 0.5;
+            int ink = caracal_ink(CARACAL_GRID, 93, 0.0, u, v);
+            gray[((H - TAG_PX) / 2 + y) * W + (W - TAG_PX) / 2 + x] =
+                (uint8_t)(ink ? 232 : 16);
+        }
+    }
+
+    caracal_config_t cfg = {0};
+    cfg.profile = CARACAL_GRID;
+    cfg.fx = 600.0; cfg.fy = 600.0;
+    cfg.cx = (W - 1) * 0.5; cfg.cy = (H - 1) * 0.5;
+    cfg.side_m = 0.30; /* 300 mm physical print width */
+
+    caracal_workspace_t ws = {ws_mem, ws_bytes};
+    caracal_detection_t det;
+    int n = caracal_detect(&cfg, ws, gray, W, H, W, &det, 1);
+    if (n != 1 || det.id != 93 || !det.pose_valid) return 1;
+
+    printf("Decoded ID=%d  Z=%.3f m  VTC=%.1f bits\n",
+           det.id, det.translation[2], det.vtc_bits);
+    free(ws_mem);
+    free(gray);
+    return 0;
+}
+```
+
+- **Detailed measurements & `0.x` roadmap:** [docs/BENCHMARKS.md](docs/BENCHMARKS.md)
+- **Blender 4.3 Cycles scene & live-HUD scripts:** [tools/blender_showcase/](tools/blender_showcase/README.md)
 
 ## Full Showcase Contact Sheet
 

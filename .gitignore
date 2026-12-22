@@ -1,0 +1,16 @@
+build/
+build-*/
+cmake-build-*/
+*.o
+*.a
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+__pycache__/
+*.pyc
+.DS_Store
+.cache/
+.vscode/
+compile_commands.json

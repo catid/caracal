@@ -1,0 +1,132 @@
+# Caracal Benchmarks & Validation (`0.1.0-alpha` Preview)
+
+> **Preview Posture (`0.1.0-alpha`):** All numbers below come from reproducible single-thread C++20/C99 test harnesses and Blender Cycles optical simulations. The `caracal.h` C99 ABI and printed code dictionaries are **not frozen yet** and will be refined prior to a `1.0` print freeze.
+
+---
+
+## 1. Algebraic Parameters of Shipped `0.1.0-alpha` Profiles
+
+`CARACAL_FAR` and `CARACAL_GRID` share the `[64, 12]` coarse Walsh–Hadamard coset over leader `0xe7c61ad554a79c18` (`4,096` IDs, minimum cyclic Hamming distance $`d = 24`$ across all four $`90^\circ`$ rotations).
+
+| Profile | Print Width (Cells) | Payload Structure | Fixed Interior `X`-Saddles | Coarse Rotational Distance |
+| :--- | ---: | :--- | ---: | ---: |
+| `CARACAL_FAR` | `12` | Solid `8×8` + `1`-cell black border + `1`-cell white quiet zone | `0` | `24` |
+| `CARACAL_GRID` | `11` | `CSHC-16` `8×8` + `1`-cell black border + `0.5`-cell white quiet zone | `49` | `24` |
+| `CARACAL_ARRAY16` | `16` | Frameless `CSHC-16` `16×16` (`64×64` microgrid, no outer border) | `225` | Window-synchronized |
+
+For zero-corner interior crops (`0 / 4` outer corners visible), every $`4 \times 4`$ cell window (`16` cells = `16` sync bits + `48` fine payload bits) is certified across all `4,095` nonzero message differences and all signed window state pairs (`tests/caracal_windows.cpp`):
+
+| Family | Signed `4×4` Window States | Distinct State Pairs | Min Sync Distance (`/16`) | Within-State ID Distance (`/48`) | Min Joint Cross-State Distance (`/64`) |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `CARACAL_GRID` | `50` | `1,225` | `4` | `13` | `10` |
+| `CARACAL_ARRAY16` | `338` | `56,953` | `3` | `13` | `6` |
+
+---
+
+## 2. SIMD `FWHT` Kernel & Full-Frame Detector Latency
+
+Single-orientation `[4096]` signed `int16_t` Fast Walsh–Hadamard Transform (`FWHT`) latency (including runtime ISA dispatch, 64-sample projection, radix-4 transform, and top-2 runner-up tracking inside `8 KiB` of stack scratch, `0` heap allocations, `0` BSS bytes):
+
+| Platform & ISA Backend | `FWHT` Median (`p50`) | `FWHT` Tail (`p95`) | Transform Scratch |
+| :--- | ---: | ---: | ---: |
+| x86-64 `AVX-512BW` (AMD Threadripper PRO 9985WX, fused projection + radix-4) | **`0.200 µs`** | `0.212 µs` | `8 KiB` stack |
+| x86-64 `AVX2` (AMD Threadripper PRO 9985WX, 16-lane `int16_t`) | **`0.704 µs`** | `0.751 µs` | `8 KiB` stack |
+| ARM64 `NEON` (8-lane `int16x8_t`) | **`2.230 µs`** | — | `8 KiB` stack |
+| Portable C++20 `Scalar` (AMD Threadripper PRO 9985WX) | `6.595 µs` | `6.628 µs` | `8 KiB` stack |
+
+End-to-end single-thread full-frame detection + 6-DoF pose estimation latency in milliseconds (`p50 / p95`, `200` trials per cell, `120 px` marker at `640×480` VGA $`f_x = 600`$ and `1920×1080` HD $`f_x = 1100`$, AMD Threadripper PRO 9985WX):
+
+| Resolution | Detector / Profile | Single-Tag (`ms` `p50/p95`) | Multi-Tag (`ms` `p50/p95`) | Tag-Free $`H_0`$ Clutter (`ms` `p50/p95`) |
+| :--- | :--- | ---: | ---: | ---: |
+| `640×480` | `CARACAL_FAR` | **`2.71 / 2.97`** | `15.10 / 19.83` | `20.88 / 52.03` |
+| `640×480` | `CARACAL_GRID` | **`3.61 / 4.16`** | `17.88 / 22.79` | `22.99 / 55.05` |
+| `640×480` | `CARACAL_ARRAY16` | **`1.01 / 2.25`** | **`2.57 / 2.99`** | **`2.44 / 5.09`** |
+| `640×480` | AprilTag 3 `36h11` (`decimate=1`) | `12.66 / 14.74` | `12.66 / 14.74` | `9.38 / 12.71` |
+| `1920×1080` | `CARACAL_FAR` | **`3.26 / 4.59`** | **`32.51 / 43.93`** | **`39.36 / 114.72`** |
+| `1920×1080` | `CARACAL_GRID` | **`4.14 / 6.30`** | **`36.77 / 52.81`** | **`47.47 / 125.79`** |
+| `1920×1080` | `CARACAL_ARRAY16` | **`2.98 / 8.18`** | **`11.95 / 18.37`** | **`10.08 / 15.45`** |
+| `1920×1080` | AprilTag 3 `36h11` (`decimate=1`) | `96.06 / 132.16` | `96.06 / 132.16` | `83.64 / 112.65` |
+
+---
+
+## 3. Optical Robustness & Zero-Corner Occlusion (`200` Paired Trials / Condition)
+
+Across `109` optical conditions (`65,400` positive trials total across the three `Caracal` profiles), `libcaracal` committed **`0` wrong IDs**. Counts below report exact ID + 6-DoF pose recoveries out of `200` paired optical draws per condition:
+
+| Optical Stress Condition | `CARACAL_FAR` (`/200`) | `CARACAL_GRID` (`/200`) | `CARACAL_ARRAY16` (`/200`) | AprilTag 3 `36h11` (`d=1`) (`/200`) |
+| :--- | ---: | ---: | ---: | ---: |
+| Small footprint (`30 px` print width) | **`200`** | **`200`** | — | **`200`** |
+| Grazing tilt `78°` | **`200`** | **`200`** | — | **`200`** |
+| Grazing tilt `80°` | **`200`** | **`200`** | — | `199` |
+| Grazing tilt `82°` | **`200`** | `190` | — | `163` |
+| Grazing tilt `82°` + `15%` specular glare | **`166`** | `165` | — | `0` |
+| Defocus blur ($`\sigma = 2.5\text{ px}`$ PSF) | **`200`** | **`200`** | — | **`200`** |
+| Defocus blur ($`\sigma = 3.0\text{ px}`$ PSF) | **`200`** | **`200`** | — | **`200`** |
+| Linear motion blur (`12 px`) | **`200`** | **`200`** | — | **`200`** |
+| Dim low-contrast (`20 px`, `45/165 DN`, $`\sigma = 1.2\text{ px}`$) | **`101`** | `65` | `0` | `4` |
+| Centered crop (`25%` area, **`0 / 4` outer corners**) | `0` | **`200`** | **`200`** | `0` |
+| Centered crop (`35%` area, **`0 / 4` outer corners**) | `0` | **`200`** | **`200`** | `0` |
+| Centered crop (`50%` area, **`0 / 4` outer corners**) | `0` | **`200`** | **`200`** | `0` |
+| Centered crop (`75%` area, **`0 / 4` outer corners**) | `0` | **`200`** | **`200`** | `18` |
+
+---
+
+## 4. Null-Hypothesis Clutter Audit ($`H_0`$)
+
+Each profile was tested with `multiple = 1` enabled across `100,000` distinct `160×160` structured clutter crops (checkerboards, barcodes, text, grids, high-contrast edges) and `20,000` `640×480` VGA clutter frames (**`8.704 × 10^9` pixels** per profile):
+
+| Detector (`multiple = 1`) | Frames Tested | Total Pixels Scanned | False Accepts | Wrong Positive IDs (`/21,800`) |
+| :--- | ---: | ---: | ---: | ---: |
+| `CARACAL_FAR` | `120,000` | `8,704,000,000` | **`0`** | **`0`** |
+| `CARACAL_GRID` | `120,000` | `8,704,000,000` | **`0`** | **`0`** |
+| `CARACAL_ARRAY16` | `120,000` | `8,704,000,000` | **`0`** | **`0`** |
+| AprilTag 3 `36h11` (`d=1`) | `120,000` | `8,704,000,000` | `5` | `0` |
+
+*Methodological note:* Zero false accepts over `120,000` synthetic and natural-negative frames confirm threshold calibration against structured clutter (including 1D barcode rejection), but do not establish a population false-accept rate on unseen camera deployments.
+
+---
+
+## 5. Known-Erasure Cutouts & Research Preview Capabilities
+
+### A. Center Cutouts (`erasure_mask` — Shipped in `caracal.h`)
+Replacing the central $`4 \times 4`$ payload cells (`16` of `64` cells, `erasure_mask = 0x00003c3c3c3c0000`) with arbitrary non-fiducial artwork (stripes, concentric rings, or a solid vector emblem; `60` trials × `3` artworks = `180` trials per condition) leaves residual cyclic Hamming distance $`d_{\mathrm{res}} = 12`$ ($`d_{\mathrm{res}} = 20`$ for a $`2 \times 2`$ hole `0x0000001818000000`):
+
+| Condition (`4×4` `16`-Cell Center Emblem) | `CARACAL_FAR` Unmasked | `CARACAL_FAR` + `erasure_mask` | `CARACAL_GRID` Unmasked | `CARACAL_GRID` + `erasure_mask` |
+| :--- | ---: | ---: | ---: | ---: |
+| Nominal (`120 px`) | `148 / 180` | **`180 / 180`** (`0.15 mm` `p50`) | `149 / 180` | **`180 / 180`** (`0.14 mm` `p50`) |
+| Steep grazing (`82°` tilt) | `147 / 180` | **`180 / 180`** (`6.72 mm` `p50`) | `138 / 180` | **`180 / 180`** (`7.11 mm` `p50`) |
+| Long range (`15 px` tag) | `58 / 180` | **`180 / 180`** | `67 / 180` | **`177 / 180`** |
+| `4:1` shadow + `15%` specular glare | `133 / 180` | **`156 / 180`** | `142 / 180` | **`171 / 180`** |
+
+### B. Polarity- & Mirror-Invariant Direct Part Marking ($`D_4 \times \{\pm 1\}`$ Research Preview)
+A `[64, 16]` 8-coset `GF(64)` trace subcode quotiented by the `16`-element symmetry group $`D_4 \times \{\pm 1\}`$ (`4` rotations × `2` reflections × `2` global contrast polarities) yields **`3,664` free signed orbits** at exact minimum Hamming distance $`d = 24`$ (`0` mirror or polarity aliases; `0.49 µs` positive / `0.93 µs` $`H_0`$ full 8-coset `AVX-512BW` `FWHT`):
+- **Globally contrast-inverted brushed metal (`30 / 45 / 60 DN` anisotropic grain):** **`600 / 600` (`100%`)** recall, **`0` wrong IDs**, and **`0 / 20,000`** $`H_0`$ clutter accepts (vs `0 / 600` for polarity-fixed `CARACAL_FAR` and default single-pass `AprilTag`).
+
+### C. Extreme Fisheye (`170°`) & Cylindrical Surface Calibration (Research Preview)
+- **`170°` Equisolid Fisheye (`100` views, outer-20% high-distortion sensor perimeter):** Local `X`-saddle mesh growth recovers **`80.3%`** of outer-perimeter corners with **`0` wrong labels**, `0.057%` $`f_x`$ error, and `0.000059` $`k_1`$ error (vs `31.9%` / `39.2%` outer recall for `OpenCV ChArUco 6×6` / `4×4`, and `73.8%` outer recall for `AprilGrid` `tag36h11`; `AprilGrid` achieves tighter overall reprojection RMS `0.1386 px` vs `0.2725 px`).
+- **Curved Cylindrical Surfaces (`30 / 50 / 100 mm` diameter pipes up to `40°` view angle):** **`360 / 360` (`100%`)** lock with **`0.883°` / `0.064 mm`** median pose error via strip saddle unwarping (where planar quad detectors collapse to `60 / 360`).
+
+---
+
+## 6. Close-Range Geometric Limits & Pre-`1.0` Roadmap
+
+At normal incidence with a VGA camera ($`640 \times 480`$, $`f = 600\text{ px}`$), the physical field of view at distance $`z`$ is $`(640z/600,\; 480z/600)`$ — just **`53.3 × 40.0 mm`** at $`z = 50\text{ mm}`$. Guaranteeing a complete $`4 \times 4`$ cell window across every camera roll angle $`\theta`$ and translational phase requires physical cell pitch $`p`$ satisfying:
+
+```math
+p \le \frac{20\sqrt{2}}{4.5} \approx 6.285\text{ mm}
+```
+
+Accordingly, on a `420 mm` `CARACAL_GRID` (`38.2 mm` pitch) or `500 mm` `CARACAL_ARRAY16` (`31.25 mm` pitch), uninterrupted full-window lock extends from `15–20 m` down to `~0.16–0.18 m` (as shown in the rooftop drone descent). Reaching `50 mm` contact altitude on a `500 mm` pad requires finer micro-subdivision, which is an active target for the `1.0` print specification alongside:
+1. Unifying the $`D_4 \times \{\pm 1\}`$ signed-orbit codebook (`CARACAL_ALLOW_INVERTED`) into the core C99 API;
+2. Adding an optional user-supplied pixel-to-ray lens distortion callback (`struct_size`-versioned `caracal_config_t`) for direct fisheye PnP;
+3. Expanding empirical validation from synthetic Cycles + real negative photos to physical printed markers across global-shutter and rolling-shutter cameras.
+
+---
+
+## 7. Prior Art & Credits
+
+Caracal builds on decades of open fiducial marker and coding-theory research:
+- **AprilTag 1 / 2 / 3:** Edwin Olson (2011), John Wang & Edwin Olson (2016), Maximilian Krogius, Acshi Haggenmiller & Edwin Olson (2019).
+- **ArUco & ChArUco:** Sergio Garrido-Jurado, Rafael Muñoz-Salinas, Francisco José Madrid-Cuevas & Manuel Jesús Marín-Jiménez (2014).
+- **Rune-Tag, Stag & TopoTag:** Filippo Bergamasco et al. (2011), Burak Benligiray, Cihan Topal & Cuneyt Akinlar (2019), Guoxing Yu et al. (2020).
+- **Fast Walsh–Hadamard & First-Order Reed–Muller Decoding:** Green machine / Sylvester-Hadamard soft-decision correlation decoding (Green 1966; MacWilliams & Sloane 1977).
