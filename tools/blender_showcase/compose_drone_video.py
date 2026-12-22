@@ -1,27 +1,43 @@
 #!/usr/bin/env python3
 """Run real libcaracal HUD on all 84 drone descent frames, compose 1920x1080 split-screen, and encode MP4+GIF."""
+import argparse
 import json
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+SCRIPT_DIR = Path(__file__).resolve().parent
+ROOT = Path(os.environ.get("CARACAL_WORK_ROOT") or SCRIPT_DIR.parent)
 OUT = ROOT / "renders" / "drone_landing"
-HUD = ROOT / "tools" / "annotate_hud.py"
+HUD = SCRIPT_DIR / "annotate_hud.py"
 TRAJ = json.loads((OUT / "trajectory.json").read_text())
 
 HUD_DIR = OUT / "hud"
 SPLIT_DIR = OUT / "split"
 DET_DIR = OUT / "detections"
-for d in (HUD_DIR, SPLIT_DIR, DET_DIR):
+KF_DIR = OUT / "keyframes"
+for d in (HUD_DIR, SPLIT_DIR, DET_DIR, KF_DIR):
     d.mkdir(parents=True, exist_ok=True)
+
+ap = argparse.ArgumentParser(description=__doc__)
+ap.add_argument("--keyframes-only", action="store_true", help="Compose only the 5 anchor keyframes (0,20,42,64,83)")
+ap.add_argument("--gif-width", type=int, default=800)
+ap.add_argument("--gif-fps", type=int, default=12)
+ap.add_argument("--gif-colors", type=int, default=96)
+ap.add_argument("--gif-dither", default="none")
+args = ap.parse_args()
+
+ANCHOR_FRAMES = {0: "kf_01_15m.png", 20: "kf_02_5m.png", 42: "kf_03_1p5m.png", 64: "kf_04_0p40m.png", 83: "kf_05_0p18m.png"}
+selected = [r for r in TRAJ if (not args.keyframes_only or r["frame"] in ANCHOR_FRAMES)]
 
 hits = 0
 wrong_ids = 0
 zero_corner_hits = 0
 records = []
 
-for row in TRAJ:
+for row in selected:
     f = row["frame"]
     z_gt = row["z_m"]
     fx = row["fx"]
@@ -40,7 +56,8 @@ for row in TRAJ:
         "--profile", "grid",
         "--fx", f"{fx:.6f}", "--fy", f"{fy:.6f}",
         "--side-m", f"{side_m:.6f}",
-        "--title", "LIBCARACAL  /  LIVE POSE",
+        "--title", "LIBCARACAL  LIVE",
+        "--frame-idx", str(f),
         "--save-json", str(det_json),
     ], check=True)
 
@@ -61,27 +78,27 @@ for row in TRAJ:
     else:
         vc, mc, tz, vtc = -1, 0, -1.0, 0.0
 
-    # Dynamic stage title & caption derived directly from live libcaracal lock mode
+    # Dynamic stage title & crisp concise caption derived directly from live libcaracal lock mode
     if d0 is None:
         stage = "TRACKING TRANSITION"
         cap = f"Single-code 420 mm CARACAL_GRID #93 descent at {z_gt:.2f} m altitude."
     elif vc == 0 and mc > 0:
-        stage = "STAGE 4  /  ZERO-CORNER 4x4 WINDOW LOCK"
-        cap = f"All 4 outer corners have exited the camera view (0/4 corners). A 4x4 interior CSHC-16 window locks ID #93 ({mc} X-saddles, Z={tz*100:.1f} cm)."
+        stage = "04  /  ZERO-CORNER 4x4 WINDOW LOCK"
+        cap = f"0/4 outer corners visible — active 4x4 interior window locks ID #93 ({mc} X-saddles, Z = {tz*100:.1f} cm)."
     elif mc >= 45 and z_gt < 0.70:
-        stage = "STAGE 3  /  BORDER EXIT APPROACH"
-        cap = f"The 420 mm CARACAL_GRID #93 fills the belly-cam frame with {mc} glowing X-saddles locked as the outer border approaches exit."
+        stage = "03  /  BORDER EXIT APPROACH"
+        cap = f"CARACAL_GRID #93 fills the belly cam with {mc} locked X-saddles as outer corners approach exit (Z = {tz*100:.1f} cm)."
     elif mc >= 35:
-        stage = "STAGE 2  /  FULL 49-SADDLE MESH LOCK"
-        cap = f"All {mc} interior X-crossings resolve on CARACAL_GRID #93, providing sub-millimeter 6-DoF pose (Z={tz:.3f} m)."
+        stage = "02  /  FULL 49-SADDLE MESH LOCK"
+        cap = f"All {mc} interior X-crossings locked on CARACAL_GRID #93 — sub-millimeter 6-DoF pose (Z = {tz:.3f} m)."
     elif mc > 0:
-        stage = "STAGE 2  /  SADDLE MESH ACQUISITION"
-        cap = f"As altitude drops to {z_gt:.2f} m, {mc} interior CSHC-16 X-saddles activate alongside the coarse 8x8 lock on ID #93."
+        stage = "02  /  SADDLE MESH ACQUISITION"
+        cap = f"Altitude {z_gt:.2f} m — {mc} interior X-saddles lock alongside the coarse 8x8 pattern on ID #93."
     else:
-        stage = "STAGE 1  /  FAR COARSE 8x8 LOCK"
-        cap = f"At {z_gt:.2f} m altitude, the 420 mm CARACAL_GRID #93 spans {side_m*fx/z_gt:.1f} px — locked via coarse 8x8 Walsh coset (d=24) before saddles resolve."
+        stage = "01  /  FAR COARSE 8x8 LOCK"
+        cap = f"At {z_gt:.2f} m, the 420 mm tag spans {side_m*fx/z_gt:.1f} px — locked via coarse 8x8 Walsh coset (d = 24)."
 
-    badge = f"ALT {z_gt:5.2f} m   |   FRAME {f:02d}/83"
+    badge = f"ALT {z_gt:5.2f} m  |  FRAME {f:02d}/83"
     subprocess.run([
         sys.executable, str(HUD), "split",
         "--left", str(chase),
@@ -93,11 +110,18 @@ for row in TRAJ:
         "--caption", cap,
     ], check=True)
 
+    if f in ANCHOR_FRAMES:
+        shutil.copyfile(split_png, KF_DIR / ANCHOR_FRAMES[f])
+
     records.append({
         "frame": f, "z_gt": round(z_gt, 4), "detected": cnt > 0,
         "id": d0["id"] if d0 else None, "vc": vc, "mesh_count": mc,
         "tz_est": round(tz, 5) if d0 else None, "vtc_bits": round(vtc, 2),
     })
+
+if args.keyframes_only:
+    print(f"=== KEYFRAMES SUMMARY: {hits}/{len(selected)} | wrong_ids={wrong_ids} | zero_corner={zero_corner_hits} ===", flush=True)
+    sys.exit(0)
 
 summary = {
     "total_frames": len(TRAJ),
@@ -118,7 +142,9 @@ subprocess.run([
     "--mp4", str(mp4_path),
     "--gif", str(gif_path),
     "--fps", "24",
-    "--gif-fps", "15",
-    "--gif-width", "960",
+    "--gif-fps", str(args.gif_fps),
+    "--gif-width", str(args.gif_width),
+    "--gif-colors", str(args.gif_colors),
+    "--gif-dither", str(args.gif_dither),
 ], check=True)
 print("VIDEO_AND_GIF_DONE", flush=True)

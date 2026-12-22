@@ -1,17 +1,18 @@
 """Metre-scale geometry and Cycles materials for the Caracal scenes (Blender 4.3)."""
 import math
+import os
 from pathlib import Path
 
 import bpy
 from mathutils import Quaternion, Vector
 
-TEXTURES = Path(__file__).resolve().parents[1] / "textures"
+TEXTURES = Path(os.environ.get("CARACAL_TEXTURES_DIR") or (Path(__file__).resolve().parents[1] / "textures"))
 Z_AXIS = Vector((0, 0, 1))
 TAU = math.tau
 
 
 def setup_cycles_cpu(scene, width, height, samples=32, view_transform='Standard',
-                     exposure=0.0, max_bounces=6):
+                     exposure=0.0, max_bounces=6, diffuse_bounces=None, glossy_bounces=None):
     scene.render.engine = 'CYCLES'
     bpy.context.preferences.addons['cycles'].preferences.compute_device_type = 'NONE'
     scene.cycles.device = 'CPU'
@@ -24,8 +25,10 @@ def setup_cycles_cpu(scene, width, height, samples=32, view_transform='Standard'
     scene.cycles.samples = samples
     scene.cycles.use_adaptive_sampling = False
     scene.cycles.max_bounces = max_bounces
-    scene.cycles.diffuse_bounces = min(2, max_bounces)
-    scene.cycles.glossy_bounces = min(3, max_bounces)
+    scene.cycles.diffuse_bounces = min(2, max_bounces) if diffuse_bounces is None else diffuse_bounces
+    scene.cycles.glossy_bounces = min(3, max_bounces) if glossy_bounces is None else glossy_bounces
+    scene.cycles.transmission_bounces = min(2, max_bounces)
+    scene.cycles.transparent_max_bounces = 4
     scene.cycles.sample_clamp_indirect = 3.0
     scene.render.resolution_x = width
     scene.render.resolution_y = height
@@ -200,16 +203,41 @@ def mat_anodized_metal(name, base_color, roughness=0.32, metallic=0.88):
     return mat
 
 
+def mat_flat_matte(name, base_color, roughness=0.96, specular=0.03):
+    """Clean flat/matte solid diffuse material with zero procedural noise or glare."""
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes['Principled BSDF']
+    bsdf.inputs['Base Color'].default_value = (*base_color[:3], 1.0)
+    bsdf.inputs['Roughness'].default_value = roughness
+    bsdf.inputs['Metallic'].default_value = 0.0
+    bsdf.inputs['Specular IOR Level'].default_value = specular
+    return mat
+
+
+def mat_flat_rotor_disc(alpha=0.22):
+    """Uniform clean flat translucent rotor disc (no radial noise ramp for crisp GIF compression)."""
+    mat = mat_flat_matte('Rotor | flat disc', (0.08, 0.11, 0.15), roughness=0.95, specular=0.0)
+    bsdf = mat.node_tree.nodes['Principled BSDF']
+    bsdf.inputs['Alpha'].default_value = alpha
+    return mat
+
+
 def make_marker_plate(name, tex_path, side_m, location=(0, 0, 0), plate_thick=0.004,
-                      border_margin=0.022, roughness=0.78):
+                      border_margin=0.022, roughness=0.78, flat=False):
     """Return the assembly root. Its origin is the printed surface center."""
     tex_path = Path(tex_path).resolve(strict=True)
-    if not tex_path.is_relative_to(TEXTURES):
+    if not tex_path.is_relative_to(TEXTURES.resolve()):
         raise ValueError('Use original Caracal textures from the project textures directory')
     root = place(name, None, location)
-    dark = mat_anodized_metal(name+' | gunmetal', (0.085, 0.109, 0.135))
-    steel = mat_anodized_metal(name+' | stainless', (0.55, 0.61, 0.66), 0.25, 0.94)
-    rubber = mat_anodized_metal(name+' | gasket', (0.022, 0.025, 0.028), 0.8, 0.0)
+    if flat:
+        dark = mat_flat_matte(name+' | gunmetal', (0.06, 0.075, 0.095))
+        steel = mat_flat_matte(name+' | stainless', (0.45, 0.50, 0.55))
+        rubber = mat_flat_matte(name+' | gasket', (0.025, 0.028, 0.032))
+    else:
+        dark = mat_anodized_metal(name+' | gunmetal', (0.085, 0.109, 0.135))
+        steel = mat_anodized_metal(name+' | stainless', (0.55, 0.61, 0.66), 0.25, 0.94)
+        rubber = mat_anodized_metal(name+' | gasket', (0.022, 0.025, 0.028), 0.8, 0.0)
     width = side_m + 2*border_margin
     top = -0.0004
     box(name+' | deck', (width, width, plate_thick), (0, 0, top-plate_thick/2),
@@ -224,9 +252,9 @@ def make_marker_plate(name, tex_path, side_m, location=(0, 0, 0), plate_thick=0.
             cylinder('Hex bolt', r, r*0.52, (x,y,top+r*0.42), steel, root, r*0.065, 6)
             cylinder('Hex drive', r*0.45, r*0.01, (x,y,top+r*0.68), dark, root, sides=6)
 
-    mat = mat_anodized_metal(name+' | matte print', (1,1,1), roughness, 0)
+    mat = mat_anodized_metal(name+' | matte print', (1,1,1), 0.98 if flat else roughness, 0)
     bsdf = mat.node_tree.nodes['Principled BSDF']
-    bsdf.inputs['Specular IOR Level'].default_value = 0.18
+    bsdf.inputs['Specular IOR Level'].default_value = 0.0 if flat else 0.18
     tex_node = _node(mat, 'TexImage')
     tex_node.image = bpy.data.images.load(str(tex_path), check_existing=True)
     tex_node.interpolation = 'Closest'
@@ -408,23 +436,38 @@ def _rotor(mount, direction, phase, black, titanium, copper, steel, blur, blade,
     shutter.visible_shadow = False
 
 
-def build_quadcopter(name_prefix="Drone"):
+def build_quadcopter(name_prefix="Drone", flat=False):
     """-Y forward, +Z up. The returned local frame is the belly pinhole frame."""
     root = place(name_prefix, None, (0,0,0))
     root.empty_display_size = 0.04
-    carbon = mat_carbon_fiber()
-    black = mat_anodized_metal('Obsidian | matte Al', (0.021,0.029,0.041), 0.46, 0.71)
-    ti = mat_anodized_metal('Smoked titanium', (0.185,0.215,0.26), 0.28, 0.92)
-    steel = mat_anodized_metal('Turned alloy', (0.61,0.67,0.73), 0.23, 0.93)
-    copper = mat_anodized_metal('Wound copper', (0.9,0.265,0.066), 0.27, 0.82)
-    pearl = mat_anodized_metal('Ceramic | ice', (0.74,0.808,0.86), 0.24, 0.26)
-    amber = mat_anodized_metal('Signal orange', (0.98,0.138,0.008), 0.33, 0.22)
-    red = mat_emissive('Port', (1.0,0.006,0.002), 4.5)
-    green = mat_emissive('Starboard', (0.002,1.0,0.035), 3.5)
-    cyan = mat_emissive('CAN | status', (0.005,0.68,1), 2.3)
-    blur = mat_rotor_blur()
-    blade = mat_anodized_metal('Rotor | trailing edge', (0.04,0.051,0.072), 0.34, 0.35)
-    blade.node_tree.nodes['Principled BSDF'].inputs['Alpha'].default_value = 0.41
+    if flat:
+        carbon = mat_flat_matte('Drone | flat charcoal', (0.055, 0.068, 0.085))
+        black = mat_flat_matte('Drone | flat obsidian', (0.032, 0.040, 0.052))
+        ti = mat_flat_matte('Drone | flat titanium', (0.26, 0.30, 0.36))
+        steel = mat_flat_matte('Drone | flat alloy', (0.58, 0.63, 0.69))
+        copper = mat_flat_matte('Drone | flat copper', (0.85, 0.32, 0.08))
+        pearl = mat_flat_matte('Drone | flat ice white', (0.80, 0.85, 0.90))
+        amber = mat_flat_matte('Drone | flat signal orange', (0.98, 0.24, 0.02))
+        red = mat_emissive('Port', (1.0, 0.10, 0.08), 2.8)
+        green = mat_emissive('Starboard', (0.05, 1.0, 0.25), 2.4)
+        cyan = mat_emissive('CAN | status', (0.02, 0.82, 1.0), 2.0)
+        blur = mat_flat_rotor_disc(alpha=0.22)
+        blade = mat_flat_matte('Rotor | flat blade', (0.07, 0.09, 0.12))
+        blade.node_tree.nodes['Principled BSDF'].inputs['Alpha'].default_value = 0.45
+    else:
+        carbon = mat_carbon_fiber()
+        black = mat_anodized_metal('Obsidian | matte Al', (0.021,0.029,0.041), 0.46, 0.71)
+        ti = mat_anodized_metal('Smoked titanium', (0.185,0.215,0.26), 0.28, 0.92)
+        steel = mat_anodized_metal('Turned alloy', (0.61,0.67,0.73), 0.23, 0.93)
+        copper = mat_anodized_metal('Wound copper', (0.9,0.265,0.066), 0.27, 0.82)
+        pearl = mat_anodized_metal('Ceramic | ice', (0.74,0.808,0.86), 0.24, 0.26)
+        amber = mat_anodized_metal('Signal orange', (0.98,0.138,0.008), 0.33, 0.22)
+        red = mat_emissive('Port', (1.0,0.006,0.002), 4.5)
+        green = mat_emissive('Starboard', (0.002,1.0,0.035), 3.5)
+        cyan = mat_emissive('CAN | status', (0.005,0.68,1), 2.3)
+        blur = mat_rotor_blur()
+        blade = mat_anodized_metal('Rotor | trailing edge', (0.04,0.051,0.072), 0.34, 0.35)
+        blade.node_tree.nodes['Principled BSDF'].inputs['Alpha'].default_value = 0.41
 
     _gimbal(root, black, ti, steel, cyan)
     hull = [(-0.039,-0.104), (0.039,-0.104), (0.067,-0.063), (0.061,0.071),

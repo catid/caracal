@@ -1,14 +1,15 @@
 """Build the nine-image showcase with python3 scenes/build_contact_sheet.py."""
 import json
+import os
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-ROOT = Path(__file__).resolve().parents[1]
-STILLS = ROOT / 'renders' / 'stills'
+ROOT = Path(os.environ.get('CARACAL_WORK_ROOT') or Path(__file__).resolve().parents[1])
+STILLS = Path(os.environ.get('CARACAL_STILLS_DIR') or (ROOT / 'renders' / 'stills'))
 DESCENT = ROOT / 'renders' / 'drone_landing'
 FRAMES = DESCENT / 'keyframes'
-OUTPUT = STILLS / '00_caracal_showcase_contact_sheet.png'
+OUTPUT = Path(os.environ.get('CARACAL_CONTACT_SHEET_OUT') or (STILLS / '00_caracal_showcase_contact_sheet.png'))
 
 BLUE, GREEN, GOLD = (76,219,255), (75,250,177), (255,191,76)
 WHITE, MUTED, BG = (244,249,255), (178,203,223), (7,14,23)

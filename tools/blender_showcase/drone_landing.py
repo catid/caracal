@@ -2,6 +2,7 @@
 import argparse
 import json
 import math
+import os
 from pathlib import Path
 import sys
 import time
@@ -12,7 +13,7 @@ from mathutils import Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common as c
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(os.environ.get('CARACAL_WORK_ROOT') or Path(__file__).resolve().parents[1])
 OUTPUT = ROOT / 'renders' / 'drone_landing'
 BELLY = (1320, 1328, 24.0)
 CHASE = (942, 948, 38.0)
@@ -21,49 +22,34 @@ ANCHORS = {0: 15.0, 20: 5.0, 42: 1.5, 64: 0.40, 83: 0.18}
 
 
 def daylight(scene, artwork):
-    world = scene.world = bpy.data.worlds.new('Clear afternoon')
+    """Clean flat daylight sky + directional sun for crisp shadows and GIF-friendly flat surfaces."""
+    world = scene.world = bpy.data.worlds.new('Flat stylized daylight')
     world.use_nodes = True
-    sky = world.node_tree.nodes.new('ShaderNodeTexSky')
-    sky.sky_type = 'NISHITA'
-    sky.sun_disc = True
-    sky.sun_elevation = math.radians(44)
-    sky.sun_rotation = math.radians(125)
-    sky.air_density = 1.1
-    sky.dust_density = 1.2
-    sky.sun_size = math.radians(1.4)
-    sky.sun_intensity = 0.27
     bg = world.node_tree.nodes['Background']
-    bg.inputs['Strength'].default_value = 0.36
-    # Fixed neutral-density and daylight balance in scene-linear space.
-    balance = world.node_tree.nodes.new('ShaderNodeVectorMath')
-    balance.operation = 'MULTIPLY_ADD'
-    balance.inputs[1].default_value = (0.19, 0.20, 0.214)
-    balance.inputs[2].default_value = (0.09, 0.10, 0.12)  # broad sky fill
-    # Keep the real disc in the sky. Split out its direct irradiance into
-    # aligned Sun lights for Cycles receiver linking without double lighting.
-    diffuse = world.node_tree.nodes.new('ShaderNodeTexSky')
-    for key in ('sky_type', 'sun_elevation', 'sun_rotation', 'air_density', 'dust_density'):
-        setattr(diffuse, key, getattr(sky, key))
-    diffuse.sun_disc = False
+    bg.inputs['Strength'].default_value = 1.0
+
+    # Solid crisp sky blue for camera rays, neutral cool ambient fill for diffuse illumination.
+    # Avoids noisy Nishita dust/cloud gradients that bloat GIF palettes and dither patterns.
     ray = world.node_tree.nodes.new('ShaderNodeLightPath')
     mix = world.node_tree.nodes.new('ShaderNodeMixRGB')
+    mix.inputs[1].default_value = (0.31, 0.34, 0.38, 1.0)   # clean uniform sky fill
+    mix.inputs[2].default_value = (0.38, 0.60, 0.86, 1.0)   # crisp flat daylight sky
     world.node_tree.links.new(ray.outputs['Is Camera Ray'], mix.inputs[0])
-    world.node_tree.links.new(diffuse.outputs[0], mix.inputs[1])
-    world.node_tree.links.new(sky.outputs[0], mix.inputs[2])
-    world.node_tree.links.new(mix.outputs[0], balance.inputs[0])
-    world.node_tree.links.new(balance.outputs[0], bg.inputs['Color'])
+    world.node_tree.links.new(mix.outputs[0], bg.inputs['Color'])
 
-    # At 18 cm even a 44 degree source geometrically projects an arm
-    # across the print. Give only the paper an unoccluded solar component.
+    sun_elev = math.radians(48)
+    sun_rot = math.radians(125)
+    # Give the roof crisp drone cast shadows for instant altitude depth,
+    # while keeping the optical print unshadowed and cleanly below 246 DN.
     for label, shadow in [('Roof sunlight', True), ('Print sunlight', False)]:
         light = bpy.data.lights.new(label, 'SUN')
-        light.energy = 2.51
-        light.angle = sky.sun_size
-        light.color = (1, 0.93, 0.84)
+        light.energy = 2.42
+        light.angle = math.radians(1.0)
+        light.color = (1.0, 0.98, 0.95)
         light.use_shadow = shadow
-        sun = c.place(label, light, (math.sin(sky.sun_rotation), math.cos(sky.sun_rotation),
-                                    math.tan(sky.sun_elevation)))
-        c.look_at(sun, (0,0,0))
+        sun = c.place(label, light, (math.sin(sun_rot), math.cos(sun_rot),
+                                    math.tan(sun_elev)))
+        c.look_at(sun, (0, 0, 0))
         receivers = bpy.data.collections.new(label)
         receivers.objects.link(artwork)
         receivers.collection_objects[0].light_linking.link_state = 'EXCLUDE' if shadow else 'INCLUDE'
@@ -121,8 +107,8 @@ def camera(name, spec, parent=None):
     return obj, c.set_pinhole_camera(obj, *spec)
 
 
-def stripe_ring(radius, width, count, duty, mat):
-    """Flat, segmented road paint 0.3 mm above the concrete."""
+def stripe_ring(radius, width, count, duty, mat, z=-0.0044):
+    """Flat, segmented road paint cleanly above the landing disc (zero z-fighting)."""
     verts, faces = [], []
     segments = max(6, 192//count)
     for k in range(count):
@@ -130,7 +116,7 @@ def stripe_ring(radius, width, count, duty, mat):
         for i in range(segments+1):
             a = math.tau*(k+duty*(i/segments-0.5))/count
             for r in (radius-width/2, radius+width/2):
-                verts.append((r*math.cos(a), r*math.sin(a), -0.0047))
+                verts.append((r*math.cos(a), r*math.sin(a), z))
             j = base+2*i
             if i:
                 faces.append((j-2,j-1,j+1,j))
@@ -138,18 +124,22 @@ def stripe_ring(radius, width, count, duty, mat):
 
 
 def helipad():
-    deck = c.mat_concrete_rooftop()
-    gold = c.mat_concrete_rooftop((1.0,0.60,0.016))
-    chalk = c.mat_concrete_rooftop((0.9,0.93,0.91))
+    """Clean flat-shaded matte rooftop helipad with crisp solid geometric markings (zero noise)."""
+    deck = c.mat_flat_matte('Deck | flat slate', (0.145, 0.172, 0.210))
+    pad_disc = c.mat_flat_matte('Deck | inner pad', (0.092, 0.112, 0.142))
+    gold = c.mat_flat_matte('Paint | flat gold', (0.88, 0.58, 0.04))
+    chalk = c.mat_flat_matte('Paint | flat chalk', (0.66, 0.71, 0.77))
     c.box('Roof | reinforced deck', (30,30,0.44), (0,0,-0.225), deck, bevel=0.04)
-    stripe_ring(2.10, 0.12, 1, 1, gold)
-    stripe_ring(1.15, 0.054, 24, 0.58, chalk)
-    stripe_ring(2.245, 0.025, 4, 0.83, gold)
+    # Clean darker matte circular landing pad disc cleanly beneath the flat road paint (top = -0.0048).
+    c.cylinder('Deck | landing circle', 2.40, 0.0002, (0,0,-0.0049), pad_disc, sides=96)
+    stripe_ring(2.10, 0.13, 1, 1, gold, z=-0.0044)
+    stripe_ring(1.15, 0.058, 24, 0.58, chalk, z=-0.0044)
+    stripe_ring(2.26, 0.028, 4, 0.83, gold, z=-0.0044)
     for i in range(4):
-        quadrant = c.place('Paint | quadrant', None, (0,0,-0.0046))
+        quadrant = c.place('Paint | quadrant', None, (0,0,-0.0043))
         quadrant.rotation_euler.z = i*math.pi/2
         # Stenciled corner brackets stay outside the square mounting plate.
-        for start, extent, width, paint in [(0.312,0.147,0.029,gold), (0.39,0.084,0.013,chalk)]:
+        for start, extent, width, paint in [(0.312,0.147,0.032,gold), (0.39,0.084,0.015,chalk)]:
             a, b, d = start, start-extent, start-width
             c.mesh('Paint | corner', [(b,d,0), (d,d,0), (d,b,0), (a,b,0), (a,a,0), (b,a,0)],
                    [(0,1,2,3,4,5)], paint, parent=quadrant)
@@ -168,9 +158,10 @@ def helipad():
 
 
 def perimeter(deck, steel, dark):
-    orange = c.mat_anodized_metal('Safety | orange', (0.95,0.116,0.012), 0.53, 0.11)
-    white = c.mat_anodized_metal('Safety | reflector', (0.84,0.87,0.82), 0.31, 0.24)
-    amber = c.mat_emissive('Safety | beacon', (1.0,0.23,0.01), 3.6)
+    orange = c.mat_flat_matte('Safety | flat orange', (0.94,0.22,0.02))
+    white = c.mat_flat_matte('Safety | flat reflector', (0.80,0.84,0.88))
+    amber = c.mat_emissive('Safety | beacon', (1.0,0.34,0.02), 2.2)
+    parapet = c.mat_flat_matte('Roof | flat parapet', (0.22,0.25,0.30))
     for i, degrees in enumerate((40,156,210,330, 15,54,99,143,190,240,285,310)):
         angle = math.radians(degrees)
         p = c.place('Safety | perimeter', None, (3.2*math.cos(angle), 3.2*math.sin(angle), -0.005))
@@ -192,23 +183,16 @@ def perimeter(deck, steel, dark):
             # Low drain-side upstand, clear of the near edge at 15 m.
             wall.location.y = -0.24
             wall.scale.z = 0.39
-        c.box('Parapet', (22.16,0.16,0.69), (0,11,0.34), deck, wall, 0.014)
+        c.box('Parapet', (22.16,0.16,0.69), (0,11,0.34), parapet, wall, 0.014)
         c.box('Parapet | coping', (22.19,0.20,0.043), (0,11,0.70), steel, wall, 0.007)
-        for x in range(-10,11,2):
-            c.box('Parapet | buttress', (0.22,0.21,0.67), (x,10.85,0.33), deck, wall, 0.012)
-        c.box('Service channel', (0.29,24,0.035), (12.85,0,0), steel, wall)
-        if i == 2:
-            continue
-        for j in (-1,1):
-            c.tube('Utility | conduit', (j*1.4,10.62,0.105), (j*10.5,10.62,0.105), 0.044, steel, wall)
-            c.box('Utility | junction', (0.58,0.40,0.38), (j*1.4,10.61,0.19), dark, wall, 0.016)
+        for x in range(-10,11,4):
+            c.box('Parapet | buttress', (0.22,0.21,0.67), (x,10.85,0.33), parapet, wall, 0.012)
 
 
 def plant(steel, dark):
-    zinc = c.mat_anodized_metal('Enamel | cooling units', (0.58,0.64,0.67), 0.45, 0.28)
-    blue = c.mat_anodized_metal('PV | silicon', (0.012,0.054,0.138), 0.22, 0.66)
-    # The widest ground footprint is ±10 m in the yawed sensor frame.
-    # Keep tall equipment outboard of the four sides of that footprint.
+    """Clean stylized flat rooftop mechanical housings (no high-frequency aliasing louvers)."""
+    zinc = c.mat_flat_matte('Enamel | flat cooling', (0.38,0.43,0.49))
+    blue = c.mat_flat_matte('PV | flat silicon', (0.045,0.11,0.22))
     for x,y in [(-6,12.54),(-2.8,12.54),(2,12.54),(5.2,12.54),(-12.55,4),(-12.55,-2)]:
         unit = c.place('Chiller', None, (x,y,0))
         if x < -11:
@@ -217,90 +201,56 @@ def plant(steel, dark):
         c.box('Chiller | housing', (2.58,1.59,1.18), (0,0,0.74), zinc, unit, 0.04)
         c.box('Chiller | lid', (2.65,1.65,0.065), (0,0,1.35), steel, unit, 0.016)
         for u in (-0.63,0.63):
-            c.box('Chiller | fins', (1.13,0.03,0.86), (u,-0.8,0.76), dark, unit)
-            for j in range(8):
-                c.box('Chiller | louvre', (1.13,0.065,0.026), (u,-0.831,0.4+0.103*j), steel, unit)
-            c.cylinder('Chiller | grille', 0.54, 0.026, (u,0,1.39), dark, unit)
-            c.cylinder('Chiller | motor', 0.102, 0.055, (u,0,1.42), steel, unit)
-            for j in range(5):
-                c.box('Chiller | fan guards', (1.08,0.026,0.015), (u,0,1.414),
-                      steel, unit).rotation_euler.z = j*math.pi/5
-    for i in range(8):
+            c.cylinder('Chiller | grille', 0.52, 0.026, (u,0,1.39), dark, unit)
+            c.cylinder('Chiller | motor', 0.11, 0.055, (u,0,1.42), steel, unit)
+    for i in range(6):
         for x in (11.98,13.78):
-            p = c.place('Photovoltaic array', None, (x,-7.8+i*2.23,0.52))
+            p = c.place('Photovoltaic array', None, (x,-6.8+i*2.72,0.52))
             p.rotation_euler.y = 0.31
-            c.box('PV | frame', (1.65,2.18,0.085), (0,0,0), steel, p, 0.012)
-            c.box('PV | cell', (1.59,2.12,0.015), (0,0,0.05), blue, p)
-            for j in (-1,0,1):
-                c.box('PV | bus', (0.009,2.12,0.005), (j*0.4,0,0.059), zinc, p)
-            for j in range(-2,3):
-                c.box('PV | bus', (1.59,0.009,0.005), (0,j*0.36,0.059), zinc, p)
-    for x in (11.46,12.5,13.26,14.3):
-        c.box('PV | stand', (0.085,17.8,0.32), (x,0,0.15), dark)
+            c.box('PV | frame', (1.65,2.45,0.085), (0,0,0), steel, p, 0.012)
+            c.box('PV | cell', (1.56,2.36,0.015), (0,0,0.05), blue, p)
 
 
 def skyline(steel, dark):
-    """Recessed roofscape and glazed office buildings beyond the parapet."""
+    """Minimalist flat-shaded architectural skyline silhouettes (zero window noise)."""
     import random
     rng = random.Random(93)
-    wall = c.mat_anodized_metal('City | curtain wall', (0.18,0.25,0.34), 0.42, 0.27)
-    sep = c._node(wall, 'SeparateXYZ')
-    c._feed(wall, sep.inputs[0], c._node(wall, 'TexCoord').outputs['Object'])
-    x, y, z = sep.outputs
-    floor = c._math(wall, 'PINGPONG', z, 1.72)
-    bay = c._math(wall, 'PINGPONG', c._math(wall, 'ADD', x, y), 0.86)
-    windows = c._math(wall, 'MULTIPLY', c._math(wall, 'GREATER_THAN', floor, 0.43),
-                     c._math(wall, 'GREATER_THAN', bay, 0.067))
-    variant = c._node(wall, 'ObjectInfo').outputs['Random']
-    # Office blinds, transoms and vertical mullions break up the reflections.
-    coords = c._node(wall, 'CombineXYZ')
-    for socket, axis, spacing in zip(coords.inputs, (x,y,z), (1.72,1.72,3.44)):
-        index = c._math(wall, 'FLOOR', c._math(wall, 'DIVIDE', axis, spacing))
-        c._feed(wall, socket, index)
-    blinds = c._node(wall, 'TexWhiteNoise')
-    c._feed(wall, blinds.inputs[0], coords.outputs[0])
-    shade = c._math(wall, 'ADD', c._math(wall, 'MULTIPLY', variant, 0.61),
-                    c._math(wall, 'MULTIPLY', blinds.outputs[0], 0.39))
-    windows = c._math(wall, 'MULTIPLY', windows,
-                      c._math(wall, 'GREATER_THAN', c._math(wall, 'ABSOLUTE',
-                              c._math(wall, 'SUBTRACT', floor, 0.78)), 0.033))
-    glass = c._mix(wall, shade, (0.06,0.105,0.145,1), (0.24,0.36,0.46,1))
-    concrete = c._mix(wall, variant, (0.12,0.14,0.16,1), (0.68,0.675,0.61,1))
-    facade = c._mix(wall, windows, concrete, glass)
-    bsdf = wall.node_tree.nodes['Principled BSDF']
-    c._feed(wall, bsdf.inputs['Base Color'], facade)
-    bsdf.inputs['Emission Color'].default_value = (0.11,0.165,0.24,1)
-    bsdf.inputs['Emission Strength'].default_value = 0.5
-    c.box('City | foundation', (29.64,29.64,78), (0,0,-39.36), wall)
-    c.box('City | ground', (470,470,0.25), (0,0,-78), dark)
-    for i in range(-5,6):
-        for j in range(-5,6):
+    tones = []
+    for name, col in [
+        ('City | slate A', (0.32, 0.41, 0.52)),
+        ('City | slate B', (0.38, 0.47, 0.59)),
+        ('City | slate C', (0.28, 0.36, 0.47)),
+    ]:
+        m = c.mat_flat_matte(name, col)
+        bsdf = m.node_tree.nodes['Principled BSDF']
+        bsdf.inputs['Emission Color'].default_value = (*col, 1.0)
+        bsdf.inputs['Emission Strength'].default_value = 0.14
+        tones.append(m)
+    cap_mat = c.mat_flat_matte('City | cap', (0.46,0.54,0.64))
+    c.box('City | foundation', (29.64,29.64,78), (0,0,-39.36), tones[2])
+    c.box('City | ground', (470,470,0.25), (0,0,-78), tones[2])
+    for i in range(-4,5):
+        for j in range(-4,5):
             if i==j==0:
                 continue
-            px, py = i*27+rng.uniform(-2,2), j*27+rng.uniform(-2,2)
-            w, d = rng.uniform(13,21), rng.uniform(12,21)
-            top = rng.uniform(-33,-6) if max(abs(i),abs(j)) < 2 else rng.uniform(-22,24)
+            px, py = i*29+rng.uniform(-2,2), j*29+rng.uniform(-2,2)
+            w, d = rng.uniform(14,21), rng.uniform(13,21)
+            top = rng.uniform(-32,-8) if max(abs(i),abs(j)) < 2 else rng.uniform(-20,22)
+            wall = tones[(abs(i*3 + j*5)) % len(tones)]
             tower = c.place('City | tower', None, (px,py,top))
             c.box('City | offices', (w,d,top+79), (0,0,-(top+79)/2), wall, tower)
-            c.box('City | roof', (w+0.2,d+0.2,0.4), (0,0,0), steel, tower)
-            c.box('City | lift', (w*0.42,d*0.35,2.6), (1,0,1.3), wall, tower)
-            if rng.random() > 0.4:
-                for sign in (-1,1):
-                    for u in range(-2,3):
-                        c.box('City | fin', (0.25,0.74,top+79),
-                              (u*w/5,sign*d/2,-(top+79)/2), steel, tower)
-            if rng.random() > 0.5:
-                c.cylinder('City | antenna', 0.09, 6.5, (1,1,5.7), steel, tower, sides=8)
+            c.box('City | roof', (w+0.2,d+0.2,0.4), (0,0,0), cap_mat, tower)
+            c.box('City | lift', (w*0.38,d*0.32,2.4), (0.8,0,1.2), wall, tower)
 
 
 def build_roof():
-    steel = c.mat_anodized_metal('Roof | galvanized steel', (0.44,0.49,0.55), 0.4, 0.72)
-    dark = c.mat_anodized_metal('Roof | graphite', (0.056,0.067,0.082), 0.54, 0.46)
+    steel = c.mat_flat_matte('Roof | flat steel', (0.36,0.41,0.47))
+    dark = c.mat_flat_matte('Roof | flat graphite', (0.065,0.078,0.095))
     deck = helipad()
     perimeter(deck, steel, dark)
     plant(steel, dark)
     skyline(steel, dark)
-    plate = c.make_marker_plate('GRID 93', c.TEXTURES/'caracal_grid_id93.png', SIDE)
+    plate = c.make_marker_plate('GRID 93', c.TEXTURES/'caracal_grid_id93.png', SIDE, flat=True)
     return next(o for o in plate.children if o.name.endswith('artwork'))
 
 
@@ -324,7 +274,7 @@ class Frustum:
         # Start with distinct points so Cycles never sees zero-length paths.
         origin = (0,0,1)
         base = [(-1,-1,0), (1,-1,0), (1,1,0), (-1,1,0)]
-        wire = c.mat_emissive('FoV | edge', (0.001,0.64,1.0), 2.55)
+        wire = c.mat_emissive('FoV | edge', (0.0,0.85,1.0), 2.8)
         self.rays = [c.path('FoV | ray', [origin, p], 0.001, wire) for p in base]
         self.outline = c.path('FoV | ground', base, 0.001, wire, cyclic=True)
         self.shell = c.mesh('FoV | projection', [origin, *base],
@@ -339,8 +289,8 @@ class Frustum:
             obj.hide_render = not visible
 
     def update(self, center, corners):
-        radius = 0.00078 + 0.00225*center.z
-        self.outline.data.bevel_depth = radius*1.21
+        radius = 0.0012 + 0.0028*center.z
+        self.outline.data.bevel_depth = radius*1.35
         for v, pos in zip(self.shell.data.vertices, [center, *corners]):
             v.co = pos
         self.shell.data.update()
@@ -387,9 +337,8 @@ def track(camera_obj, drone, corners, frame):
     distance = peak*(sum((max(0,d)/peak)**52 for d in lengths))**(1/52)
     camera_obj.location = focus + back*distance
     c.look_at(camera_obj, focus)
-    camera_obj.data.dof.use_dof = True
-    camera_obj.data.dof.focus_distance = distance
-    camera_obj.data.dof.aperture_fstop = 4.5
+    # Keep background crisp (zero DoF bokeh blur) for sharp stylized shading & tiny GIF palettes.
+    camera_obj.data.dof.use_dof = False
 
 
 def parse_args(argv):
@@ -416,10 +365,11 @@ def save_json(filename, data):
 def render_view(scene, cam, filename, samples, belly):
     spec = BELLY if belly else CHASE
     c.setup_cycles_cpu(scene, *spec[:2], samples=samples,
-                       view_transform='Standard' if belly else 'AgX',
-                       exposure=0.0 if belly else 0.4)
-    if not belly:
-        scene.view_settings.look = 'AgX - Medium High Contrast'
+                       view_transform='Standard',
+                       exposure=0.0 if belly else 0.05,
+                       max_bounces=2,
+                       diffuse_bounces=1,
+                       glossy_bounces=0 if belly else 1)
     scene.camera = cam
     # Only complete files are visible to an interrupted run's --skip-existing.
     tmp = filename.with_suffix('.part.png')
@@ -435,7 +385,7 @@ def render_view(scene, cam, filename, samples, belly):
 def main(args):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
-    c.setup_cycles_cpu(scene, *BELLY[:2])
+    c.setup_cycles_cpu(scene, *BELLY[:2], samples=10, max_bounces=2)
     scene.frame_start, scene.frame_end = 0, 83
     scene.render.fps = 24
     for f, name in zip(ANCHORS, ('kf_01_15m', 'kf_02_5m', 'kf_03_1p5m', 'kf_04_0p40m', 'kf_05_0p18m')):
@@ -444,7 +394,7 @@ def main(args):
     for folder in ('belly','third_person','timings'):
         (OUTPUT/folder).mkdir(parents=True, exist_ok=True)
 
-    drone = c.build_quadcopter()
+    drone = c.build_quadcopter(flat=True)
     belly, calibration = camera('Belly | calibrated', BELLY, drone)
     chase, _ = camera('Chase | 38 mm', CHASE)
     rows = trajectory(calibration)
@@ -468,7 +418,7 @@ def main(args):
         for view in pending:
             is_belly = view == 'belly'
             cone.show(not is_belly)
-            samples = args.samples or (20 if is_belly else 28)
+            samples = args.samples or (10 if is_belly else 12)
             stats[view] = render_view(scene, belly if is_belly else chase, paths[view], samples, is_belly)
             save_json(timing, stats)
     print('Landing render complete', flush=True)

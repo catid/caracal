@@ -8,7 +8,7 @@ Classic fiducial markers like AprilTag and ArUco work well at medium range, stra
 
 ![Autonomous drone landing continuously on ONE single un-nested CARACAL_GRID tag from 15.0 m down to 0.18 m, transitioning smoothly into zero-corner 4x4 interior window lock](docs/images/caracal_drone_landing_showcase.gif)
 
-*Every image and animation frame below uses genuine `libcaracal` encoder bits rendered in Blender Cycles and decoded live by the real C99 `libcaracal` detector (`84 / 84` descent frames locked, `0` wrong IDs, `1.72 mm` median depth error, and `0.004 mm` depth error at `0.18 m` with `0 / 4` outer corners visible).*
+*Every image and animation frame below uses genuine `libcaracal` encoder bits rendered in Blender Cycles and decoded live by the real C99 `libcaracal` detector (`84 / 84` descent frames locked, `0` wrong IDs, `2.06 mm` median depth error, and `0.003 mm` depth error at `0.18 m` with `0 / 4` outer corners visible).*
 
 ---
 
