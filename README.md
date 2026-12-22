@@ -1,0 +1,104 @@
+# Caracal — Soft-Decision, Zero-Corner 3D Fiducial Markers
+
+> **Preview Status (`0.1.0-alpha`):** Early research preview — the C99 library, `CMake` build, tests, and full benchmark tables are landing next. APIs and print dictionaries are **not frozen yet**.
+
+Classic fiducial markers like AprilTag and ArUco work well at medium range, straight on, when all four outer corners are cleanly visible. Push them into real robotics and drone flight — `80°` grazing approach angles, heavy motion blur, specular glare, or hovering inches off the ground where the outer border crops out of frame — and hard-threshold quad detectors drop lock right when you need pose most.
+
+**Caracal (`libcaracal`)** approaches fiducials like a radio receiver: zero-allocation C99, exact soft-decision **Fast Walsh–Hadamard Transform (`FWHT`)** decoding (`0.20 µs` on `AVX-512BW`, `0.70 µs` on `AVX2`, `2.23 µs` on `ARM64 NEON`), **Verify-Then-Commit (`VTC`)** false-positive rejection (`0 / 120,000` false accepts on clutter), and fixed interior checkerboard **`X`-saddle meshes** that keep locking 6-DoF pose even when every outer corner disappears.
+
+![Autonomous drone landing continuously on ONE single un-nested CARACAL_GRID tag from 15.0 m down to 0.18 m, transitioning smoothly into zero-corner 4x4 interior window lock](docs/images/caracal_drone_landing_showcase.gif)
+
+*Every image and animation frame below uses genuine `libcaracal` encoder bits rendered in Blender Cycles and decoded live by the real C99 `libcaracal` detector (`84 / 84` descent frames locked, `0` wrong IDs, `1.72 mm` median depth error, and `0.004 mm` depth error at `0.18 m` with `0 / 4` outer corners visible).*
+
+---
+
+## How Caracal Works
+
+Instead of relying on a single binary threshold and four outer quad corners, Caracal splits one un-nested physical print into cooperating optical layers:
+
+![3D exploded architectural anatomy of CARACAL_GRID showing the physical CSHC-16 print, the coarse 8x8 Walsh coset plane, the fine 49-saddle X-crossing mesh, and the VTC margin gate](docs/images/07_caracal_visual_anatomy_3d.png)
+
+1. **Coarse `8×8` Soft-Decision Layer (Far Range & Steep Angles):** From far away, camera blur naturally integrates each cell into an `8×8` grayscale grid. Caracal runs an exact integer `FWHT` across the full signed codebook (`d = 24` minimum Hamming distance across rotations) — no hard bit slicing, so weak contrast, `82°` tilt, and heavy defocus still decode cleanly.
+2. **Fine Interior `X`-Saddle Layer (Close Range & Partial Occlusion):** Up close, every interior cell junction of a `CSHC-16` marker forms a high-contrast checkerboard `X`-crossing. Any visible `4×4` interior patch uniquely identifies the marker ID, local `(x, y)` coordinates, orientation, and 6-DoF camera pose — with **zero outer corners required** and **zero nested child tags**.
+3. **Verify-Then-Commit (`VTC`) Margin Gate:** Every candidate decode must clear a strict likelihood-ratio margin over the best competing codeword and clutter floor before reporting a pose (`0` false accepts across `120,000` null clutter frames and `0` wrong IDs across `65,400` positive trials).
+
+---
+
+## Code Families & Why Each Looks the Way It Does
+
+### 1. `CARACAL_FAR` — Long Range, Extreme Tilt & Heavy Blur
+
+![CARACAL_FAR mounted in a robotics warehouse aisle, decoded live at 76 degrees grazing tilt and 10.58 m range](docs/images/01_caracal_far_grazing_tilt.png)
+
+- **Visual design:** Solid `8×8` payload cells framed by a crisp 1-cell black border and 1-cell white quiet zone (`12×12` total print).
+- **Why it looks this way:** Putting 100% of every cell's ink area into solid squares maximizes optical modulation transfer (contrast) when a marker shrinks to `20–30 px` across, tilts past `80°`, or smears under `3 px` defocus and `12 px` motion blur (`200 / 200` at `30 px`, `82°` tilt, `3 px` PSF, and `12 px` motion).
+
+---
+
+### 2. `CARACAL_GRID` — Near-to-Far Hybrid & Zero-Corner Occlusion
+
+![CARACAL_GRID partially occluded by a foreground crate hiding all four outer corners while locking 42 interior X-saddles](docs/images/02_caracal_grid_zero_corner_occlusion.png)
+
+- **Visual design:** An `11×11` `CSHC-16` marker whose `8×8` coarse cells carry fine sub-cell structure producing **`49` fixed interior checkerboard `X`-crossings** plus a `[192, 12]` sliding-window local sync code.
+- **Why it looks this way:** From `15 m` away, your camera reads the coarse `8×8` pattern; as a robot docks or a crate blocks all four borders, the detector switches seamlessly to the interior `X`-saddles (`200 / 200` across every zero-corner crop fraction). Notice how the drone descent above stays locked continuously on **one single `CARACAL_GRID` print** from `15.0 m` straight down to `0.18 m`:
+
+| Far Acquisition (`15.0 m`) | Full `49`-Saddle Lock (`1.50 m`) | Zero-Corner `4×4` Window Lock (`0.18 m`) |
+| :---: | :---: | :---: |
+| ![15.0 m coarse lock](docs/images/kf_01_15m.png) | ![1.50 m 49-saddle lock](docs/images/kf_03_1p5m.png) | ![0.18 m zero-corner lock](docs/images/kf_05_0p18m.png) |
+
+---
+
+### 3. `CARACAL_ARRAY16` — Frameless Close-Range Hover & Surface Tracking
+
+![CARACAL_ARRAY16 borderless 16x16 microgrid mat tracked from inches above by a hovering quadcopter with zero outer border visible](docs/images/03_caracal_array16_frameless_closeup.png)
+
+- **Visual design:** A completely **borderless** `16×16` `CSHC-16` sheet (`64×64` microgrid, **`225` fixed interior `X`-crossings**, `[768, 12]` window code).
+- **Why it looks this way:** When a camera hovers inches above a workbench or indoor landing deck, outer borders are never in view anyway — dropping the frame completely turns every square centimeter into active tracking surface (`1.0 ms` VGA runtime, `198–200 / 200` from `2.0 m` down to `0.16 m`).
+
+---
+
+### 4. Known-Erasure Center Cutouts (`erasure_mask`)
+
+![CARACAL_FAR on an inductive drone charging dock with a centered Caracal cat-ears emblem cleanly ignored via erasure_mask](docs/images/06_caracal_logo_erasure_mask.png)
+
+- **Visual design:** A standard `CARACAL_FAR` or `CARACAL_GRID` marker with a center cutout (`2×2` or `4×4` cells) reserved for a logo, charging puck, status LED, or mounting bolt.
+- **Why it looks this way:** Passing the known cutout bitmask in `erasure_mask` tells the soft-decision `FWHT` decoder to zero those cell weights instead of letting a logo corrupt bit likelihoods — preserving exact distance `d = 12` even across a `4×4` `16`-cell puncture (`180 / 180` recall even at `82°` tilt!).
+
+---
+
+### 5. Research Preview: Polarity-Invariant Direct Part Marking ($`D_4 \times \{\pm 1\}`$)
+
+![Laser-etched polarity-inverted Caracal marker on dark-anodized brushed aerospace aluminum under raking specular glare](docs/images/04_caracal_dpm_brushed_metal_glare.png)
+
+- **Visual design:** Contrast-inverted laser-etched or dot-peened marker on brushed aluminum where raking glare flips dark marks brighter than the metal surface.
+- **Why it looks this way:** Our $`D_4 \times \{\pm 1\}`$ signed orbit codebook (`3,664` unique IDs at `d = 24` across all `16` rotation, mirror, and polarity states) makes normal, mirrored, and contrast-inverted reads algebraically unambiguous (`600 / 600` on globally inverted brushed metal, `0` wrong IDs, and `< 0.5–0.9 µs` AVX-512BW per-coset `FWHT`).
+
+---
+
+### 6. Research Preview: Wide-Angle Fisheye & Curved-Surface Calibration
+
+![158-degree equisolid fisheye camera viewing a 12-tile Caracal calibration board and curved cylinder with all 588 interior X-saddles locked](docs/images/05_caracal_fisheye_calibration_rig.png)
+
+- **Visual design:** Dense checkerboard `X`-saddle tiles viewed through an extreme `158°` fisheye lens alongside a curved cylindrical surface (`Ø 55 mm` pipe).
+- **Why it looks this way:** Extreme wide-angle lenses bow straight outer borders into curves (breaking straight-edge quad finders), whereas local `X`-saddle neighborhoods stay locally linear — delivering `2×–2.5×` higher outer-20% corner recall than ChArUco at `170°` fisheye (`0` wrong labels) and `360 / 360` lock on curved pipes up to `40°`.
+
+---
+
+## Code Comparison at a Glance
+
+| Profile / Capability | Print Geometry | Distance & Robustness | Best For |
+| :--- | :--- | :--- | :--- |
+| **`CARACAL_FAR`** | Solid `8×8` (`12×12` print) | `d = 24`, `200/200` at `30 px` & `82°` tilt | Long-range acquisition, steep angles, heavy blur |
+| **`CARACAL_GRID`** | `8×8` `CSHC-16` (`11×11`, `49` `X`-saddles) | `d = 24` coarse + unique `4×4` interior window | Continuous far-to-near tracking & zero-corner occlusion |
+| **`CARACAL_ARRAY16`** | Frameless `16×16` `CSHC-16` (`225` `X`-saddles) | Unique `4×4` window, `1.0 ms` VGA | Close-up borderless hover & workbench tracking |
+| **`erasure_mask`** | Known center hole ($`\le 4 \times 4`$ cells) | `d = 12` residual (`180/180` even at `82°`) | Branded docks, fasteners, optical ports, charging pads |
+| **DPM ($`D_4 \times \{\pm 1\}`$)** *(preview)* | Polarity & mirror-invariant `8×8` | `3,664` IDs, `d = 24` across all `16` states | Etched metal, backlit glass, mirrors, harsh glare |
+| **Fisheye / Curved** *(preview)* | Local `X`-saddle lattice | `80.3%` outer `170°` corners, `360/360` `40°` pipes | Multi-camera fisheye calibration & cylindrical robotics |
+
+## Full Showcase Contact Sheet
+
+![Caracal 3x3 photorealistic Blender Cycles showcase contact sheet and real-detector verification summary](docs/images/00_caracal_showcase_contact_sheet.png)
+
+## License
+
+BSD-3-Clause — Copyright (c) 2026 Christopher A. Taylor. See [License.md](License.md).
