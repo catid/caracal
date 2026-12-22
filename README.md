@@ -1,4 +1,4 @@
-# <img src="docs/logo.svg" alt="Caracal logo" width="64" height="64" align="absmiddle">&nbsp; Caracal — Soft-Decision, Zero-Corner 3D Fiducial Markers
+# <img src="docs/logo.svg" alt="Caracal logo" width="64" height="64" align="absmiddle">&nbsp; Caracal — Soft-Decision 3D Fiducial Markers
 
 > **Preview Status (`0.1.0-alpha`):** Early research preview — APIs and print dictionaries are **not frozen yet** and will evolve before `1.0`. See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for optical, SIMD, and null-clutter benchmarks.
 
