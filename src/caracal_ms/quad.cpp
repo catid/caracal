@@ -336,111 +336,136 @@ static_assert(sizeof(Scratch) < 1024 * 1024);
 bool detect(const Pyramid &p, const cms_config &cfg, void *scratch,
             cms_detection &out) {
   auto &w = *new (scratch) Scratch;
-  auto src = p.im[0];
-  int x0 = max(0, (src.w - 264) / 2), y0 = max(0, (src.h - 264) / 2);
-  Image im{src.data + ptrdiff_t(y0) * src.stride + x0, min(src.w, 264),
-           min(src.h, 264), src.stride};
-  auto accept = [&](Quad q) {
-    double area = (q[2] - q[0]).cross(q[3] - q[1]) * .5;
-    if (area < 330 || area > 30000)
-      return false;
-    if (!align(im, q))
-      return false;
-    auto h = fromQuad(q, 5);
-    if (!(abs(h.g) + abs(h.h) < .065))
-      return false;
-    double guard = 0;
-    for (int i = 0; i < 4; i++, h = h.turn())
-      for (int j = 0; j < 12; j++) {
-        double x = (j - 5.5) * .82;
-        double a = im(h(x, 5.24)), b = im(h(x, 4.57));
-        if (min(a, b) >= 0)
-          guard += a - b;
-      }
-    if (guard < 48 * 17)
-      return false;
-    int8_t y[64];
-    double sum = 0, sq = 0;
-    for (int i = 0; i < 64; i++) {
-      double s = 0;
-      int count = 0;
-      for (int b = -2; b <= 2; b++)
-        for (int a = -2; a <= 2; a++) {
-          double v = im(h(i % 8 - 3.5 + a * .175, i / 8 - 3.5 + b * .175));
-          if (v >= 0) {
-            count++;
-            s += v;
-          }
+  // Cap total admit() calls across all pyramid levels to 108 so the 512-trial
+  // union bound in reader.cpp stays unchanged, while reserving headroom for
+  // coarser levels so fine-level clutter cannot starve larger tilted targets.
+  constexpr int kMaxTrials = 108;
+  int total_trials = 0;
+  for (int lvl = 0; lvl < 3; lvl++) {
+    auto src = p.im[lvl];
+    if (src.w < 64 || src.h < 64)
+      break;
+    int coarser = 0;
+    for (int k = lvl + 1; k < 3; k++)
+      if (p.im[k].w >= 64 && p.im[k].h >= 64)
+        coarser++;
+    int trial_limit = kMaxTrials - coarser * 24;
+    if (total_trials >= trial_limit)
+      continue;
+    int x0 = max(0, (src.w - 264) / 2), y0 = max(0, (src.h - 264) / 2);
+    Image im{src.data + ptrdiff_t(y0) * src.stride + x0, min(src.w, 264),
+             min(src.h, 264), src.stride};
+    double scale = double(1 << lvl);
+    auto accept = [&](Quad q) {
+      if (total_trials >= trial_limit)
+        return false;
+      double area = (q[2] - q[0]).cross(q[3] - q[1]) * .5;
+      if (area < 330 || area > 30000)
+        return false;
+      if (!align(im, q))
+        return false;
+      auto h = fromQuad(q, 5);
+      if (!(abs(h.g) + abs(h.h) < .065))
+        return false;
+      double guard = 0;
+      for (int i = 0; i < 4; i++, h = h.turn())
+        for (int j = 0; j < 12; j++) {
+          double x = (j - 5.5) * .82;
+          double a = im(h(x, 5.24)), b = im(h(x, 4.57));
+          if (min(a, b) >= 0)
+            guard += a - b;
         }
-      y[i] = count < 6 ? 0 : clamp(int((s / count - 124) * 2.3), -110, 110);
-      sum += abs(y[i]);
-      sq += y[i] * y[i];
-    }
-    if (sum < 1450)
-      return false;
-    cms_score r;
-    cms_coarse(y, CMS_AUTO, &r);
-    if (!admit(y, r) || (r.state & 8) || r.best < .88 * sum ||
-        r.best - r.next < .22 * sum)
-      return false;
-    U word = action(kMsRep[r.state / 16], r.state % 16);
-    int errors = 0;
-    for (int i = 0; i < 64; i++)
-      errors += y[i] && ((word >> i) & 1) != unsigned(y[i] < 0);
-    if (errors > 5)
-      return false;
-    out = {};
-    out.confidence = r.best / sqrt(64 * sq);
-    out.id = r.state / 16;
-    out.band = 1;
-    out.mirrored = (r.state >> 2) & 1;
-    for (int j = 0; j < (r.state & 3); j++)
-      h = h.turn();
-    if (out.mirrored) {
-      h.a = -h.a;
-      h.d = -h.d;
-      h.g = -h.g;
-    }
-    double size = coarseSide(cfg.print);
-    auto corners = h.corners(size * .5);
-    for (int i = 0; i < 4; i++) {
-      out.corners[i * 2] = corners[i].x + x0;
-      out.corners[i * 2 + 1] = corners[i].y + y0;
-    }
-    using V = array<double, 3>;
-    double cx = cfg.cx - x0, cy = cfg.cy - y0;
-    V x{(h.a - cx * h.g) / cfg.fx, (h.d - cy * h.g) / cfg.fy, h.g};
-    V z{(h.b - cx * h.h) / cfg.fx, (h.e - cy * h.h) / cfg.fy, h.h};
-    auto norm = [](V v) {
-      return sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-    };
-    auto cross = [](V a, V b) {
-      return V{a[1] * b[2] - b[1] * a[2], a[2] * b[0] - b[2] * a[0],
-               a[0] * b[1] - b[0] * a[1]};
-    };
-    double depth = 1 / (size * (norm(x) + norm(z)));
-    out.translation[0] = (h.c - cx) * depth / cfg.fx;
-    out.translation[1] = (h.f - cy) * depth / cfg.fy;
-    out.translation[2] = depth;
-    V normal = cross(x, z);
-    double nx = norm(x), nn = norm(normal);
-    if (!(min(nx, nn) > 1e-15))
-      return false;
-    for (int i = 0; i < 3; i++) {
-      x[i] /= nx;
-      normal[i] /= nn;
-    }
-    z = cross(normal, x);
-    for (int i = 0; i < 3; i++) {
-      out.rotation[i * 3] = x[i];
-      out.rotation[i * 3 + 1] = z[i];
-      out.rotation[i * 3 + 2] = normal[i];
-    }
-    return true;
-  };
-  for (int t : {104, 118, 89})
-    if (contours(im, w.runs, 18000, w.points, t, accept))
+      if (guard < 48 * 17)
+        return false;
+      int8_t y[64];
+      double sum = 0, sq = 0;
+      for (int i = 0; i < 64; i++) {
+        double s = 0;
+        int count = 0;
+        for (int b = -2; b <= 2; b++)
+          for (int a = -2; a <= 2; a++) {
+            double v = im(h(i % 8 - 3.5 + a * .175, i / 8 - 3.5 + b * .175));
+            if (v >= 0) {
+              count++;
+              s += v;
+            }
+          }
+        y[i] = count < 6 ? 0 : clamp(int((s / count - 124) * 2.3), -110, 110);
+        sum += abs(y[i]);
+        sq += y[i] * y[i];
+      }
+      if (sum < 1450)
+        return false;
+      total_trials++;
+      cms_score r;
+      cms_coarse(y, CMS_AUTO, &r);
+      if (!admit(y, r) || (r.state & 8) || r.best < .88 * sum ||
+          r.best - r.next < .22 * sum)
+        return false;
+      U word = action(kMsRep[r.state / 16], r.state % 16);
+      int errors = 0;
+      for (int i = 0; i < 64; i++)
+        errors += y[i] && ((word >> i) & 1) != unsigned(y[i] < 0);
+      if (errors > 5)
+        return false;
+      out = {};
+      out.confidence = r.best / sqrt(64 * sq);
+      out.id = r.state / 16;
+      out.band = 1;
+      out.mirrored = (r.state >> 2) & 1;
+      for (int j = 0; j < (r.state & 3); j++)
+        h = h.turn();
+      if (out.mirrored) {
+        h.a = -h.a;
+        h.d = -h.d;
+        h.g = -h.g;
+      }
+      double size = coarseSide(cfg.print);
+      auto corners = h.corners(size * .5);
+      for (int i = 0; i < 4; i++) {
+        out.corners[i * 2] = (corners[i].x + x0 + .5) * scale - .5;
+        out.corners[i * 2 + 1] = (corners[i].y + y0 + .5) * scale - .5;
+      }
+      using V = array<double, 3>;
+      double fx = cfg.fx / scale, fy = cfg.fy / scale;
+      double cx = (cfg.cx + .5) / scale - .5 - x0;
+      double cy = (cfg.cy + .5) / scale - .5 - y0;
+      V x{(h.a - cx * h.g) / fx, (h.d - cy * h.g) / fy, h.g};
+      V z{(h.b - cx * h.h) / fx, (h.e - cy * h.h) / fy, h.h};
+      auto norm = [](V v) {
+        return sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+      };
+      auto cross = [](V a, V b) {
+        return V{a[1] * b[2] - b[1] * a[2], a[2] * b[0] - b[2] * a[0],
+                 a[0] * b[1] - b[0] * a[1]};
+      };
+      double depth = 1 / (size * (norm(x) + norm(z)));
+      out.translation[0] = (h.c - cx) * depth / fx;
+      out.translation[1] = (h.f - cy) * depth / fy;
+      out.translation[2] = depth;
+      V normal = cross(x, z);
+      double nx = norm(x), nn = norm(normal);
+      if (!(min(nx, nn) > 1e-15))
+        return false;
+      for (int i = 0; i < 3; i++) {
+        x[i] /= nx;
+        normal[i] /= nn;
+      }
+      z = cross(normal, x);
+      for (int i = 0; i < 3; i++) {
+        out.rotation[i * 3] = x[i];
+        out.rotation[i * 3 + 1] = z[i];
+        out.rotation[i * 3 + 2] = normal[i];
+      }
       return true;
+    };
+    for (int t : {104, 118, 89}) {
+      if (total_trials >= trial_limit)
+        break;
+      if (contours(im, w.runs, 18000, w.points, t, accept))
+        return true;
+    }
+  }
   return false;
 }
 // Recover perspective only when a lattice has measurable anisotropy.
