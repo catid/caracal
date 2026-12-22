@@ -71,7 +71,7 @@ Instead of relying on a single binary threshold and four outer quad corners, Car
 ![Laser-etched polarity-inverted Caracal marker on dark-anodized brushed aerospace aluminum under raking specular glare](docs/images/04_caracal_dpm_brushed_metal_glare.png)
 
 - **Visual design:** Contrast-inverted laser-etched or dot-peened marker on brushed aluminum where raking glare flips dark marks brighter than the metal surface.
-- **Why it looks this way:** `CARACAL_FAR` and `CARACAL_GRID` use a `D₄ × {±1}` signed-orbit codebook (`3,664` IDs `0..3663` at exact `d = 24` across all `16` rotation, mirror, and polarity states). By default (`CARACAL_FLAG_NONE`), mirrored reflections and contrast-inverted prints are strictly rejected with `0` wrong IDs; enabling `CARACAL_FLAG_ALLOW_MIRRORED` or `CARACAL_FLAG_ALLOW_INVERTED` auto-detects mirrored (`det.mirrored == 1`, right-handed `det(R) = +1`, zero caller buffer copy) and contrast-inverted (`det.inverted == 1`) markers across all three profiles.
+- **Why it looks this way:** `CARACAL_FAR` and `CARACAL_GRID` use a `D₄ × {±1}` signed-orbit codebook (`3,664` IDs `0..3663`, exact `d = 24` across all `16` rotation, mirror, and polarity states). By default (`CARACAL_FLAG_NONE`), mirrored tags and inverted prints are strictly rejected with `0` wrong IDs. Opt into `CARACAL_FLAG_ALLOW_MIRRORED` or `CARACAL_FLAG_ALLOW_INVERTED` in `cfg.detect_flags` to auto-detect flipped phone cameras, mirrors, and laser-etched metal inside `libcaracal` — with zero caller buffer copy, `det.mirrored` / `det.inverted` flags, and right-handed `det(R) = +1` poses.
 
 ---
 
@@ -155,11 +155,14 @@ int main(void) {
 - **Detailed measurements & `0.x` roadmap:** [docs/BENCHMARKS.md](docs/BENCHMARKS.md)
 - **Blender 4.3 Cycles scene & live-HUD scripts:** [tools/blender_showcase/](tools/blender_showcase/README.md)
 
-### Mobile & Edge Builds (iOS / SwiftPM, Android `16 KiB`, Raspberry Pi)
+### Mobile, Edge & WebAssembly (ARM64 NEON, WASM SIMD128, Optional Multiscale)
 
-- **Swift Package Manager / Xcode (`iOS 14+`, `macOS 11+`, `visionOS 1+`):** Add the repository directly via [`Package.swift`](Package.swift) (`import Caracal`, zero custom compiler flags), or build a universal iOS + Simulator `Caracal.xcframework` on macOS via `./scripts/build_ios_xcframework.sh`.
-- **Android NDK (`arm64-v8a`, `armeabi-v7a`, `x86_64` with `16 KiB` ELF `PT_LOAD` alignment):** Run `./scripts/build_android.sh` with `ANDROID_NDK_HOME` set.
-- **Raspberry Pi (`64-bit aarch64` baseline `ARMv8.0-A` NEON & `32-bit armhf`):** Standard CMake (`cmake -B build -DCMAKE_BUILD_TYPE=Release`); pass the camera Y-plane row pitch (`CVPixelBufferGetBytesPerRowOfPlane` / Android `Image.Plane.getRowStride()`) directly as `stride` to `caracal_detect()` for zero-copy grayscale scanning.
+Caracal runs everywhere from desktop `AVX-512` / `AVX2` down to baseline `ARMv8.0-A` NEON and browser WebAssembly, with zero runtime dependencies and zero frame copies (pass mobile camera Y-plane strides directly into `caracal_detect()`).
+
+- **iOS / macOS / visionOS (`SwiftPM` & `XCFramework`):** Add this repo directly via [`Package.swift`](Package.swift) (`import Caracal`), or run `./scripts/build_ios_xcframework.sh` on macOS for a universal `Caracal.xcframework`.
+- **Android (`16 KiB` pages) & Raspberry Pi (`ARM64 NEON`):** Run `./scripts/build_android.sh` with `ANDROID_NDK_HOME` for `arm64-v8a` / `armeabi-v7a` / `x86_64`, or standard CMake on Raspberry Pi (`64-bit aarch64` baseline `ARMv8.0-A` NEON & `32-bit armhf`).
+- **Freestanding WebAssembly SIMD128 (Browser & Node, `0` imports):** Run `./scripts/build_wasm.sh` (Clang + WASI sysroot, no Emscripten) to build `caracal_simd128.wasm` and scalar fallback modules with zero-copy ESM/TypeScript bindings in [`bindings/wasm/`](bindings/wasm/caracal.mjs) and Node V8 verification (`node bindings/wasm/test_node.mjs`).
+- **Optional Multiscale `M1` / `M3` (`libcaracal_ms`):** Pass `-DCARACAL_ENABLE_MULTISCALE=ON` to CMake (enabled automatically in `./scripts/build_wasm.sh`, off by default natively) to build the experimental single-code multi-scale `M1` / `M3` detector alongside `libcaracal`.
 
 ## Full Showcase Contact Sheet
 
