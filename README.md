@@ -170,6 +170,8 @@ Caracal runs everywhere from desktop `AVX-512` / `AVX2` down to baseline `ARMv8.
 
 ![Caracal 3x3 photorealistic Blender Cycles showcase contact sheet and real-detector verification summary](docs/images/00_caracal_showcase_contact_sheet.png)
 
+*Note: AI research tools (including Google Gemini and OpenAI models) assisted with algorithm exploration, optical simulation, and benchmarking; all implementations are independently tested and verified.*
+
 ## License
 
 BSD-3-Clause — Copyright (c) 2026 Christopher A. Taylor. See **[License.md](License.md)** and **[PATENTS.md](PATENTS.md)** (irrevocable patent grant & non-assertion pledge).
