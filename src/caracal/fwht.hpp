@@ -87,4 +87,65 @@ caracal_score_t fwht_avx2(int16_t *, const int8_t *);
 caracal_score_t fwht_avx512(int16_t *, const int8_t *);
 caracal_score_t fwht_neon(int16_t *, const int8_t *);
 caracal_score_t fwht_wasm_simd128(int16_t *, const int8_t *);
+// Workspace-synthesized 16x4 grouped nibble LUT for asymmetric erasure_mask scoring:
+//   - Avoids +59.4 KiB static .rodata / .wasm bloat by unpacking existing kD4Words[3664]
+//     once per frame into caracal_workspace_t when erasure_mask is asymmetric.
+//   - Each 64-bit canonical codeword is split into 16 4-bit groups g in 0..15:
+//       nib(g, id) = (kD4Words[id] >> (4 * g)) & 0xF   (padded to 3712 = 58 * 64 lanes).
+//   - Two-byte exact dot-product split (zero quantization of int8_t yc in [-128, +127]):
+//       s_g(nib) in [-512, +512]  =>  u_g = uint16_t(int16_t(s_g))
+//       lo_g = uint8_t(u_g & 0xFF) in [0, 255],  hi_g = int8_t(s_g >> 8) in [-2, +2].
+//     Summing 16 signed hi_g values stays in [-32, +32] (fits in int8_t with 4x headroom!),
+//     and recombining (int16_t(sum_hi) << 8) + uint16_t(sum_lo) recovers the exact 16-bit
+//     correlation in [-8192, +8192] using only 2 byte-shuffles per group across all SIMD ISAs.
+inline constexpr int kAsymD4Stride = 3712; // 58 * 64 (multiple of 64, 32, and 16)
+inline constexpr size_t kAsymD4TableBytes = 16 * size_t(kAsymD4Stride);
+inline constexpr size_t kAsymD4Bytes = kAsymD4TableBytes + 640; // +640 B aligned SIMD LUT/lane scratch (0 stack vector spills)
+
+inline void buildAsymGroupLuts(const int8_t *yc, uint8_t lut_lo[16][16],
+                               uint8_t lut_hi[16][16]) {
+  for (int g = 0; g < 16; ++g) {
+    const int y0 = yc[4 * g + 0], y1 = yc[4 * g + 1],
+              y2 = yc[4 * g + 2], y3 = yc[4 * g + 3];
+    for (int nib = 0; nib < 16; ++nib) {
+      const int s = ((nib & 1) ? -y0 : y0) + ((nib & 2) ? -y1 : y1) +
+                    ((nib & 4) ? -y2 : y2) + ((nib & 8) ? -y3 : y3);
+      const uint16_t u = uint16_t(int16_t(s));
+      lut_lo[g][nib] = uint8_t(u & 0xFFu);
+      lut_hi[g][nib] = uint8_t(int8_t(int16_t(s) >> 8));
+    }
+  }
+}
+
+inline void updateAsymD4Top(int cid, int16_t val, int orient, int &best,
+                            int &next, int &win_id, int &win_rot,
+                            uint8_t &win_mir, uint8_t &win_inv) {
+  // Widen int16_t -> int BEFORE negation so extreme negative sums never overflow.
+  const int sc = int(val) < 0 ? -int(val) : int(val);
+  const uint8_t cinv = uint8_t(val < 0);
+  if (sc > best ||
+      (sc == best &&
+       (win_id < 0 || cid < win_id || (cid == win_id && cinv < win_inv)))) {
+    if (win_id >= 0)
+      next = best;
+    best = sc;
+    win_id = cid;
+    win_rot = orient & 3;
+    win_mir = uint8_t((orient >> 2) & 1);
+    win_inv = cinv;
+  } else if (sc > next) {
+    next = sc;
+  }
+}
+
+void initAsymD4Lut(uint8_t *asym_lut);
+caracal_score_t scoreAsymD4(uint8_t *asym_ws,
+                            const int8_t y_orient[8][64],
+                            caracal_backend_t b = CARACAL_AUTO);
+
+caracal_score_t fwht_asym_scalar(uint8_t *asym_ws, const int8_t y_orient[8][64]);
+caracal_score_t fwht_asym_avx2(uint8_t *asym_ws, const int8_t y_orient[8][64]);
+caracal_score_t fwht_asym_avx512(uint8_t *asym_ws, const int8_t y_orient[8][64]);
+caracal_score_t fwht_asym_neon(uint8_t *asym_ws, const int8_t y_orient[8][64]);
+caracal_score_t fwht_asym_wasm_simd128(uint8_t *asym_ws, const int8_t y_orient[8][64]);
 } // namespace caracal

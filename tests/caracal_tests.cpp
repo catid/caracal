@@ -601,6 +601,315 @@ static void rangeChecks() {
   }
 }
 
+
+static void wave6RegressionChecks() {
+  // 1. Workspace-unpacked 16x4 scoreAsymD4 oracle parity across all SIMD backends
+  //    (including saturated -128 group sums, all-zero 29,312-way ties, and random masks).
+  alignas(64) uint8_t asym_ws[kAsymD4Bytes];
+  initAsymD4Lut(asym_ws);
+  std::mt19937 rng(0xCA4ACA16u);
+  for (int trial = 0; trial < 48; ++trial) {
+    alignas(16) int8_t y_orient[8][64];
+    for (int o = 0; o < 8; ++o) {
+      for (int k = 0; k < 64; ++k) {
+        if (trial == 0) {
+          y_orient[o][k] = 0;
+        } else if (trial == 1) {
+          y_orient[o][k] = -128;
+        } else if (trial == 2) {
+          y_orient[o][k] = (k & 1) ? -128 : 127;
+        } else if (trial < 19 && o == ((trial - 3) & 7)) {
+          const int tid = (trial * 197) % kD4OrbitCount;
+          const bool inv = ((trial - 3) >= 8);
+          const int sgn = sign(word(tid), k) * (inv ? -1 : 1);
+          y_orient[o][k] = (k < 12) ? 0 : int8_t(sgn * 119);
+        } else {
+          y_orient[o][k] = int8_t(int(rng() % 256) - 128);
+        }
+      }
+    }
+    int ref_best = -20000, ref_next = -20000, ref_id = -1, ref_rot = 0;
+    uint8_t ref_mir = 0, ref_inv = 0;
+    for (int o = 0; o < 8; ++o) {
+      for (int cid = 0; cid < kD4OrbitCount; ++cid) {
+        const U w = word(cid);
+        int s = 0;
+        for (int k = 0; k < 64; ++k)
+          s += sign(w, k) * int(y_orient[o][k]);
+        updateAsymD4Top(cid, int16_t(s), o, ref_best, ref_next, ref_id, ref_rot,
+                        ref_mir, ref_inv);
+      }
+    }
+    for (auto b : {CARACAL_AUTO, CARACAL_SCALAR, CARACAL_AVX2,
+                   CARACAL_AVX512BW, CARACAL_NEON}) {
+      if (!caracal_available(b))
+        continue;
+      watching = true;
+      caracal_score_t got = scoreAsymD4(asym_ws, y_orient, b);
+      watching = false;
+      check(!allocations, "scoreAsymD4 zero alloc");
+      check(got.id == ref_id && got.best == ref_best && got.next == ref_next &&
+                got.rot == ref_rot && got.mirrored == ref_mir &&
+                got.inverted == ref_inv,
+            "scoreAsymD4 bit-exact parity incl -128 & ties");
+    }
+#ifdef CARACAL_TEST_LANES
+    caracal_score_t lane_got = fwht_asym_neon(asym_ws, y_orient);
+    check(lane_got.id == ref_id && lane_got.best == ref_best &&
+              lane_got.next == ref_next && lane_got.rot == ref_rot &&
+              lane_got.mirrored == ref_mir && lane_got.inverted == ref_inv,
+          "fwht_asym_neon portable 16-lane lo/hi split parity");
+#endif
+  }
+
+  // Verify post-winner ALLOW_INVERTED flag gating on asymmetric erasure_mask
+  {
+    constexpr int w = 180, n = 120;
+    constexpr U asym_mask = 0x000000000f0f0f0fULL;
+    std::vector<uint8_t> gray(w * w, 110), buf(caracal_workspace_size(w, w));
+    caracal_workspace_t ws{buf.data(), buf.size()};
+    for (int j = 0; j < n; ++j)
+      for (int i = 0; i < n; ++i) {
+        int a = i - (n - 80) / 2, b = j - (n - 80) / 2;
+        bool erase = a >= 0 && a < 80 && b >= 0 && b < 80 &&
+                     ((asym_mask >> (a / 10 + (b / 10) * 8)) & 1ULL);
+        bool ink = caracal_ink(CARACAL_FAR, 601, 0, (i + .5) / n - .5,
+                               (j + .5) / n - .5);
+        uint8_t val = (ink ^ erase) ? 235 : 15;
+        gray[((w - n) / 2 + j) * w + (w - n) / 2 + i] = uint8_t(250 - val);
+      }
+    caracal_config_t cfg{CARACAL_FAR, 600, 600, 89.5, 89.5, .5, 0, 0, asym_mask,
+                         CARACAL_FLAG_NONE};
+    caracal_detection_t det{};
+    check(caracal_detect(&cfg, ws, gray.data(), w, w, w, &det, 1) == 0,
+          "inverted asymmetric-mask tag rejected when ALLOW_INVERTED=0");
+    cfg.detect_flags = CARACAL_FLAG_ALLOW_INVERTED;
+    watching = true;
+    int rc = caracal_detect(&cfg, ws, gray.data(), w, w, w, &det, 1);
+    watching = false;
+    check(rc == 1 && det.id == 601 && det.inverted == 1 && det.mirrored == 0 &&
+              !allocations,
+          "inverted asymmetric-mask tag recovered when ALLOW_INVERTED=1");
+  }
+
+  // 2. Exact +1/+1 bit ALLOW_MIRRORED / ALLOW_INVERTED VTC prior debit in mesh.cpp
+  {
+    constexpr int pitch = 20, w = 104;
+    std::vector<uint8_t> gray(w * w, 128);
+    const double width = caracal_print_width(CARACAL_GRID);
+    for (int j = 0; j < 80; ++j)
+      for (int i = 0; i < 80; ++i) {
+        double u = (2 + (i + .5) / pitch - 4.0) / width;
+        double v = (1 + (j + .5) / pitch - 4.0) / width;
+        gray[(12 + j) * w + 12 + i] =
+            caracal_ink(CARACAL_GRID, 93, 0, u, v) ? 235 : 12;
+      }
+    Image im{gray.data(), w, w, w};
+    H hw{double(pitch), 0, 12.0, 0, double(pitch), 12.0};
+    Hit h0 = scoreWindow(im, hw, CARACAL_FLAG_NONE);
+    Hit hm = scoreWindow(im, hw, CARACAL_FLAG_ALLOW_MIRRORED);
+    Hit hi = scoreWindow(im, hw, CARACAL_FLAG_ALLOW_INVERTED);
+    Hit hmi = scoreWindow(im, hw,
+                          CARACAL_FLAG_ALLOW_MIRRORED | CARACAL_FLAG_ALLOW_INVERTED);
+    check(h0.id == 93 && hm.id == 93 && hi.id == 93 && hmi.id == 93,
+          "scoreWindow MIR|INV id==93");
+    check(std::abs((h0.bits - hm.bits) - 1.0) < 1e-9 &&
+              std::abs((h0.bits - hi.bits) - 1.0) < 1e-9 &&
+              std::abs((h0.bits - hmi.bits) - 2.0) < 1e-9,
+          "exact +1/+1 bit MIR|INV VTC prior debit in mesh.cpp");
+  }
+
+  // 3. 8-Family H0 Clutter Torture Suite (0 false locks across all MIR|INV modes)
+  {
+    constexpr int W = 96;
+    std::vector<uint8_t> buf(W * W), ws_mem(caracal_workspace_size(W, W));
+    caracal_workspace_t ws{ws_mem.data(), ws_mem.size()};
+    H hw4{4.0, 0.0, 15.5, 0.0, 4.0, 15.5};
+    std::mt19937_64 hrng(0x517CC1B727220A95ULL);
+    std::normal_distribution<double> nd(0.0, 1.0);
+    std::uniform_real_distribution<double> uni(0.0, 1.0);
+    for (int fam = 0; fam < 8; ++fam) {
+      for (int t = 0; t < 32; ++t) {
+        if (fam == 0) {
+          // Gaussian white noise
+          for (auto &px : buf)
+            px = uint8_t(std::clamp(std::round(128.0 + 35.0 * nd(hrng)), 0.0, 255.0));
+        } else if (fam == 1) {
+          // Faint 2..12 DN low-contrast shadow checkerboard
+          double amp = 1.0 + 5.0 * uni(hrng);
+          for (int y = 0; y < W; ++y)
+            for (int x = 0; x < W; ++x)
+              buf[y * W + x] = uint8_t(std::clamp(
+                  std::round(120.0 + (((x / 4) ^ (y / 4)) & 1 ? amp : -amp) + 1.5 * nd(hrng)),
+                  0.0, 255.0));
+        } else if (fam == 2 || fam == 3) {
+          // High-contrast pip-less binary 8x8 QR grid (fam 3 adds fake X-saddle corners!)
+          int b[8][8];
+          for (int r = 0; r < 8; ++r)
+            for (int c = 0; c < 8; ++c)
+              b[r][c] = int(hrng() & 1);
+          for (int y = 0; y < W; ++y)
+            for (int x = 0; x < W; ++x) {
+              int cx = std::clamp((x - 16) / 8, 0, 7), cy = std::clamp((y - 16) / 8, 0, 7);
+              int sx = (x - 16 + 64) & 7, sy = (y - 16 + 64) & 7;
+              int bit = b[cy][cx];
+              if (fam == 3 && (sx < 2 || sx >= 6) && (sy < 2 || sy >= 6))
+                bit = ((sx < 2) == (sy < 2)) ? 1 : 0;
+              buf[y * W + x] = uint8_t(std::clamp(
+                  std::round((bit ? 225.0 : 28.0) + 8.0 * nd(hrng)), 0.0, 255.0));
+            }
+        } else if (fam == 4) {
+          // 1D barcode / grille with X-saddle corner artifacts
+          int bar[32];
+          for (int i = 0; i < 32; ++i)
+            bar[i] = (hrng() & 1) ? 225 : 25;
+          for (int y = 0; y < W; ++y)
+            for (int x = 0; x < W; ++x) {
+              int v = bar[(x / 4) & 31];
+              int sx = x & 3, sy = y & 3;
+              if ((sx == 0 || sx == 3) && (sy == 0 || sy == 3))
+                v = (sx == sy) ? 230 : 20;
+              buf[y * W + x] = uint8_t(std::clamp(std::round(v + 6.0 * nd(hrng)), 0.0, 255.0));
+            }
+        } else if (fam == 5) {
+          // Fine 2px checkerboard
+          for (int y = 0; y < W; ++y)
+            for (int x = 0; x < W; ++x)
+              buf[y * W + x] = uint8_t(std::clamp(
+                  std::round((((x / 2) ^ (y / 2)) & 1 ? 220.0 : 30.0) + 6.0 * nd(hrng)),
+                  0.0, 255.0));
+        } else if (fam == 6) {
+          // Specular radial glare + high-contrast step edge
+          double cx = 32.0 + 32.0 * uni(hrng), cy = 32.0 + 32.0 * uni(hrng);
+          for (int y = 0; y < W; ++y)
+            for (int x = 0; x < W; ++x) {
+              double d = std::hypot(x - cx, y - cy);
+              double v = (d < 14.0) ? 255.0 : ((x > cx) ? 200.0 : 22.0);
+              buf[y * W + x] = uint8_t(std::clamp(std::round(v + 6.0 * nd(hrng)), 0.0, 255.0));
+            }
+        } else {
+          // Random anisotropic micro-stroke texture
+          std::fill(buf.begin(), buf.end(), 128);
+          for (int s = 0; s < 40; ++s) {
+            int rx = int(hrng() % (W - 8)), ry = int(hrng() % (W - 8));
+            int rw = 2 + int(hrng() % 14), rh = 2 + int(hrng() % 14);
+            uint8_t v = (hrng() & 1) ? 225 : 22;
+            for (int yy = ry; yy < std::min(W, ry + rh); ++yy)
+              for (int xx = rx; xx < std::min(W, rx + rw); ++xx)
+                buf[yy * W + xx] = v;
+          }
+        }
+        for (int m = 0; m < 4; ++m) {
+          bool mir = (m & 1) != 0, inv = (m & 2) != 0;
+          uint32_t fl = (mir ? uint32_t(CARACAL_FLAG_ALLOW_MIRRORED) : 0u) |
+                        (inv ? uint32_t(CARACAL_FLAG_ALLOW_INVERTED) : 0u);
+          Image im{buf.data(), W, W, W, mir, inv};
+          check(scoreWindow(im, hw4, fl).id < 0, "8-family H0 scoreWindow 0 false locks");
+        }
+        if (t < 8) {
+          caracal_config_t cfg{CARACAL_GRID, 500, 500, 47.5, 47.5, .3, 0, 1, 0,
+                               CARACAL_FLAG_ALLOW_MIRRORED | CARACAL_FLAG_ALLOW_INVERTED};
+          caracal_detection_t dets[4]{};
+          watching = true;
+          int nf = caracal_detect(&cfg, ws, buf.data(), W, W, W, dets, 4);
+          watching = false;
+          check(nf == 0 && !allocations, "8-family H0 caracal_detect 0 false locks");
+        }
+      }
+    }
+  }
+
+  // 4. Realistic 2x2 noisy-glare (246..255 DN) 4x4 zero-corner recovery at 4px/cell
+  {
+    constexpr int W = 96;
+    std::vector<uint8_t> buf(W * W, 255);
+    int hits = 0;
+    for (int t = 0; t < 64; ++t) {
+      std::mt19937_64 grng(0x123456789ABCDEF0ULL ^ uint64_t(t * 977 + 13));
+      std::normal_distribution<double> nd(0.0, 64.0 * 0.80);
+      std::normal_distribution<double> gnd(0.0, 2.8);
+      const int tid = int(grng() % kD4OrbitCount);
+      const int ox = int(grng() % 5), oy = int(grng() % 5);
+      std::fill(buf.begin(), buf.end(), 255);
+      for (int cy = -2; cy < 10; ++cy)
+        for (int cx = -2; cx < 10; ++cx)
+          for (int sy = 0; sy < 4; ++sy)
+            for (int sx = 0; sx < 4; ++sx) {
+              int px = 16 + cx * 4 + sx, py = 16 + cy * 4 + sy;
+              if (px < 0 || px >= W || py < 0 || py >= W)
+                continue;
+              double u = ((cx + (sx + 0.5) * 0.25) - 4.0) / 11.0;
+              double v = ((cy + (sy + 0.5) * 0.25) - 4.0) / 11.0;
+              int ink = (std::abs(u) <= 0.5 && std::abs(v) <= 0.5)
+                            ? caracal_ink(CARACAL_GRID, tid, 11.0, u, v)
+                            : 1;
+              buf[py * W + px] = uint8_t(
+                  std::clamp(std::round((ink ? 191.5 : 63.5) + nd(grng)), 0.0, 255.0));
+            }
+      for (int cy = oy + 1; cy <= oy + 2; ++cy)
+        for (int cx = ox + 1; cx <= ox + 2; ++cx)
+          for (int sy = 0; sy < 4; ++sy)
+            for (int sx = 0; sx < 4; ++sx)
+              buf[(16 + cy * 4 + sy) * W + (16 + cx * 4 + sx)] =
+                  uint8_t(std::clamp(std::round(252.0 + gnd(grng)), 244.0, 255.0));
+      Image im{buf.data(), W, W, W};
+      H hw{4.0, 0.0, 15.5 + ox * 4.0, 0.0, 4.0, 15.5 + oy * 4.0};
+      Hit h = scoreWindow(im, hw);
+      check(h.id < 0 || h.id == tid, "0 wrong IDs under 2x2 noisy glare");
+      if (h.id == tid)
+        ++hits;
+    }
+    std::printf("2x2 noisy-glare (sigma=0.80, 4px/cell) recall: %d/64\n", hits);
+    check(hits >= 58, "2x2 noisy-glare 4x4 zero-corner recall >= 90%");
+  }
+
+  // 5. ARRAY16 split-sheet multi-window deduplicated union rescue:
+  //    Two separated 3x3 = 9-cell islands ([1..3]x[2..4] and [11..13]x[10..12])
+  //    across an opaque occlusion band where neither 9-cell island can pass
+  //    ARRAY16's 19.5-bit prior + 6.5-bit VTC floor on its own (~5.25 bits < 6.50),
+  //    while their C4-aligned deduplicated 18-cell union locks cleanly with 8 saddles.
+  {
+    constexpr int pitch = 20, W = 380, margin = 30;
+    std::vector<uint8_t> gray(W * W, 128), buf(caracal_workspace_size(W, W));
+    caracal_workspace_t ws{buf.data(), buf.size()};
+    const int true_id = 2718;
+    auto renderIslands = [&](bool draw1, bool draw2) {
+      std::fill(gray.begin(), gray.end(), 128);
+      for (int cy = 0; cy < 16; ++cy) {
+        for (int cx = 0; cx < 16; ++cx) {
+          const bool island1 = (cx >= 1 && cx <= 3 && cy >= 2 && cy <= 4);
+          const bool island2 = (cx >= 11 && cx <= 13 && cy >= 10 && cy <= 12);
+          if (!(draw1 && island1) && !(draw2 && island2))
+            continue;
+          for (int sy = 0; sy < pitch; ++sy)
+            for (int sx = 0; sx < pitch; ++sx) {
+              double u = (cx + (sx + .5) / pitch - 8.0) / 16.0;
+              double v = (cy + (sy + .5) / pitch - 8.0) / 16.0;
+              gray[(margin + cy * pitch + sy) * W + (margin + cx * pitch + sx)] =
+                  caracal_ink(CARACAL_ARRAY16, true_id, 0, u, v) ? 235 : 12;
+            }
+        }
+      }
+    };
+    caracal_config_t cfg{CARACAL_ARRAY16, 600, 600, 189.5, 189.5, .5, 0, 0};
+    caracal_detection_t det{};
+    renderIslands(true, false);
+    check(caracal_detect(&cfg, ws, gray.data(), W, W, W, &det, 1) == 0,
+          "ARRAY16 single 3x3 island below VTC floor alone");
+    renderIslands(false, true);
+    check(caracal_detect(&cfg, ws, gray.data(), W, W, W, &det, 1) == 0,
+          "ARRAY16 second 3x3 island below VTC floor alone");
+    renderIslands(true, true);
+    watching = true;
+    int n = caracal_detect(&cfg, ws, gray.data(), W, W, W, &det, 1);
+    watching = false;
+    std::printf("ARRAY16 split-island union: n=%d id=%d mesh=%d vtc=%.2f\n",
+                n, det.id, det.mesh_count, det.vtc_bits);
+    check(n == 1 && det.id == true_id && det.mesh_count == 8 && !allocations,
+          "ARRAY16 split-island deduplicated union rescue");
+  }
+}
+
 int main() {
   rangeChecks();
   check(caracal_abi_probe(), "C99");
@@ -611,4 +920,5 @@ int main() {
   patchChecks();
   windowChecks();
   mirrorAndInvertChecks();
+  wave6RegressionChecks();
 }

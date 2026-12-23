@@ -26,7 +26,7 @@ function assertFloat64BitExact(a, b, label) {
 }
 
 function renderCaracalScene(mod, dst, w, h, profile, id, tagPx, opts = {}) {
-  const { bg = 128, lo = 12, hi = 235, mirror = false, invert = false } = opts;
+  const { bg = 128, lo = 12, hi = 235, mirror = false, invert = false, glare = false } = opts;
   dst.fill(bg);
   const x0 = Math.floor((w - tagPx) / 2);
   const y0 = Math.floor((h - tagPx) / 2);
@@ -40,6 +40,17 @@ function renderCaracalScene(mod, dst, w, h, profile, id, tagPx, opts = {}) {
       if (invert) bit ^= 1;
       dst[rowOff + tx] = bit ? hi : lo;
     }
+  }
+  if (glare) {
+    // 2x2 interior payload-cell specular glare patch (254 DN) to exercise
+    // asymmetric-mask scoreAsymD4 (fwht_asym_wasm_simd128 vs fwht_asym_scalar).
+    const gx0 = x0 + Math.floor(tagPx * (4.0 / 12.0));
+    const gx1 = x0 + Math.floor(tagPx * (6.0 / 12.0));
+    const gy0 = y0 + Math.floor(tagPx * (4.0 / 12.0));
+    const gy1 = y0 + Math.floor(tagPx * (6.0 / 12.0));
+    for (let gy = gy0; gy < gy1; ++gy)
+      for (let gx = gx0; gx < gx1; ++gx)
+        dst[gy * w + gx] = 254;
   }
 }
 
@@ -122,6 +133,7 @@ async function main() {
   const caracalCases = [
     { name: "CARACAL_FAR 720p (1280x720, far 168px)",  w: 1280, h: 720, profile: CaracalProfile.FAR,     id: 1337, tagPx: 168,  bg: 235, flags: CaracalFlags.NONE, mirror: false, invert: false },
     { name: "CARACAL_FAR 720p (1280x720, mir+inv)",    w: 1280, h: 720, profile: CaracalProfile.FAR,     id: 2491, tagPx: 180,  bg: 12,  flags: CaracalFlags.ALLOW_MIRRORED | CaracalFlags.ALLOW_INVERTED, mirror: true, invert: true },
+    { name: "CARACAL_FAR VGA (640x480, 2x2 glare)",    w: 640,  h: 480, profile: CaracalProfile.FAR,     id: 1337, tagPx: 192,  bg: 235, flags: CaracalFlags.NONE, mirror: false, invert: false, glare: true },
     { name: "CARACAL_GRID 720p (1280x720, far 220px)", w: 1280, h: 720, profile: CaracalProfile.GRID,    id: 907,  tagPx: 220,  bg: 235, flags: CaracalFlags.NONE, mirror: false, invert: false },
     { name: "CARACAL_GRID VGA (640x480, closeup)",     w: 640,  h: 480, profile: CaracalProfile.GRID,    id: 907,  tagPx: 960,  bg: 235, flags: CaracalFlags.NONE, mirror: false, invert: false },
     { name: "CARACAL_ARRAY16 VGA (640x480, closeup)",  w: 640,  h: 480, profile: CaracalProfile.ARRAY16, id: 4011, tagPx: 640,  bg: 128, flags: CaracalFlags.NONE, mirror: false, invert: false },
@@ -148,7 +160,7 @@ async function main() {
   for (const tc of caracalCases) {
     const detSimd = simd.createDetector(tc.w, tc.h);
     const detScal = scal.createDetector(tc.w, tc.h);
-    renderCaracalScene(simd, detSimd.frameView(), tc.w, tc.h, tc.profile, tc.id, tc.tagPx, { bg: tc.bg, mirror: tc.mirror, invert: tc.invert });
+    renderCaracalScene(simd, detSimd.frameView(), tc.w, tc.h, tc.profile, tc.id, tc.tagPx, { bg: tc.bg, mirror: tc.mirror, invert: tc.invert, glare: !!tc.glare });
     detScal.frameView().set(detSimd.frameView());
 
     const cfg = { profile: tc.profile, fx: tc.w * 0.9, fy: tc.w * 0.9, sideM: 0.5, detectFlags: tc.flags };

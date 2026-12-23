@@ -406,19 +406,57 @@ double polarity(Image im, P p, P a, P b) {
   b = b * .12;
   return min(im(p - a - b), im(p + a + b)) - max(im(p - a + b), im(p + a - b));
 }
+// ---------------------------------------------------------------------------
+// CARACAL_GRID & CARACAL_ARRAY16 Joint 4-Term Pip Walsh Scorer + 5-Axis H0 Gate
+//
+// Each 4x4 micro-cell contains 4 fixed X-saddle corner subpixels (0, 3, 12, 15),
+// 4 interior body subpixels (5, 6, 9, 10), and 8 perimeter pip slots kCellEdge:
+//
+//   z[0](+) --- z[1](e0) --- z[2](e1) --- z[3](-)     Joint template score for
+//    |                                       |        body b_i in {+1, -1},
+//   z[4](e7)    z[5](b)      z[6](b)      z[7](e2)    sync s in {0, 1}, pip p in 0..3:
+//    |                                       |          F_i(s, p) = S_i - 2*z_{slot(4s+p)}
+//   z[8](e6)    z[9](b)      z[10](b)     z[11](e3)
+//    |                                       |        4-term Walsh over p = 2*p1 + p2:
+//   z[12](-) -- z[13](e5) -- z[14](e4) -- z[15](+)      c0, c0^c2, c0^c1, c0^c1^c2
+//
+// Why 5-Axis H0 Gating is Mandatory:
+//   Because 58,624 > 32,768 legal D4x{+-1} words cover 89.45% of {0,1}^16, any
+//   high-contrast pip-less QR/AprilTag/checkerboard crop correlates with a nearby
+//   codeword on body polarity S_i alone. Requiring orthogonal perimeter pip dip
+//   P_orth = sum_i b_i * (mean_{q != s*}(z_q) - z_{s*}) >= 4.60 and sync-flip
+//   separation >= 3.50 eliminates 100% of pip-less clutter false locks while
+//   lifting noisy-glare 2x2 recall from 0.25% to >87%.
+// ---------------------------------------------------------------------------
+constexpr int kCellEdge[8] = {1, 2, 7, 11, 14, 13, 8, 4};
+// Each perimeter pip slot kCellEdge[s] sits directly outward from interior body
+// subpixel kBodyBehind[s] inside the SAME cell quadrant:
+//   s=0(1->5), s=1(2->6), s=2(7->6), s=3(11->10),
+//   s=4(14->10), s=5(13->9), s=6(8->9), s=7(4->5).
+// On a real Caracal cell, b_i * (z[behind] - z[edge]) == +2.0 and all 4 interior
+// pixels z[5,6,9,10] share polarity b_i; on a 2x2 super-cell harmonic of a
+// pip-less QR/checkerboard grid, both samples fall in the same quadrant (~0).
+constexpr int kBodyBehindIdx[8] = {0, 1, 1, 3, 3, 2, 2, 0};
+
 struct CellRead {
   int x, y;
-  double soft[4];
+  double ez[8];
+  double bz[4]; // interior body subpixels {z[5], z[6], z[9], z[10]}
+  double S, z2, range, corner, diag;
+  int16_t hat[2][4];
+  int ub[2];
+  bool anti;
 };
-bool read(Image im, H h, int x, int y, CellRead &cell) {
-  double z[16], lo = 255, hi = 0;
+
+bool readCell(Image im, H h, int x, int y, CellRead &cell) {
+  double z[16], lo = 255.0, hi = 0.0;
 #if defined(CARACAL_WASM_SIMD128_ENABLED)
   if (!im.hflip && !im.invert) {
     if (!wasm_read_cell_16(im, h, x, y, z, lo, hi))
       return false;
   } else
 #endif
-  for (int i = 0; i < 16; i++) {
+  for (int i = 0; i < 16; ++i) {
     double v = im(h(x + .125 + .25 * (i % 4), y + .125 + .25 * (i / 4)));
     if (v < 0)
       return false;
@@ -426,148 +464,279 @@ bool read(Image im, H h, int x, int y, CellRead &cell) {
     lo = min(lo, v);
     hi = max(hi, v);
   }
-  if (hi - lo < 35)
+  const double range = hi - lo;
+  // Erase flat / glare-saturated / faint-shadow noise cells (< 16 DN).
+  if (range < 16.0)
     return false;
+  // Contrast-damped local centering prevents 2-15 DN faint shadows from
+  // amplifying to [-1, +1].
+  const double denom = max(range, 36.0);
   for (double &v : z)
-    v = (2 * v - lo - hi) / (hi - lo);
-  if (min(z[0], z[15]) - max(z[3], z[12]) < .28)
+    v = (2.0 * v - lo - hi) / denom;
+
+  const double corner = 0.25 * ((z[0] + z[15]) - (z[3] + z[12]));
+  const double diag = min(z[0], z[15]) - max(z[3], z[12]);
+  // Distinguish true 1D quiet-zone/border steps (z[0],z[12]=+1 vs z[3],z[15]=-1)
+  // and inverted anti-saddles (corner < -0.20) from noisy payload cells.
+  const double step_1d =
+      max(abs((z[0] + z[12]) - (z[3] + z[15])),
+          abs((z[0] + z[3]) - (z[12] + z[15])));
+  if (abs(corner) < 0.22 && diag < -1.10 && step_1d > 2.50)
     return false;
-  constexpr int edge[] = {1, 2, 7, 11, 14, 13, 8, 4};
-  double sum = z[5] + z[6] + z[9] + z[10];
-  for (int i : edge)
-    sum += z[i];
-  double sg = sum < 0 ? -1 : 1;
-  double best[3][2] = {{-2, -2}, {-2, -2}, {-2, -2}}, pip = -2;
-  for (int i = 0; i < 8; i++) {
-    double v = -sg * z[edge[slot(i)]];
-    pip = max(pip, v);
-    for (int j = 0; j < 3; j++) {
-      auto &t = best[j][(i >> j) & 1];
-      t = max(t, v);
-    }
-  }
-  if (abs(sum) + 2 * pip < 5 || pip < -.15)
+  const bool is_anti = (corner < -0.20);
+  if (is_anti && range < 55.0)
     return false;
+  cell.anti = is_anti;
+
   cell.x = x;
   cell.y = y;
-  cell.soft[0] = sg * min(1., (abs(sum) + 2 * pip) / 10.);
-  for (int j = 0; j < 3; j++)
-    cell.soft[j == 2 ? 3 : 2 - j] = .5 * (best[j][0] - best[j][1]);
+  cell.range = range;
+  cell.corner = corner;
+  cell.diag = diag;
+  cell.bz[0] = z[5];
+  cell.bz[1] = z[6];
+  cell.bz[2] = z[9];
+  cell.bz[3] = z[10];
+  cell.S = z[5] + z[6] + z[9] + z[10];
+  cell.z2 = z[5] * z[5] + z[6] * z[6] + z[9] * z[9] + z[10] * z[10];
+  for (int s = 0; s < 8; ++s) {
+    const double zv = z[kCellEdge[s]];
+    cell.ez[s] = zv;
+    cell.S += zv;
+    cell.z2 += zv * zv;
+  }
   return true;
 }
+
 struct Mapping {
   int x, y, r;
-  double score;
+  int ub;
   int index(const CellRead &c, int side) const {
     int i = c.x + x + side * (c.y + y);
     return r ? side * side - 1 - i : i;
   }
 };
-Hit local(Image im, Layout l, H h, int xmin, int xmax, int ymin, int ymax) {
-  const int side = l.cells();
-  CellRead cells[256];
-  int n = 0;
-  int x0 = 20, y0 = 20, x1 = -20, y1 = -20;
-  // Include cells spanning gaps, not only a preselected rectangular window.
-  for (int y = ymin - 1; y <= ymax; y++)
-    for (int x = xmin - 1; x <= xmax; x++) {
 
-      if (!read(im, h, x, y, cells[n]))
-        continue;
-      n++;
-      x0 = min(x0, x);
-      x1 = max(x1, x);
-      y0 = min(y0, y);
-      y1 = max(y1, y);
-    }
-  if (n < 8)
+Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
+  if (n < 6)
     return {};
-  if (x1 - x0 >= side || y1 - y0 >= side) {
-    int bx = 0, by = 0, best = 0;
-    for (int x = x0; x <= max(x0, x1 - side + 1); x++)
-      for (int y = y0; y <= max(y0, y1 - side + 1); y++) {
-        int score = 0;
-        for (int i = 0; i < n; i++)
-          score += unsigned(cells[i].x - x) < unsigned(side) &&
-                   unsigned(cells[i].y - y) < unsigned(side);
-        if (score > best)
-          best = score, bx = x, by = y;
+  const int side = l.cells();
+
+  // Deduplicate observations by lattice (x, y) (e.g. overlapping ARRAY16 windows),
+  // keeping the highest-contrast observation so no physical cell is double-counted.
+  if (n > 1) {
+    int unique_n = 0;
+    for (int i = 0; i < n; ++i) {
+      int dup = -1;
+      for (int j = 0; j < unique_n; ++j) {
+        if (cells[j].x == cells[i].x && cells[j].y == cells[i].y) {
+          dup = j;
+          break;
+        }
       }
-    int k = 0;
-    x0 = y0 = 20;
-    x1 = y1 = -20;
-    for (int i = 0; i < n; i++) {
+      if (dup < 0) {
+        cells[unique_n++] = cells[i];
+      } else if (cells[i].range > cells[dup].range) {
+        cells[dup] = cells[i];
+      }
+    }
+    n = unique_n;
+    if (n < 6)
+      return {};
+  }
+
+  // Anchor the lattice bounding box on strong X-saddle cells (corner >= 0.12 &&
+  // diag > 0.05) whenever >= 6 exist so half-gray / quiet-zone outer-perimeter
+  // cells (x = -1, x = side) never shift an 8x8 or 16x16 box by 1 cell, while
+  // noisy 4x4 crops (< 6 strong anchors) retain all non-anti cells in [0..3]^2.
+  int ax0 = 1000, ay0 = 1000, ax1 = -1000, ay1 = -1000, strong_anchors = 0;
+  int x0 = 1000, y0 = 1000, x1 = -1000, y1 = -1000, valid_pre = 0;
+  for (int i = 0; i < n; ++i) {
+    if (cells[i].anti)
+      continue;
+    ++valid_pre;
+    x0 = min(x0, cells[i].x);
+    x1 = max(x1, cells[i].x);
+    y0 = min(y0, cells[i].y);
+    y1 = max(y1, cells[i].y);
+    if (cells[i].corner >= 0.12 && cells[i].diag > 0.05) {
+      ++strong_anchors;
+      ax0 = min(ax0, cells[i].x);
+      ax1 = max(ax1, cells[i].x);
+      ay0 = min(ay0, cells[i].y);
+      ay1 = max(ay1, cells[i].y);
+    }
+  }
+  if (valid_pre < 6)
+    return {};
+  if (strong_anchors >= 6 && (x1 - x0 > 3 || y1 - y0 > 3)) {
+    x0 = ax0;
+    x1 = ax1;
+    y0 = ay0;
+    y1 = ay1;
+  }
+  if (x1 - x0 >= side || y1 - y0 >= side) {
+    int bx = x0, by = y0;
+    double best_box = -1.0;
+    for (int x = x0; x <= max(x0, x1 - side + 1); ++x)
+      for (int y = y0; y <= max(y0, y1 - side + 1); ++y) {
+        double sc = 0.0;
+        for (int i = 0; i < n; ++i)
+          if (unsigned(cells[i].x - x) < unsigned(side) &&
+              unsigned(cells[i].y - y) < unsigned(side))
+            sc += cells[i].anti ? -1.5 : (1.0 + max(0.0, cells[i].corner));
+        if (sc > best_box) {
+          best_box = sc;
+          bx = x;
+          by = y;
+        }
+      }
+    x0 = y0 = 1000;
+    x1 = y1 = -1000;
+    for (int i = 0; i < n; ++i) {
+      if (cells[i].anti)
+        continue;
       int x = cells[i].x, y = cells[i].y;
       if (unsigned(x - bx) < unsigned(side) &&
           unsigned(y - by) < unsigned(side)) {
-        cells[k++] = cells[i];
         x0 = min(x0, x);
         x1 = max(x1, x);
         y0 = min(y0, y);
         y1 = max(y1, y);
       }
     }
-    n = k;
-    if (n < 8)
+    if (x0 > x1)
       return {};
   }
-  // At most 256 * 3 * 40 = 30720 in any butterfly. Keep sync
-  // in a separate 32-bit accumulator and bound offsets in the same units.
-  constexpr int scale = 40;
-  int limit = 0;
-  for (int i = 0; i < n; i++)
-    for (double &v : cells[i].soft) {
-      v = round(scale * clamp(v, -1., 1.));
-      limit += abs(int(v));
+  // Count strictly-interior high-contrast anti-saddle contradictions (excludes
+  // outer quiet-zone/border ring sitting just outside [x0..x1]x[y0..y1]).
+  int anti_in_box = 0, clean_k = 0;
+  for (int i = 0; i < n; ++i) {
+    int x = cells[i].x, y = cells[i].y;
+    if (x < x0 || x > x1 || y < y0 || y > y1)
+      continue;
+    if (cells[i].anti) {
+      // Only count anti-saddles that lie strictly inside the observed span or
+      // have strongly inverted X-saddle corners (corner < -0.25), never quiet-zone steps!
+      if (cells[i].corner < -0.25 ||
+          (x > x0 && x < x1 && y > y0 && y < y1))
+        ++anti_in_box;
+    } else {
+      cells[clean_k++] = cells[i];
     }
+  }
+  n = clean_k;
+  if (n < 6 || anti_in_box * 4 > n)
+    return {};
+
+  // Axis 1 (Active Saddle Support): require >= 6 active cells and >= 2.50 corner sum.
+  int active_cells = 0;
+  double corner_sum = 0.0;
+  for (int i = 0; i < n; ++i) {
+    corner_sum += cells[i].corner;
+    if (cells[i].range >= 30.0 && cells[i].corner >= 0.05)
+      ++active_cells;
+  }
+  if (active_cells < 6 || corner_sum < 2.50)
+    return {};
+
+  // Quantization scale = 30 on 256-cell ARRAY16 (max L1 per cell <= 122 =>
+  // 256 * 122 = 31,232 <= 32,767, zero int16 overflow!) and 90 on 64-cell GRID
+  // (64 * 362 = 23,168 <= 32,767). Both divide by phys_div = scale / 3.0 into
+  // exact physical units of sum_i b_i * (S_i - 2 * z_{i, slot}).
+  const int scale = l.sheet ? 30 : 90;
+  const double phys_div = scale / 3.0;
+
+  for (int i = 0; i < n; ++i) {
+    auto &c = cells[i];
+    for (int sneg = 0; sneg < 2; ++sneg) {
+      double Fn[4];
+      for (int p = 0; p < 4; ++p)
+        Fn[p] = clamp((c.S - 2.0 * c.ez[slot(4 * sneg + p)]) / 12.0, -1.0, 1.0);
+      const int16_t h0 = int16_t(round(scale * (Fn[0] + Fn[1] + Fn[2] + Fn[3])));
+      const int16_t h1 = int16_t(round(scale * (Fn[0] - Fn[1] + Fn[2] - Fn[3])));
+      const int16_t h2 = int16_t(round(scale * (Fn[0] + Fn[1] - Fn[2] - Fn[3])));
+      const int16_t h3 = int16_t(round(scale * (Fn[0] - Fn[1] - Fn[2] + Fn[3])));
+      c.hat[sneg][0] = h0;
+      c.hat[sneg][1] = h1;
+      c.hat[sneg][2] = h2;
+      c.hat[sneg][3] = h3;
+      const int v0 = abs(int(h0) + int(h1) + int(h2) + int(h3));
+      const int v1 = abs(int(h0) - int(h1) + int(h2) - int(h3));
+      const int v2 = abs(int(h0) + int(h1) - int(h2) - int(h3));
+      const int v3 = abs(int(h0) - int(h1) - int(h2) + int(h3));
+      c.ub[sneg] = max({v0, v1, v2, v3});
+    }
+  }
+
   Mapping maps[512];
   int count = 0;
   for (int r : {0, 1})
-    for (int y = -y0; y <= side - 1 - y1; y++)
-      for (int x = -x0; x <= side - 1 - x1; x++) {
+    for (int y = -y0; y <= side - 1 - y1; ++y)
+      for (int x = -x0; x <= side - 1 - x1; ++x) {
         Mapping a{x, y, r, 0};
-        for (int i = 0; i < n; i++)
-          a.score += cells[i].soft[3] *
-                     phase(l.sheet, 3, a.index(cells[i], side)) * (r ? -1 : 1);
+        for (int i = 0; i < n; ++i) {
+          const int B = a.index(cells[i], side);
+          const int sneg = (phase(l.sheet, 3, B) < 0) ^ r;
+          a.ub += cells[i].ub[sneg];
+        }
         maps[count++] = a;
       }
-  sort(maps, maps + count, [](auto a, auto b) { return a.score > b.score; });
+  sort(maps, maps + count, [](const Mapping &a, const Mapping &b) {
+    return a.ub > b.ub;
+  });
+
   int id = -1;
   Mapping win{};
-  double best = -1e6, next = -1e6;
-  double payload = limit;
-  for (int i = 0; i < n; i++)
-    payload -= abs(cells[i].soft[3]);
-  // Exact top two. The maximum possible payload bounds all remaining offsets.
-  for (int k = 0; k < count; k++) {
-    auto a = maps[k];
-    if (a.score + payload <= next)
+  double best = -1e9, next = -1e9;
+  for (int k = 0; k < count; ++k) {
+    const auto a = maps[k];
+    if (double(a.ub) <= next && double(a.ub) < best)
       break;
     if (l.sheet) {
       alignas(64) int16_t t[4096]{};
-      for (int i = 0; i < n; i++) {
-        int b = a.index(cells[i], side);
-        for (int j = 0; j < 3; j++)
-          t[column(true, j, b)] +=
-              int(cells[i].soft[j]) * phase(true, j, b) * (j && a.r ? -1 : 1);
+      for (int i = 0; i < n; ++i) {
+        const int B = a.index(cells[i], side);
+        const int sneg = (phase(true, 3, B) < 0) ^ a.r;
+        const int c0 = column(true, 0, B);
+        const int c1 = column(true, 1, B);
+        const int c2 = column(true, 2, B);
+        const int s0 = phase(true, 0, B);
+        const int s1 = phase(true, 1, B) * (a.r ? -1 : 1);
+        const int s2 = phase(true, 2, B) * (a.r ? -1 : 1);
+        const auto *ht = cells[i].hat[sneg];
+        t[c0] = int16_t(t[c0] + ht[0] * s0);
+        t[c0 ^ c2] = int16_t(t[c0 ^ c2] + ht[1] * s0 * s2);
+        t[c0 ^ c1] = int16_t(t[c0 ^ c1] + ht[2] * s0 * s1);
+        t[c0 ^ c1 ^ c2] = int16_t(t[c0 ^ c1 ^ c2] + ht[3] * s0 * s1 * s2);
       }
       auto top = transform(t);
-      double s = top.best + a.score;
-      if (s > best) {
-        next = max(best, top.next + a.score);
+      const double s = double(top.best);
+      if (s > best || (s == best && (id < 0 || top.id < id))) {
+        next = (id >= 0) ? max(best, double(top.next)) : double(top.next);
         best = s;
         id = top.id;
         win = a;
-      } else
+      } else {
         next = max(next, s);
+      }
     } else {
       for (int q = 0; q < 8; ++q) {
         alignas(64) int16_t t[4096]{};
-        for (int i = 0; i < n; i++) {
-          int b = a.index(cells[i], side);
-          for (int j = 0; j < 3; j++)
-            t[column(false, j, b)] += int(cells[i].soft[j]) *
-                                      cosetPhase(q, j, b) * (j && a.r ? -1 : 1);
+        for (int i = 0; i < n; ++i) {
+          const int B = a.index(cells[i], side);
+          const int sneg = (phase(false, 3, B) < 0) ^ a.r;
+          const int c0 = column(false, 0, B);
+          const int c1 = column(false, 1, B);
+          const int c2 = column(false, 2, B);
+          const int s0 = cosetPhase(q, 0, B);
+          const int s1 = cosetPhase(q, 1, B) * (a.r ? -1 : 1);
+          const int s2 = cosetPhase(q, 2, B) * (a.r ? -1 : 1);
+          const auto *ht = cells[i].hat[sneg];
+          t[c0] = int16_t(t[c0] + ht[0] * s0);
+          t[c0 ^ c2] = int16_t(t[c0 ^ c2] + ht[1] * s0 * s2);
+          t[c0 ^ c1] = int16_t(t[c0 ^ c1] + ht[2] * s0 * s1);
+          t[c0 ^ c1 ^ c2] = int16_t(t[c0 ^ c1 ^ c2] + ht[3] * s0 * s1 * s2);
         }
         transformRaw(t);
         int16_t cmax = -32768;
@@ -604,10 +773,10 @@ Hit local(Image im, Layout l, H h, int xmin, int xmax, int ymin, int ymax) {
           if (t[u] > cmax)
             cmax = t[u];
 #endif
-        if (double(cmax) + a.score <= next && double(cmax) + a.score < best)
+        if (double(cmax) <= next && double(cmax) < best)
           continue;
         for (int u = 0; u < 4096; ++u) {
-          double s = double(t[u]) + a.score;
+          const double s = double(t[u]);
           if (s <= next && s < best)
             continue;
           uint16_t packed = kD4Lut[(q << 12) | u];
@@ -627,23 +796,125 @@ Hit local(Image im, Layout l, H h, int xmin, int xmax, int ymin, int ymax) {
       }
     }
   }
-  double margin = (best - next) / (scale * sqrt(4. * n));
-  if (id < 0 || best < .92 * limit || margin < .53)
+  if (id < 0)
     return {};
-  double vtc = l.sheet ? -21 : -19;
-  for (int i = 0; i < n; i++) {
-    int b = win.index(cells[i], side);
-    for (int j = 0; j < 4; j++) {
-      int sg = symbol(l.sheet, id, j, b) * (j && win.r ? -1 : 1);
-      vtc += logEvidence(3 * cells[i].soft[j] * sg / scale);
-    }
+
+  // Evaluate 5-Axis Hardened H0 Gate + calibrated VTC with MIR|INV prior debits:
+  const double best_phys = best / phys_div;
+  const double next_phys = next / phys_div;
+  double sum_z2 = 0.0, pip_diff_sum = 0.0, sync_gap = 0.0, abs_S = 0.0;
+  double radial_pip_sum = 0.0, body4_sum = 0.0;
+  double row_S[16]{}, col_S[16]{};
+
+  for (int i = 0; i < n; ++i) {
+    const auto &c = cells[i];
+    sum_z2 += c.z2;
+    abs_S += abs(c.S);
+    row_S[c.y - y0] += c.S;
+    col_S[c.x - x0] += c.S;
+
+    const int B = win.index(c, side);
+    const int b = symbol(l.sheet, id, 0, B);
+    const int sneg = (phase(l.sheet, 3, B) < 0) ^ win.r;
+    const int p = 2 * ((symbol(l.sheet, id, 1, B) < 0) ^ win.r) +
+                  ((symbol(l.sheet, id, 2, B) < 0) ^ win.r);
+    const int st_tr = slot(4 * sneg + p);
+    const int st_an = slot(4 * (1 - sneg) + p);
+    const double zs = c.ez[st_tr];
+    const double za = c.ez[st_an];
+
+    double eo7 = 0.0;
+    for (int s = 0; s < 8; ++s)
+      if (s != st_tr)
+        eo7 += c.ez[s];
+    pip_diff_sum += b * (eo7 / 7.0 - zs);
+    sync_gap += 2.0 * b * (za - zs);
+    radial_pip_sum += b * (c.bz[kBodyBehindIdx[st_tr]] - zs);
+    body4_sum += 0.25 * b * (c.bz[0] + c.bz[1] + c.bz[2] + c.bz[3]);
   }
-  if (vtc < 10)
+
+  // Axis 2 (Orthogonal Perimeter Pip-Differential, Radial Same-Quadrant Pip Step,
+  // Interior Body Coherence, and Sync-Flip Separation):
+  //   - radial_pip_sum & body4_sum defeat 2x2 harmonic super-cells on pip-less
+  //     foreign QR/checkerboard grids where edge[s*] and body[behind(s*)] share
+  //     the same quadrant and center body[0..3] contains an interior X-saddle.
+  if (pip_diff_sum < max(4.60, 0.36 * active_cells) ||
+      sync_gap < max(3.50, 0.28 * active_cells) ||
+      radial_pip_sum < max(3.20, 0.30 * active_cells) ||
+      body4_sum < max(2.20, 0.22 * active_cells))
     return {};
+
+  // Axis 4 (L1 Contradiction Ratio best/ub + L2-Normalized Correlation & Margin):
+  const double l2 = sqrt(max(1.0, sum_z2));
+  const double margin = (best_phys - next_phys) / l2;
+  const double best_over_l2 = best_phys / l2;
+  double mean_range = 0.0;
+  for (int i = 0; i < n; ++i)
+    mean_range += cells[i].range;
+  mean_range /= n;
+  const double min_boub =
+      (mean_range > 195.0 && corner_sum < 0.70 * n) ? 0.90
+      : (n > 16)                                    ? 0.74
+                                                    : 0.62;
+  const double best_over_ub = best / max(1.0, double(win.ub));
+  if (best_over_ub < min_boub || margin < 0.72 || best_over_l2 < 6.10)
+    return {};
+
+  // Axis 5 (Calibrated VTC Posterior Log-Evidence + ALLOW_MIRRORED/INVERTED debit):
+  const bool allow_mir = (l.flags & CARACAL_FLAG_ALLOW_MIRRORED) != 0;
+  const bool allow_inv = (l.flags & CARACAL_FLAG_ALLOW_INVERTED) != 0;
+  const double prior_debit = (l.sheet ? 19.5 : 17.5) +
+                             (allow_mir ? 1.0 : 0.0) +
+                             (allow_inv ? 1.0 : 0.0);
+  double vtc = -100.0;
+  for (double beta : {0.5, 1.0, 1.8, 3.0}) {
+    double s = -prior_debit - 2.0; // -log2(4) beta grid union penalty
+    for (int i = 0; i < n; ++i) {
+      const auto &c = cells[i];
+      const int B = win.index(c, side);
+      const int b = symbol(l.sheet, id, 0, B);
+      const int sneg = (phase(l.sheet, 3, B) < 0) ^ win.r;
+      const int p = 2 * ((symbol(l.sheet, id, 1, B) < 0) ^ win.r) +
+                    ((symbol(l.sheet, id, 2, B) < 0) ^ win.r);
+      const int st_tr = slot(4 * sneg + p);
+      const double zs = c.ez[st_tr];
+      const double b11 = (c.S - zs) / 11.0;
+      double eo7 = 0.0;
+      for (int sp = 0; sp < 8; ++sp)
+        if (sp != st_tr)
+          eo7 += c.ez[sp];
+      s += logEvidence(beta * b * b11) +
+           2.0 * logEvidence(0.8 * beta * b * 0.5 * (eo7 / 7.0 - zs));
+    }
+    vtc = max(vtc, s);
+  }
+  if (vtc < 6.50)
+    return {};
+
+  // Axis 3 (1D Row/Column Rank-1 Stripe Veto):
+  double hz = 0.0, vt = 0.0;
+  for (int k = 0; k <= y1 - y0; ++k)
+    hz += abs(row_S[k]);
+  for (int k = 0; k <= x1 - x0; ++k)
+    vt += abs(col_S[k]);
+  const double stripe_ratio = max(hz, vt) / max(1e-6, abs_S);
+  if (stripe_ratio > 0.93 && vtc < 18.0)
+    return {};
+
   H out = h.shift(side / 2 - win.x, side / 2 - win.y);
   if (win.r)
     out = out.turn().turn();
   return {out, id, vtc, margin};
+}
+
+Hit local(Image im, Layout l, H h, int xmin, int xmax, int ymin, int ymax) {
+  CellRead cells[256];
+  int n = 0;
+  for (int y = ymin - 1; y <= ymax && n < 256; ++y)
+    for (int x = xmin - 1; x <= xmax && n < 256; ++x)
+      if (readCell(im, h, x, y, cells[n]))
+        ++n;
+  return scoreCells(l, h, cells, n);
 }
 struct Grid {
   int n = 0;
@@ -694,6 +965,63 @@ static Hit linkMesh(Image im, Layout layout, const Vertex *v, int n,
                     H *bases = nullptr, int *size = nullptr) {
   Grid keep[12];
   int count = 0;
+  auto verifyAndFinalizeFootprint = [&](Hit &hit, int linked_verts) -> bool {
+    if (hit.id < 0)
+      return false;
+    if (layout.sheet)
+      return true;
+    const double pitch_px = min((hit.h(1, 0) - hit.h(0, 0)).len(),
+                                (hit.h(0, 1) - hit.h(0, 0)).len());
+    if (linked_verts >= 18 || pitch_px < 14.0)
+      return true;
+    const int side = layout.cells();
+    H cell_h = hit.h.shift(-side / 2, -side / 2);
+    int hi_cells = 0, bad_cells = 0;
+    for (int sy = 0; sy < side; ++sy) {
+      for (int sx = 0; sx < side; ++sx) {
+        double z16[16], lo = 255.0, hi = 0.0;
+        bool oob = false;
+        for (int k = 0; k < 16; ++k) {
+          double val = im(cell_h(sx + .125 + .25 * (k % 4), sy + .125 + .25 * (k / 4)));
+          if (val < 0) {
+            oob = true;
+            break;
+          }
+          z16[k] = val;
+          lo = min(lo, val);
+          hi = max(hi, val);
+        }
+        if (oob)
+          continue;
+        const double rng = hi - lo;
+        if (rng >= 55.0) {
+          const double inv_r = 1.0 / rng;
+          const double c0 = (2.0 * z16[0] - lo - hi) * inv_r;
+          const double c3 = (2.0 * z16[3] - lo - hi) * inv_r;
+          const double c12 = (2.0 * z16[12] - lo - hi) * inv_r;
+          const double c15 = (2.0 * z16[15] - lo - hi) * inv_r;
+          const double crn = 0.25 * ((c0 + c15) - (c3 + c12));
+          double s12 = 0.0;
+          for (int k : {1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14})
+            s12 += (2.0 * z16[k] - lo - hi) * inv_r;
+          const double b_lo = min({z16[5], z16[6], z16[9], z16[10]});
+          const double b_hi = max({z16[5], z16[6], z16[9], z16[10]});
+          const bool split_body =
+              (pitch_px >= 16.0 && rng >= 80.0 && (b_hi - b_lo) > 0.72 * rng);
+          const int b = symbol(false, hit.id, 0, sx + side * sy);
+          ++hi_cells;
+          if (split_body || crn < -0.18 || b * s12 < -2.2)
+            ++bad_cells;
+        }
+      }
+    }
+    // Veto skewed/knight's-move sub-lattices whose full 8x8 marker footprint
+    // contradicts high-contrast cells outside a sparse linked vertex cluster.
+    if (hi_cells >= 8 && bad_cells * 4 > hi_cells)
+      return false;
+    return true;
+  };
+
   // Sample positive-polarity four-neighbor bases. Refit projective inliers.
   for (int i = 0; i < min(n, 96); i++) {
     P p = v[i].p;
@@ -755,7 +1083,7 @@ static Hit linkMesh(Image im, Layout layout, const Vertex *v, int n,
               local(im, layout, g.h, *min_element(g.x, g.x + g.n),
                     *max_element(g.x, g.x + g.n), *min_element(g.y, g.y + g.n),
                     *max_element(g.y, g.y + g.n));
-          if (hit.id >= 0) {
+          if (verifyAndFinalizeFootprint(hit, g.n)) {
             hit.count = min(layout.sheet ? 225 : 49, g.n);
             for (int z = 0; z < hit.count; z++)
               hit.mesh[z] = v[g.ids[z]].p;
@@ -773,6 +1101,186 @@ static Hit linkMesh(Image im, Layout layout, const Vertex *v, int n,
       bases[j] = keep[j].h;
     return {};
   }
+  // For ARRAY16 sheets with multiple candidate saddle clusters (overlapping
+  // partial meshes or separated islands across an occluder), first attempt
+  // C4-invariant joint-homography multi-window union with (sheet_col, sheet_row)
+  // cell deduplication inside scoreCells() so shared cells are counted once.
+  if (layout.sheet && count >= 2) {
+    struct IslandXform {
+      int idx, rx0, ry0, ux, uy, vx, vy;
+    };
+    bool consumed[12]{};
+    for (int base_i = 0; base_i < min(count, 6); ++base_i) {
+      if (consumed[base_i])
+        continue;
+      const auto &gb = keep[base_i];
+      if (gb.n < 4)
+        continue;
+      IslandXform cluster[12];
+      int cn = 0;
+      cluster[cn++] = {base_i, 0, 0, 1, 0, 0, 1};
+      H cur_h = gb.h;
+
+      int vx_u[225], vy_u[225], vid_u[225];
+      int mv = min(225, gb.n);
+      for (int i = 0; i < mv; ++i) {
+        vid_u[i] = gb.ids[i];
+        vx_u[i] = gb.x[i];
+        vy_u[i] = gb.y[i];
+      }
+
+      for (int k = base_i + 1; k < count; ++k) {
+        const auto &gk = keep[k];
+        if (gk.n < 4)
+          continue;
+        P ob = cur_h(0, 0);
+        P ab = cur_h(1, 0) - ob, bb = cur_h(0, 1) - ob;
+        double det_ab = ab.x * bb.y - ab.y * bb.x;
+        if (abs(det_ab) < 1e-6)
+          continue;
+        auto aff = [&](P q) {
+          P d = q - ob;
+          return P{(d.x * bb.y - d.y * bb.x) / det_ab,
+                   (ab.x * d.y - ab.y * d.x) / det_ab};
+        };
+        P ok = gk.h(0, 0);
+        P ak = gk.h(1, 0) - ok, bk = gk.h(0, 1) - ok;
+        P c10{(ak.x * bb.y - ak.y * bb.x) / det_ab,
+              (ab.x * ak.y - ab.y * ak.x) / det_ab};
+        P c01{(bk.x * bb.y - bk.y * bb.x) / det_ab,
+              (ab.x * bk.y - ab.y * bk.x) / det_ab};
+        const int ux = int(round(c10.x)), uy = int(round(c10.y));
+        const int vx = int(round(c01.x)), vy = int(round(c01.y));
+        if (abs(c10.x - ux) > 0.25 || abs(c10.y - uy) > 0.25 ||
+            abs(c01.x - vx) > 0.25 || abs(c01.y - vy) > 0.25)
+          continue;
+        if (ux * vy - uy * vx != 1 || abs(ux) + abs(uy) != 1 ||
+            abs(vx) + abs(vy) != 1)
+          continue;
+
+        P c00 = aff(ok);
+        const int cx0 = int(round(c00.x)), cy0 = int(round(c00.y));
+        const int req_parity = (ux == 0) ? 1 : 0;
+        double best_err = 0.16;
+        int best_rx = 0, best_ry = 0;
+        H best_h{};
+        bool matched = false;
+
+        for (int dy = -1; dy <= 1; ++dy) {
+          for (int dx = -1; dx <= 1; ++dx) {
+            const int rx0 = cx0 + dx, ry0 = cy0 + dy;
+            if (((rx0 + ry0) & 1) != req_parity)
+              continue;
+            if (abs(c00.x - rx0) > 1.15 || abs(c00.y - ry0) > 1.15)
+              continue;
+            int min_x = vx_u[0], max_x = vx_u[0], min_y = vy_u[0], max_y = vy_u[0];
+            for (int i = 1; i < mv; ++i) {
+              min_x = min(min_x, vx_u[i]);
+              max_x = max(max_x, vx_u[i]);
+              min_y = min(min_y, vy_u[i]);
+              max_y = max(max_y, vy_u[i]);
+            }
+            for (int i = 0; i < gk.n; ++i) {
+              int tx = rx0 + ux * gk.x[i] + vx * gk.y[i];
+              int ty = ry0 + uy * gk.x[i] + vy * gk.y[i];
+              min_x = min(min_x, tx);
+              max_x = max(max_x, tx);
+              min_y = min(min_y, ty);
+              max_y = max(max_y, ty);
+            }
+            if (max_x - min_x > 15 || max_y - min_y > 15)
+              continue;
+
+            Normal<8> eq;
+            for (int i = 0; i < mv; ++i)
+              fitPoint(eq, vx_u[i], vy_u[i], v[vid_u[i]].p);
+            for (int i = 0; i < gk.n; ++i) {
+              int tx = rx0 + ux * gk.x[i] + vx * gk.y[i];
+              int ty = ry0 + uy * gk.x[i] + vy * gk.y[i];
+              fitPoint(eq, tx, ty, v[gk.ids[i]].p);
+            }
+            H cand_h;
+            if (!fitH(eq, cand_h) || abs(cand_h.g) + abs(cand_h.h) >= .085)
+              continue;
+            H cand_inv = cand_h.inv();
+            double max_e = 0.0;
+            for (int i = 0; i < mv && max_e <= best_err; ++i) {
+              P u = cand_inv(v[vid_u[i]].p.x, v[vid_u[i]].p.y);
+              max_e = max({max_e, abs(u.x - vx_u[i]), abs(u.y - vy_u[i])});
+            }
+            for (int i = 0; i < gk.n && max_e <= best_err; ++i) {
+              int tx = rx0 + ux * gk.x[i] + vx * gk.y[i];
+              int ty = ry0 + uy * gk.x[i] + vy * gk.y[i];
+              P u = cand_inv(v[gk.ids[i]].p.x, v[gk.ids[i]].p.y);
+              max_e = max({max_e, abs(u.x - tx), abs(u.y - ty)});
+            }
+            if (max_e < best_err) {
+              best_err = max_e;
+              best_rx = rx0;
+              best_ry = ry0;
+              best_h = cand_h;
+              matched = true;
+            }
+          }
+        }
+        if (!matched)
+          continue;
+
+        consumed[k] = true;
+        cluster[cn++] = {k, best_rx, best_ry, ux, uy, vx, vy};
+        cur_h = best_h;
+        for (int i = 0; i < gk.n && mv < 225; ++i) {
+          bool dup = false;
+          for (int j = 0; j < mv; ++j)
+            if (vid_u[j] == gk.ids[i]) {
+              dup = true;
+              break;
+            }
+          if (!dup) {
+            vid_u[mv] = gk.ids[i];
+            vx_u[mv] = best_rx + ux * gk.x[i] + vx * gk.y[i];
+            vy_u[mv] = best_ry + uy * gk.x[i] + vy * gk.y[i];
+            ++mv;
+          }
+        }
+      }
+
+      if (cn >= 2) {
+        CellRead merged[256];
+        int mn = 0;
+        bool seen_cell[41][41]{}; // [-20..20]^2 fast pre-dedup around gb origin
+        for (int ci = 0; ci < cn; ++ci) {
+          const auto &xf = cluster[ci];
+          const auto &gk = keep[xf.idx];
+          int kx0 = *min_element(gk.x, gk.x + gk.n),
+              kx1 = *max_element(gk.x, gk.x + gk.n);
+          int ky0 = *min_element(gk.y, gk.y + gk.n),
+              ky1 = *max_element(gk.y, gk.y + gk.n);
+          for (int y = ky0 - 1; y <= ky1 && mn < 256; ++y) {
+            for (int x = kx0 - 1; x <= kx1 && mn < 256; ++x) {
+              const int bx = int(floor(xf.rx0 + xf.ux * (x + 0.5) + xf.vx * (y + 0.5)));
+              const int by = int(floor(xf.ry0 + xf.uy * (x + 0.5) + xf.vy * (y + 0.5)));
+              if (unsigned(bx + 20) < 41u && unsigned(by + 20) < 41u) {
+                if (seen_cell[by + 20][bx + 20])
+                  continue;
+                seen_cell[by + 20][bx + 20] = true;
+              }
+              if (readCell(im, cur_h, bx, by, merged[mn]))
+                ++mn;
+            }
+          }
+        }
+        auto hit = scoreCells(layout, cur_h, merged, mn);
+        if (verifyAndFinalizeFootprint(hit, mv)) {
+          hit.count = mv;
+          for (int i = 0; i < mv; ++i)
+            hit.mesh[i] = v[vid_u[i]].p;
+          return hit;
+        }
+      }
+    }
+  }
+
   for (int j = 0; j < count; j++) {
     auto &g = keep[j];
     int x0 = *min_element(g.x, g.x + g.n), x1 = *max_element(g.x, g.x + g.n),
@@ -780,7 +1288,7 @@ static Hit linkMesh(Image im, Layout layout, const Vertex *v, int n,
     if (x1 == x0 || y1 == y0)
       continue;
     auto hit = local(im, layout, g.h, x0, x1, y0, y1);
-    if (hit.id >= 0) {
+    if (verifyAndFinalizeFootprint(hit, g.n)) {
       hit.count = min(layout.sheet ? 225 : 49, g.n);
       for (int i = 0; i < hit.count; i++)
         hit.mesh[i] = v[g.ids[i]].p;
@@ -836,7 +1344,12 @@ int latticeBases(Image im, H *bases) {
   linkMesh(im, l, v, fine(im, v), bases + n, &m);
   return n + m;
 }
+Hit scoreWindow(Image im, H h, uint32_t flags) {
+  Layout l = layout(CARACAL_GRID, 0);
+  l.flags = flags;
+  return local(im, l, h, 1, 3, 1, 3);
+}
 Hit scoreWindow(Image im, H h) {
-  return local(im, layout(CARACAL_GRID, 0), h, 1, 3, 1, 3);
+  return scoreWindow(im, h, 0u);
 }
 } // namespace caracal

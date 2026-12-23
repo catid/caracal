@@ -213,9 +213,105 @@ caracal_score_t fwht_neon(int16_t *t, const int8_t *y) {
   return {win_id, best, next, win_st & 3, uint8_t((win_st >> 2) & 1),
           uint8_t((win_st >> 3) & 1)};
 }
+
+__attribute__((noinline)) void run_asym_orient_neon(
+    uint8_t *asym_ws, const int8_t *yc, int o, int &best, int &next,
+    int &win_id, int &win_rot, uint8_t &win_mir, uint8_t &win_inv) {
+  auto *lut_lo = reinterpret_cast<uint8_t(*)[16]>(asym_ws + kAsymD4TableBytes);
+  auto *lut_hi = reinterpret_cast<uint8_t(*)[16]>(asym_ws + kAsymD4TableBytes + 256);
+  auto *ev = reinterpret_cast<int16_t *>(asym_ws + kAsymD4TableBytes + 512);
+  auto *od = reinterpret_cast<int16_t *>(asym_ws + kAsymD4TableBytes + 576);
+  buildAsymGroupLuts(yc, lut_lo, lut_hi);
+
+  const uint16x8_t mask_lo = vdupq_n_u16(0x00FFu);
+  const uint16x8_t mask_hi = vdupq_n_u16(0xFF00u);
+
+  for (int i = 0; i < kD4OrbitCount; i += 16) {
+    int8x16_t acc_hi = vdupq_n_s8(0);
+    uint16x8_t acc_lo_ev = vdupq_n_u16(0);
+    uint16x8_t acc_lo_od = vdupq_n_u16(0);
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC unroll 2
+#endif
+    for (int g = 0; g < 16; ++g) {
+      uint8x16_t nib = vld1q_u8(asym_ws + size_t(g) * kAsymD4Stride + i);
+      uint8x16_t lo = vqtbl1q_u8(vld1q_u8(lut_lo[g]), nib);
+      int8x16_t hi = vreinterpretq_s8_u8(vqtbl1q_u8(vld1q_u8(lut_hi[g]), nib));
+      acc_hi = vaddq_s8(acc_hi, hi);
+      uint16x8_t lo16 = vreinterpretq_u16_u8(lo);
+      acc_lo_ev = vaddq_u16(acc_lo_ev, vandq_u16(lo16, mask_lo));
+      acc_lo_od = vaddq_u16(acc_lo_od, vshrq_n_u16(lo16, 8));
+    }
+    uint16x8_t hi16 = vreinterpretq_u16_s8(acc_hi);
+    int16x8_t s_ev = vreinterpretq_s16_u16(vaddq_u16(acc_lo_ev, vshlq_n_u16(hi16, 8)));
+    int16x8_t s_od = vreinterpretq_s16_u16(vaddq_u16(acc_lo_od, vandq_u16(hi16, mask_hi)));
+
+    const int thresh = (win_id < 0) ? 0 : ((next < best) ? (next + 1) : best);
+    if (vmaxvq_s16(vmaxq_s16(vabsq_s16(s_ev), vabsq_s16(s_od))) < thresh)
+      continue;
+
+    vst1q_s16(ev, s_ev);
+    vst1q_s16(od, s_od);
+    for (int m = 0; m < 8; ++m) {
+      updateAsymD4Top(i + 2 * m, ev[m], o, best, next, win_id, win_rot, win_mir,
+                      win_inv);
+      updateAsymD4Top(i + 2 * m + 1, od[m], o, best, next, win_id, win_rot,
+                      win_mir, win_inv);
+    }
+  }
+}
+
+caracal_score_t fwht_asym_neon(uint8_t *asym_lut,
+                               const int8_t y_orient[8][64]) {
+  int best = -20000, next = -20000, win_id = -1, win_rot = 0;
+  uint8_t win_mir = 0, win_inv = 0;
+  for (int o = 0; o < 8; ++o)
+    run_asym_orient_neon(asym_lut, y_orient[o], o, best, next, win_id, win_rot,
+                         win_mir, win_inv);
+  return {win_id, best, next, win_rot, win_mir, win_inv};
+}
 } // namespace caracal
 #elif defined(__ARM_NEON) || defined(CARACAL_TEST_LANES)
 #define LANES 8
 #define KERNEL fwht_neon
 #include "fwht_simd.hpp"
+
+namespace caracal {
+caracal_score_t fwht_asym_neon(uint8_t *asym_lut,
+                               const int8_t y_orient[8][64]) {
+  // Portable 16-lane two-byte lo/hi split verification path (ARMv7 & CARACAL_TEST_LANES)
+  int best = -20000, next = -20000, win_id = -1, win_rot = 0;
+  uint8_t win_mir = 0, win_inv = 0;
+  uint8_t lut_lo[16][16];
+  uint8_t lut_hi[16][16];
+  for (int o = 0; o < 8; ++o) {
+    buildAsymGroupLuts(y_orient[o], lut_lo, lut_hi);
+    for (int i = 0; i < kD4OrbitCount; i += 16) {
+      int8_t acc_hi[16]{};
+      uint16_t acc_lo_ev[8]{}, acc_lo_od[8]{};
+      for (int g = 0; g < 16; ++g) {
+        const uint8_t *src = asym_lut + size_t(g) * kAsymD4Stride + i;
+        for (int m = 0; m < 8; ++m) {
+          uint8_t n0 = src[2 * m], n1 = src[2 * m + 1];
+          acc_lo_ev[m] = uint16_t(acc_lo_ev[m] + lut_lo[g][n0]);
+          acc_lo_od[m] = uint16_t(acc_lo_od[m] + lut_lo[g][n1]);
+          acc_hi[2 * m] = int8_t(acc_hi[2 * m] + int8_t(lut_hi[g][n0]));
+          acc_hi[2 * m + 1] = int8_t(acc_hi[2 * m + 1] + int8_t(lut_hi[g][n1]));
+        }
+      }
+      for (int m = 0; m < 8; ++m) {
+        uint16_t w = uint16_t(uint8_t(acc_hi[2 * m])) |
+                     (uint16_t(uint8_t(acc_hi[2 * m + 1])) << 8);
+        int16_t s_ev = int16_t(uint16_t(acc_lo_ev[m] + uint16_t(w << 8)));
+        int16_t s_od = int16_t(uint16_t(acc_lo_od[m] + uint16_t(w & 0xFF00u)));
+        updateAsymD4Top(i + 2 * m, s_ev, o, best, next, win_id, win_rot, win_mir,
+                        win_inv);
+        updateAsymD4Top(i + 2 * m + 1, s_od, o, best, next, win_id, win_rot,
+                        win_mir, win_inv);
+      }
+    }
+  }
+  return {win_id, best, next, win_rot, win_mir, win_inv};
+}
+} // namespace caracal
 #endif

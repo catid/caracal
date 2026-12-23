@@ -617,12 +617,20 @@ Hit decode(Image im, Layout l, H h, double bs, bool raw = false, int small = 0,
     hit_mir = r.mirrored;
     raw_inv = r.inverted;
   } else {
-    // Asymmetric erasure_mask: align y to each candidate D4 orientation before applying canonical l.mask
-    for (int mir = 0; mir < 2; ++mir) {
-      int8_t cur[64];
-      memcpy(cur, y, 64);
-      for (int j = 0; j < 4; ++j) {
-        int8_t yc[64];
+    // Asymmetric erasure_mask: score all 8 dihedral orientations x 3,664 canonical
+    // codewords via the workspace-unpacked 16x4 nibble LUT (+0 B .rodata / .wasm):
+    //
+    //   kD4Words[id] (64 bits) -> 16 nibble groups g=0..15 in caracal_workspace_t
+    //   y_orient[o][4g..4g+3]  -> 16-entry int16 group sum split into (lut_lo, lut_hi)
+    //   SIMD byte shuffle      -> exact 16-bit correlation in [-8192, +8192] (0 spills)
+    //
+    // All 8 orientations compete for (best, next) before post-winner flag rejection.
+    alignas(16) int8_t y_orient[8][64];
+    int8_t cur[64];
+    memcpy(cur, y, 64);
+    for (int j = 0; j < 4; ++j) {
+      for (int mir = 0; mir < 2; ++mir) {
+        int8_t *yc = y_orient[mir * 4 + j];
         memcpy(yc, cur, 64);
         if (mir) {
           for (int row = 0; row < 8; ++row)
@@ -632,39 +640,19 @@ Hit decode(Image im, Layout l, H h, double bs, bool raw = false, int small = 0,
         for (int k = 0; k < 64; ++k)
           if (l.mask >> k & 1)
             yc[k] = 0;
-        alignas(64) int16_t t[4096];
-        for (int q = 0; q < 8; ++q) {
-          seedD4Coset(t, yc, q);
-          transformRaw(t);
-          for (int u = 0; u < 4096; ++u) {
-            int sc = abs(int(t[u]));
-            if (sc <= next && sc < best)
-              continue;
-            uint16_t packed = kD4Lut[(q << 12) | u];
-            if (packed == 0xFFFFu || (packed & 15u) != 0u)
-              continue;
-            int cid = packed >> 4;
-            uint8_t cinv = uint8_t(t[u] < 0);
-            if (sc > best ||
-                (sc == best && (id < 0 || cid < id || (cid == id && cinv < raw_inv)))) {
-              if (id >= 0)
-                next = best;
-              best = sc;
-              id = cid;
-              rot = j;
-              hit_mir = uint8_t(mir);
-              raw_inv = cinv;
-            } else if (sc > next) {
-              next = sc;
-            }
-          }
-        }
-        int8_t tmp[64];
-        for (int k = 0; k < 64; k++)
-          tmp[k] = cur[k % 8 * 8 + 7 - k / 8];
-        memcpy(cur, tmp, 64);
       }
+      int8_t tmp[64];
+      for (int k = 0; k < 64; ++k)
+        tmp[k] = cur[k % 8 * 8 + 7 - k / 8];
+      memcpy(cur, tmp, 64);
     }
+    caracal_score_t r = scoreAsymD4(l.asym_lut, y_orient);
+    id = r.id;
+    best = r.best;
+    next = r.next;
+    rot = r.rot;
+    hit_mir = r.mirrored;
+    raw_inv = r.inverted;
     if (id < 0 || (hit_mir && !allow_mir))
       return {};
     if (im.invert ? (raw_inv != 0) : (raw_inv && !allow_inv))
@@ -1056,7 +1044,7 @@ CARACAL_EXPORT size_t caracal_workspace_size(int w, int h) {
   if (w < 16 || h < 16 || w > 32768 || h > 32768)
     return 0;
   const uint64_t tiles = uint64_t(w / 4) * uint64_t(h / 4);
-  const uint64_t bytes = 64 + 24576 * uint64_t(sizeof(P)) +
+  const uint64_t bytes = 64 + uint64_t(kAsymD4Bytes) + 24576 * uint64_t(sizeof(P)) +
                          tiles * uint64_t(sizeof(Tile) + sizeof(Component) + sizeof(Run));
   return bytes > uint64_t(PTRDIFF_MAX) ? 0 : size_t(bytes);
 }
@@ -1080,8 +1068,14 @@ static int detectImpl(const caracal_config_t *cfg, caracal_workspace_t ws,
   bool allow_mir = (l.flags & CARACAL_FLAG_ALLOW_MIRRORED) != 0;
   bool allow_inv = (l.flags & CARACAL_FLAG_ALLOW_INVERTED) != 0;
   int nx = w / 4, ny = h / 4;
-  auto mem = reinterpret_cast<void *>(
-      (reinterpret_cast<uintptr_t>(ws.data) + 7) & ~uintptr_t(7));
+  const uintptr_t aligned_base =
+      (reinterpret_cast<uintptr_t>(ws.data) + 63u) & ~uintptr_t(63u);
+  auto *asym_buf = reinterpret_cast<uint8_t *>(aligned_base);
+  if (l.mask && !(rotMask8(l.mask) == l.mask && mirrorMask8(l.mask) == l.mask)) {
+    initAsymD4Lut(asym_buf);
+    l.asym_lut = asym_buf;
+  }
+  auto mem = reinterpret_cast<void *>(aligned_base + kAsymD4Bytes);
   P *pts = new (mem) P[24576];
   auto t = new (pts + 24576) Tile[nx * ny];
   auto comps = new (t + nx * ny) Component[nx * ny];

@@ -312,4 +312,5 @@ Coset coset128_wasm(const int16_t *pixels, int16_t *work, int q);
 void broadcast128_wasm(const int8_t *y, int16_t *pixels);
 using Kernel = void (*)(int16_t *, int);
 Kernel kernel(cms_backend b = CMS_AUTO);
+bool verifyMsRowWrapAndAdditiveBound();
 } // namespace ms

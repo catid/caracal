@@ -45,6 +45,10 @@ static void check(bool b, const char *msg) {
 int main() {
   using namespace ms;
   check(caracal_ms_abi_probe() == 1, "caracal_ms_abi_probe");
+  watching = true;
+  check(verifyMsRowWrapAndAdditiveBound(), "Caracal-MS 2D row-wrap & additive upper-bound rescue");
+  watching = false;
+  check(allocations == 0, "zero allocations in MS row-wrap & additive-bound test");
 
   // 1. Bit-exact FWHT & coarse oracle across all available backends
   alignas(64) int16_t ref[32768], buf[32768], src[32768];

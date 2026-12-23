@@ -44,4 +44,32 @@ caracal_score_t fwht_scalar(int16_t *t, const int8_t *y) {
   return {win_id, best, next, win_st & 3, uint8_t((win_st >> 2) & 1),
           uint8_t((win_st >> 3) & 1)};
 }
+
+caracal_score_t fwht_asym_scalar(uint8_t *asym_lut,
+                                 const int8_t y_orient[8][64]) {
+  int best = -20000, next = -20000, win_id = -1, win_rot = 0;
+  uint8_t win_mir = 0, win_inv = 0;
+  int16_t lut16[16][16];
+  for (int o = 0; o < 8; ++o) {
+    const int8_t *yc = y_orient[o];
+    for (int g = 0; g < 16; ++g) {
+      const int y0 = yc[4 * g + 0], y1 = yc[4 * g + 1],
+                y2 = yc[4 * g + 2], y3 = yc[4 * g + 3];
+      for (int nib = 0; nib < 16; ++nib) {
+        lut16[g][nib] = int16_t(((nib & 1) ? -y0 : y0) + ((nib & 2) ? -y1 : y1) +
+                                ((nib & 4) ? -y2 : y2) + ((nib & 8) ? -y3 : y3));
+      }
+    }
+    for (int cid = 0; cid < kD4OrbitCount; ++cid) {
+      int s = 0;
+      for (int g = 0; g < 16; ++g)
+        s += lut16[g][asym_lut[size_t(g) * kAsymD4Stride + cid]];
+      const int sc = s < 0 ? -s : s;
+      if (sc > next || sc == best || win_id < 0)
+        updateAsymD4Top(cid, int16_t(s), o, best, next, win_id, win_rot,
+                        win_mir, win_inv);
+    }
+  }
+  return {win_id, best, next, win_rot, win_mir, win_inv};
+}
 } // namespace caracal

@@ -407,8 +407,31 @@ Hit joint(const PatternView &pat, Grid h, Read *z, int count, cms_print d) {
     if (strong * (flex ? 2 : 3) < count || strong < 7)
       return {};
   }
-  // Partial prefixes prune obviously incompatible translations. A lost
-  // sample at the print boundary is treated as an erasure.
+  // Per-cell pip maxima and suffix bounds for exact additive upper-bound
+  // certification: T(a, id) = q * R(a) + t[id] <= q * (R(a) + sum_{c in V(a)} pmax[c]).
+  int pmax[36]{}, smax[36]{}, rem_ub[37]{};
+  int sum_pmax = 0;
+  for (int i = 0; i < count; ++i) {
+    pmax[i] = *max_element(z[i].p, z[i].p + q);
+    smax[i] = z[i].s[z[i].hard];
+    sum_pmax += pmax[i];
+  }
+  for (int i = count - 1; i >= 0; --i)
+    rem_ub[i] = rem_ub[i + 1] + smax[i] + pmax[i];
+
+  // Enforce strict 2D (x + r.x in [0, n), y + r.y in [0, n)) bounds in the 6-cell
+  // prefix filter so flattened 1D offsets never wrap across a row boundary.
+  auto prefixMatches2D = [&](const uint8_t *t, int x, int y) {
+    int matches = 0;
+    for (int i = 0; i < 6; ++i) {
+      const int ux = x + z[i].x, uy = y + z[i].y;
+      matches += unsigned(ux) < unsigned(n) && unsigned(uy) < unsigned(n) &&
+                 t[ux + n * uy] == z[i].hard;
+    }
+    return matches;
+  };
+
+  int unranked_best_s = -100000;
 #if defined(CARACAL_WASM_SIMD128_ENABLED)
   {
     const int off6[6] = {
@@ -424,6 +447,8 @@ Hit joint(const PatternView &pat, Grid h, Read *z, int count, cms_print d) {
       for (int hi = 0; hi < nhits; ++hi) {
         const int a = hits[hi];
         const int x = a % n, y = a / n;
+        if (prefixMatches2D(t, x, y) < 3)
+          continue;
         int s = 0;
         for (int i = 0; i < count; i++) {
           auto &r = z[i];
@@ -432,8 +457,11 @@ Hit joint(const PatternView &pat, Grid h, Read *z, int count, cms_print d) {
                   ? r.s[t[a + r.x + n * r.y]]
                   : -10;
         }
-        if (s <= rank[5].score)
+        if (s <= rank[5].score) {
+          unranked_best_s = max(unranked_best_s, s);
           continue;
+        }
+        unranked_best_s = max(unranked_best_s, rank[5].score);
         int j = 5;
         while (j && rank[j - 1].score < s) {
           rank[j] = rank[j - 1];
@@ -448,14 +476,9 @@ Hit joint(const PatternView &pat, Grid h, Read *z, int count, cms_print d) {
     const uint8_t *t = pat.rows[g];
     for (int y = 0; y < n; y++)
       for (int x = 0; x < n; x++) {
-        int a = x + n * y;
-        int matches = 0;
-        for (int i = 0; i < 6; i++) {
-          int k = a + z[i].x + n * z[i].y;
-          matches += unsigned(k) < unsigned(n * n) && t[k] == z[i].hard;
-        }
-        if (matches < 3)
+        if (prefixMatches2D(t, x, y) < 3)
           continue;
+        int a = x + n * y;
         int s = 0;
         for (int i = 0; i < count; i++) {
           auto &r = z[i];
@@ -464,8 +487,11 @@ Hit joint(const PatternView &pat, Grid h, Read *z, int count, cms_print d) {
                   ? r.s[t[a + r.x + n * r.y]]
                   : -10;
         }
-        if (s <= rank[5].score)
+        if (s <= rank[5].score) {
+          unranked_best_s = max(unranked_best_s, s);
           continue;
+        }
+        unranked_best_s = max(unranked_best_s, rank[5].score);
         int j = 5;
         while (j && rank[j - 1].score < s) {
           rank[j] = rank[j - 1];
@@ -478,9 +504,7 @@ Hit joint(const PatternView &pat, Grid h, Read *z, int count, cms_print d) {
   int top = -100000, next = top, bx = 0, by = 0;
   Hit best{};
   auto fw = kernel();
-  for (auto [sc, x, y, g] : rank) {
-    if (sc < 0)
-      break;
+  auto evalReg = [&](int sc, int x, int y, int g) {
     alignas(64) int16_t t[4096]{};
     for (int i = 0; i < count; i++) {
       auto &r = z[i];
@@ -513,6 +537,87 @@ Hit joint(const PatternView &pat, Grid h, Read *z, int count, cms_print d) {
         best = {i, n <= 22 ? 2 : 3, g + 8 * ((g ^ (g >> 2)) & 1), b, 0};
       } else if (s > next)
         next = s;
+    }
+  };
+
+  int n_ranked = 0;
+  for (auto [sc, x, y, g] : rank) {
+    if (sc < 0)
+      break;
+    ++n_ranked;
+    evalReg(sc, x, y, g);
+  }
+
+  // Exact additive upper-bound fallback: if the 6-sync shortlist failed to
+  // produce a qualifying lock (e.g. corrupted leading sync symbols with strong
+  // payload pips) or if an unranked registration's additive upper bound can
+  // still affect (top, next), evaluate the highest-bound residual registrations.
+  const int min_top = int(ceil((count < 18 ? .92 : .80) * total * q));
+  const int min_margin = max(5 * q, int(total * q * .024));
+  const bool fast_ok = (top >= min_top && (top - next) >= min_margin);
+  if (!fast_ok || (unranked_best_s > -90000 &&
+                   q * (unranked_best_s + sum_pmax) > next)) {
+    struct UbCand {
+      int ub = -100000, sc = -100000, x = 0, y = 0, g = 0;
+    };
+    constexpr int kMaxExtra = 24;
+    UbCand extra[kMaxExtra];
+    const int base_req_raw =
+        (top >= min_top) ? (next / q) : ((min_top - 1) / q);
+
+    for (int g = 0; g < 8; ++g) {
+      const uint8_t *t = pat.rows[g];
+      for (int y = 0; y < n; ++y) {
+        for (int x = 0; x < n; ++x) {
+          bool already = false;
+          for (int k = 0; k < n_ranked; ++k)
+            if (rank[k].g == g && rank[k].x == x && rank[k].y == y) {
+              already = true;
+              break;
+            }
+          if (already)
+            continue;
+          const int req_raw = max(base_req_raw, extra[kMaxExtra - 1].ub / q);
+          const int a = x + n * y;
+          int sc = 0, ub_raw = 0;
+          bool pruned = false;
+          for (int i = 0; i < count; ++i) {
+            const auto &r = z[i];
+            if (unsigned(x + r.x) < unsigned(n) &&
+                unsigned(y + r.y) < unsigned(n)) {
+              const int sv = r.s[t[a + r.x + n * r.y]];
+              sc += sv;
+              ub_raw += sv + pmax[i];
+            } else {
+              sc -= 10;
+              ub_raw -= 10;
+            }
+            if ((i == 5 || i == 11) && ub_raw + rem_ub[i + 1] <= req_raw) {
+              pruned = true;
+              break;
+            }
+          }
+          if (pruned || sc < 0)
+            continue;
+          const int ub = q * ub_raw;
+          if (ub <= ((top >= min_top) ? next : (min_top - 1)) ||
+              ub <= extra[kMaxExtra - 1].ub)
+            continue;
+          int j = kMaxExtra - 1;
+          while (j > 0 && extra[j - 1].ub < ub) {
+            extra[j] = extra[j - 1];
+            --j;
+          }
+          extra[j] = {ub, sc, x, y, g};
+        }
+      }
+    }
+    for (int k = 0; k < kMaxExtra; ++k) {
+      if (extra[k].sc < 0)
+        break;
+      if (top >= min_top && extra[k].ub <= next && extra[k].ub < top)
+        break;
+      evalReg(extra[k].sc, extra[k].x, extra[k].y, extra[k].g);
     }
   }
   best.quality = double(top) / (total * q);
@@ -790,5 +895,93 @@ Hit mesh(const Pyramid &p, cms_print d, void *scratch) {
       }
     }
   return {};
+}
+
+bool verifyMsRowWrapAndAdditiveBound() {
+  // 1. Cross-row 1D wraparound rejection check (n = 22, CMS_M1 mid band):
+  // Construct 16 cells placed near the right print edge x0 = 19, y0 = 4 where
+  // z[3..5] have r.x in {3, 4, 5} (so x0 + r.x >= 22 wraps into row y0 + 1 in 1D!).
+  {
+    const int n = 22;
+    const auto pat = pattern(n);
+    const uint8_t *t0 = pat.rows[0];
+    Read z[16]{};
+    const int x0 = 19, y0 = 4, a0 = x0 + n * y0;
+    // First 2 cells in-bounds at (19,4), (20,4) match t0; z[2] at (21,4) mismatches;
+    // z[3..5] have r.x = 3, 4, 5 (out-of-bounds 2D, wrapped in-bounds 1D to (0..2, 5)!).
+    for (int i = 0; i < 6; ++i) {
+      z[i].x = i;
+      z[i].y = 0;
+      z[i].reliability = 40 - i;
+      z[i].gap = 10;
+      int k1d = a0 + i;
+      int target = (i == 2) ? ((t0[k1d] + 1) & 7) : int(t0[k1d]);
+      for (int s = 0; s < 8; ++s)
+        z[i].s[s] = (s == target) ? 20 : -3;
+      z[i].hard = target;
+      for (int l = 0; l < 4; ++l)
+        z[i].p[l] = (l == 0) ? 15 : -5;
+    }
+    // Remaining 10 cells in-bounds with random contradictory pips so no valid codeword locks
+    for (int i = 6; i < 16; ++i) {
+      z[i].x = -(i % 3);
+      z[i].y = 1 + (i - 6) / 3;
+      z[i].reliability = 12;
+      z[i].gap = 8;
+      int ux = x0 + z[i].x, uy = y0 + z[i].y;
+      int target = t0[ux + n * uy];
+      for (int s = 0; s < 8; ++s)
+        z[i].s[s] = (s == target) ? -10 : 2;
+      z[i].hard = (target + 1) & 7;
+      for (int l = 0; l < 4; ++l)
+        z[i].p[l] = (l == (i & 3)) ? 12 : -4;
+    }
+    Grid g{{100.0, 100.0}, {12.0, 0.0}, {}};
+    Hit h = joint(pat, g, z, 16, cms_print{CMS_M1, 80});
+    if (h.id >= 0)
+      return false;
+  }
+
+  // 2. Corrupted-leading-4-sync-cells exact additive upper-bound rescue (n = 66, CMS_M3):
+  // Corrupt the 4 highest-reliability sync cells z[0..3] so the 6-cell prefix has
+  // only 2 < 3 matches at the true registration (tx = 17, ty = 23, g = 3, id = 357),
+  // excluding it from the 6-sync prefix fastpath, while keeping strong pips & remaining sync.
+  {
+    const int n = 66, true_id = 357, tx = 17, ty = 23, tg = 3;
+    const cms_print pr{CMS_M3, 0};
+    const auto pat = pattern(n);
+    const uint8_t *t = pat.rows[tg];
+    Read z[25]{};
+    int idx = 0;
+    for (int dy = 0; dy < 5; ++dy) {
+      for (int dx = 0; dx < 5; ++dx) {
+        Read &r = z[idx];
+        r.x = dx;
+        r.y = dy;
+        const int sx = tx + dx, sy = ty + dy;
+        const auto [u, v] = act(sx, sy, n, inverse(tg));
+        const int true_sync = t[sx + n * sy];
+        const int true_pip_local = payload(n, true_id, u, v);
+        // Observed rotated pip slot for canonical local pip true_pip_local:
+        const int obs_pip = pat.perm[tg][true_pip_local];
+        const bool corrupt_sync = (idx < 4);
+        const int chosen_sync = corrupt_sync ? ((true_sync + 3) & 7) : true_sync;
+        r.reliability = corrupt_sync ? (50 - idx) : 24;
+        r.gap = 24;
+        r.fill = base(pr, true_id, u, v) ^ ((tg ^ (tg >> 2)) & 1);
+        for (int s = 0; s < 8; ++s)
+          r.s[s] = (s == chosen_sync) ? (corrupt_sync ? 6 : 24) : -3;
+        r.hard = chosen_sync;
+        for (int l = 0; l < 8; ++l)
+          r.p[l] = (l == obs_pip) ? 25 : -3;
+        ++idx;
+      }
+    }
+    Grid g{{200.0, 200.0}, {16.0, 0.0}, {}};
+    Hit h = joint(pat, g, z, 25, pr);
+    if (h.id != true_id || (h.g & 7) != tg)
+      return false;
+  }
+  return true;
 }
 } // namespace ms

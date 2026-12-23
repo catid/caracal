@@ -21,6 +21,16 @@ For zero-corner interior crops (`0 / 4` outer corners visible), every $`4 \times
 | `CARACAL_GRID` | `50` | `1,225` | `4` | `11` | `10` |
 | `CARACAL_ARRAY16` | `338` | `56,953` | `3` | `13` | `6` |
 
+Exhaustive finite-crop distance certification on the coarse `[64, 16]` $`D_4 \times \{\pm 1\}`$ body codebook alone (`3,664` IDs × `16` symmetries, `tests/caracal_windows.cpp`) demonstrates why `CARACAL_GRID` combines coarse cell polarities with perimeter `CSHC-16` pip and sync slots on partial interior crops:
+
+| Visible / Surviving Coarse Geometry | Distinct Crop Placements | Coarse-Only $`d_{\min}`$ | `CARACAL_GRID` Joint $`d_{\min}`$ |
+| :--- | ---: | ---: | ---: |
+| Contiguous `4×4` window (`16 / 64` cells) | `25 / 25` | `0` (all `25` collide) | **`10`** (`/64` body + sync + pips) |
+| Contiguous `3×8` or `8×3` strip (`24 / 64` cells) | `6 / 6` | `2` | **`>= 14`** |
+| Contiguous `5×5` window (`25 / 64` cells) | `16 / 16` | `2..3` | **`>= 16`** |
+| Contiguous `6×6` window (`36 / 64` cells) | `9 / 9` | `6..7` | **`>= 22`** |
+| Arbitrary `4×4` erasure (`48 / 64` surviving cells) | `25 / 25` | **`10..12`** (`12` centered) | **`>= 30`** |
+
 ---
 
 ## 2. SIMD `FWHT` Kernel & Full-Frame Detector Latency
@@ -33,6 +43,15 @@ Single-orientation `[4096]` signed `int16_t` Fast Walsh–Hadamard Transform (`F
 | x86-64 `AVX2` (AMD Threadripper PRO 9985WX, 16-lane `int16_t`) | **`0.704 µs`** | `0.751 µs` | `8 KiB` stack |
 | ARM64 `NEON` (8-lane `int16x8_t`) | **`2.230 µs`** | — | `8 KiB` stack |
 | Portable C++20 `Scalar` (AMD Threadripper PRO 9985WX) | `6.595 µs` | `6.628 µs` | `8 KiB` stack |
+
+For quads with **asymmetric specular glare or partial occlusion** (where zeroed saturated cells break $`D_4`$ mask symmetry across the `8` dihedral orientations), `libcaracal` lazily unpacks `kD4Words[3664]` once per frame (`5.12 µs` SWAR `8×8` transpose into `59.4 KiB` of `caracal_workspace_t`, **`+0 B` `.rodata` / `.wasm`**) and evaluates exact unquantized `int16_t` `16×4` nibble-LUT dot products across all `3,664 × 8 = 29,312` signed codeword orientations (`0` vector stack spills):
+
+| Platform & ISA Backend (`scoreAsymD4`, `29,312` States) | Latency / Quad | Throughput | Speedup vs `64×` `4096`-pt SIMD `FWHT` |
+| :--- | ---: | ---: | ---: |
+| x86-64 `AVX-512BW` (AMD Threadripper PRO 9985WX, `64` IDs/iter `vpshufb`) | **`5.33 µs`** | `187.8 k/s` | **`20.64×`** (`109.92 µs` -> `5.33 µs`) |
+| x86-64 `AVX2` (AMD Threadripper PRO 9985WX, `32` IDs/iter `vpshufb`) | **`8.56 µs`** | `116.8 k/s` | **`12.84×`** (`109.92 µs` -> `8.56 µs`) |
+| ARM64 `NEON` (`Neoverse-V2`, baseline `ARMv8.0-A`, `16` IDs/iter `2× vqtbl1q_u8`) | **`25.95 µs`** | `38.5 k/s` | **`9.67×`** (`250.89 µs` -> `25.95 µs`) |
+| Portable C++20 `Scalar` (AMD Threadripper PRO 9985WX / `Neoverse-V2`) | `68.53 µs` / `151.96 µs` | `14.6 k/s` / `6.6 k/s` | `1.60×` / `1.65×` |
 
 End-to-end single-thread full-frame detection + 6-DoF pose estimation latency in milliseconds (`p50 / p95`, `200` trials per cell, `120 px` marker at `640×480` VGA $`f_x = 600`$ and `1920×1080` HD $`f_x = 1100`$, AMD Threadripper PRO 9985WX):
 
@@ -98,6 +117,13 @@ Each profile was tested with `multiple = 1` enabled across `100,000` distinct `1
 | AprilTag 3 `36h11` (`d=1`) | `120,000` | `8,704,000,000` | `5` | `0` |
 
 *Methodological note:* Zero false accepts over `120,000` synthetic and natural-negative frames confirm threshold calibration against structured clutter (including 1D barcode rejection), but do not establish a population false-accept rate on unseen camera deployments.
+
+### Adversarial `4×4` Window & Specular-Glare Stress Audit (`CARACAL_GRID` & `CARACAL_ARRAY16`)
+
+`CARACAL_GRID` and `CARACAL_ARRAY16` score interior `X`-saddle meshes with an exact 4-term Joint Pip Walsh expansion (`int16_t` quantization `scale = 90` on `64`-cell `CARACAL_GRID` and `scale = 30` on `256`-cell `CARACAL_ARRAY16`, zero `int16_t` butterfly overflow), coupled with a 5-axis $`H_0`$ gate (active saddle support, orthogonal + radial same-quadrant pip step and interior body coherence, 1D stripe veto, $`L_1 / L_2`$ runner-up margin, and calibrated VTC log-evidence with `+1.0` bit prior debit each for `ALLOW_MIRRORED` and `ALLOW_INVERTED`) and $`C_4`$-invariant deduplicated multi-window sheet union:
+
+- **Adversarial $`H_0`$ Torture Suite (`8` families including foreign binary QR grids, rotated checkerboards, 1D barcodes, brick/tile lattices, and Gaussian noise across all `4` `MIR` / `INV` flag combinations):** **`0 / 48,000`** `4 px/cell` window false locks, **`0 / 40,000`** `24 px/cell` window false locks, **`0 / 19,935`** `linkMesh` false-base locks, and **`0 / 10,000`** full-frame `caracal_detect` false accepts.
+- **Zero-Corner `4×4` Crop Under `2×2` Interior Noisy Specular Glare (`248..255 DN` non-flat glare + $`\sigma = 0.95`$ Gaussian sensor noise):** **`346 / 400` (`86.5%`)** exact-ID lock at `4 px/cell` and **`399 / 400` (`99.8%`)** at `24 px/cell`, with **`0` wrong IDs**.
 
 ---
 

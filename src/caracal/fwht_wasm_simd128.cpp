@@ -555,6 +555,52 @@ int16_t wasm_max_s16_4096(const int16_t *t) {
                                       wasm_i16x8_max(m2, m3)));
 }
 #endif
+
+caracal_score_t fwht_asym_wasm_simd128(uint8_t *asym_lut,
+                                       const int8_t y_orient[8][64]) {
+  int best = -20000, next = -20000, win_id = -1, win_rot = 0;
+  uint8_t win_mir = 0, win_inv = 0;
+  alignas(16) uint8_t lut_lo[16][16];
+  alignas(16) uint8_t lut_hi[16][16];
+  alignas(16) int16_t ev[8];
+  alignas(16) int16_t od[8];
+  const v128_t mask_lo = wasm_u16x8_const_splat(0x00FFu);
+  const v128_t mask_hi = wasm_u16x8_const_splat(0xFF00u);
+
+  for (int o = 0; o < 8; ++o) {
+    buildAsymGroupLuts(y_orient[o], lut_lo, lut_hi);
+    for (int i = 0; i < kD4OrbitCount; i += 16) {
+      v128_t acc_hi = wasm_i8x16_const_splat(0);
+      v128_t acc_lo_ev = wasm_u16x8_const_splat(0);
+      v128_t acc_lo_od = wasm_u16x8_const_splat(0);
+      for (int g = 0; g < 16; ++g) {
+        v128_t nib = wasm_v128_load(asym_lut + size_t(g) * kAsymD4Stride + i);
+        v128_t lo = wasm_i8x16_swizzle(wasm_v128_load(lut_lo[g]), nib);
+        v128_t hi = wasm_i8x16_swizzle(wasm_v128_load(lut_hi[g]), nib);
+        acc_hi = wasm_i8x16_add(acc_hi, hi);
+        acc_lo_ev = wasm_i16x8_add(acc_lo_ev, wasm_v128_and(lo, mask_lo));
+        acc_lo_od = wasm_i16x8_add(acc_lo_od, wasm_u16x8_shr(lo, 8));
+      }
+      v128_t s_ev = wasm_i16x8_add(acc_lo_ev, wasm_i16x8_shl(acc_hi, 8));
+      v128_t s_od = wasm_i16x8_add(acc_lo_od, wasm_v128_and(acc_hi, mask_hi));
+
+      const int thresh = (win_id < 0) ? 0 : ((next < best) ? (next + 1) : best);
+      const v128_t mx = wasm_i16x8_max(wasm_i16x8_abs(s_ev), wasm_i16x8_abs(s_od));
+      if (wasm_i16x8_bitmask(wasm_i16x8_ge(mx, wasm_i16x8_splat(int16_t(thresh)))) == 0)
+        continue;
+
+      wasm_v128_store(ev, s_ev);
+      wasm_v128_store(od, s_od);
+      for (int m = 0; m < 8; ++m) {
+        updateAsymD4Top(i + 2 * m, ev[m], o, best, next, win_id, win_rot,
+                        win_mir, win_inv);
+        updateAsymD4Top(i + 2 * m + 1, od[m], o, best, next, win_id, win_rot,
+                        win_mir, win_inv);
+      }
+    }
+  }
+  return {win_id, best, next, win_rot, win_mir, win_inv};
+}
 } // namespace caracal
 #elif defined(__wasm_simd128__) || defined(CARACAL_TEST_LANES)
 #define LANES 8

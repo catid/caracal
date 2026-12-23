@@ -97,6 +97,7 @@ struct Layout {
   U mask = 0;
   uint32_t flags = 0;
   bool linear = false;
+  uint8_t *asym_lut = nullptr;
   int cells() const { return sheet ? 16 : 8; }
   bool valid() const {
     return sheet ? width == 16 : width >= 10 && width <= 12;
@@ -251,6 +252,7 @@ int linearDetect(const caracal_config_t *, caracal_workspace_t, Image,
                  caracal_detection_t *);
 int latticeBases(Image im, H *bases);
 Hit scoreWindow(Image im, H h);
+Hit scoreWindow(Image im, H h, uint32_t flags);
 Hit mesh(Image im, Layout l, const caracal_detection_t *known = nullptr,
          int count = 0);
 bool verifySmall(Image im, Layout l, Hit &hit);
