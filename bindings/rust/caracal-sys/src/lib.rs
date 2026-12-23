@@ -1,3 +1,5 @@
+//! Low-level C99 FFI bindings for Caracal v1.0 (`CARACAL_1.0`).
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Camera {
@@ -114,6 +116,16 @@ extern "C" {
         cap: i32,
         n: *mut i32,
     ) -> i32;
-    #[cfg(test)]
     pub fn caracal_ink(p: i32, id: i32, width: f64, u: f64, v: f64) -> i32;
+}
+
+impl Default for Detection {
+    fn default() -> Self {
+        // SAFETY: the C initializer writes the full fixed-layout output.
+        unsafe {
+            let mut d = std::mem::MaybeUninit::uninit();
+            caracal_detection_init(d.as_mut_ptr());
+            d.assume_init()
+        }
+    }
 }

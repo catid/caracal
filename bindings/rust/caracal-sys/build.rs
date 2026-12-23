@@ -1,0 +1,394 @@
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const BASE_TUS: &[&str] = &[
+    "src/caracal/position.cpp",
+    "src/caracal/calibrate.cpp",
+    "src/caracal/api.cpp",
+    "src/caracal/render.cpp",
+    "src/caracal/code.cpp",
+    "src/caracal/detect.cpp",
+    "src/caracal/mesh.cpp",
+    "src/caracal/pose.cpp",
+    "src/caracal/fwht_scalar.cpp",
+    "src/caracal/nested/code.cpp",
+    "src/caracal/nested/coarse.cpp",
+    "src/caracal/nested/mesh.cpp",
+    "src/caracal/nested/quad.cpp",
+    "src/caracal/nested/reader.cpp",
+    "src/caracal/nested/fwht.cpp",
+];
+
+const X86_AVX2_TUS: &[&str] = &[
+    "src/caracal/fwht_avx2.cpp",
+    "src/caracal/nested/avx2.cpp",
+];
+
+const X86_AVX512_TUS: &[&str] = &[
+    "src/caracal/fwht_avx512.cpp",
+    "src/caracal/nested/avx512.cpp",
+];
+
+const ARM_NEON_TUS: &[&str] = &[
+    "src/caracal/fwht_neon.cpp",
+    "src/caracal/nested/neon.cpp",
+];
+
+const WASM_SIMD128_TUS: &[&str] = &[
+    "src/caracal/fwht_wasm_simd128.cpp",
+    "src/caracal/nested/wasm_simd128.cpp",
+];
+
+fn emit_rerun_recursive(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            emit_rerun_recursive(&p);
+        } else if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
+            if matches!(ext, "h" | "hpp" | "c" | "cpp") {
+                println!("cargo:rerun-if-changed={}", p.display());
+            }
+        }
+    }
+}
+
+fn resolve_source_root(manifest_dir: &Path) -> PathBuf {
+    if let Ok(explicit) = env::var("CARACAL_SRC_DIR") {
+        let p = PathBuf::from(explicit);
+        if p.join("include/caracal/caracal.h").is_file() {
+            return p.canonicalize().unwrap_or(p);
+        }
+    }
+    let staged = manifest_dir.join("_csrc");
+    if staged.join("include/caracal/caracal.h").is_file() {
+        return staged.canonicalize().unwrap_or(staged);
+    }
+    if manifest_dir.parent().and_then(|p| p.file_name()) == Some(std::ffi::OsStr::new("package")) {
+        panic!(
+            "Bundled _csrc not found under {} during cargo package/publish verification. Run bindings/rust/stage_csrc.sh first.",
+            manifest_dir.display()
+        );
+    }
+    manifest_dir
+        .join("../../..")
+        .canonicalize()
+        .expect("locate caracal source root (set CARACAL_SRC_DIR or run bindings/rust/stage_csrc.sh)")
+}
+
+fn tool_exists(prog: &str) -> bool {
+    Command::new(prog).arg("--version").output().is_ok()
+}
+
+fn resolve_cxx(target: &str, host: &str, target_env: &str) -> (String, Option<String>) {
+    let target_u = target.replace('-', "_");
+    for key in [
+        format!("CXX_{target_u}"),
+        format!("CXX_{target}"),
+        "TARGET_CXX".to_string(),
+    ] {
+        println!("cargo:rerun-if-env-changed={key}");
+        if let Ok(val) = env::var(&key) {
+            if !val.trim().is_empty() {
+                return (val, None);
+            }
+        }
+    }
+    if target == host {
+        if let Ok(val) = env::var("CXX") {
+            if !val.trim().is_empty() {
+                return (val, None);
+            }
+        }
+        if target_env == "msvc" {
+            return ("cl.exe".to_string(), None);
+        }
+        return ("c++".to_string(), None);
+    }
+    let gnu_cross = format!("{target}-g++");
+    if tool_exists(&gnu_cross) {
+        return (gnu_cross, None);
+    }
+    if let Ok(val) = env::var("CXX") {
+        if !val.trim().is_empty() {
+            let needs_target = val.contains("clang");
+            return (val, needs_target.then(|| format!("--target={target}")));
+        }
+    }
+    if tool_exists("clang++") {
+        return ("clang++".to_string(), Some(format!("--target={target}")));
+    }
+    ("c++".to_string(), None)
+}
+
+fn detect_is_gcc(cxx: &str) -> bool {
+    if let Ok(out) = Command::new(cxx).arg("--version").output() {
+        let s = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+        return !s.contains("clang") && (s.contains("g++") || s.contains("gcc") || s.contains("free software foundation"));
+    }
+    false
+}
+
+fn resolve_ar(target: &str, host: &str, target_env: &str) -> String {
+    let target_u = target.replace('-', "_");
+    for key in [
+        format!("AR_{target_u}"),
+        format!("AR_{target}"),
+        "TARGET_AR".to_string(),
+    ] {
+        println!("cargo:rerun-if-env-changed={key}");
+        if let Ok(val) = env::var(&key) {
+            if !val.trim().is_empty() {
+                return val;
+            }
+        }
+    }
+    if target_env == "msvc" {
+        return "lib.exe".to_string();
+    }
+    if target != host {
+        let gnu_ar = format!("{target}-ar");
+        if tool_exists(&gnu_ar) {
+            return gnu_ar;
+        }
+        if tool_exists("llvm-ar") {
+            return "llvm-ar".to_string();
+        }
+    }
+    env::var("AR").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "ar".to_string())
+}
+
+struct CompileJob {
+    src: PathBuf,
+    obj: PathBuf,
+    flags: Vec<String>,
+}
+
+fn compile_job(cxx: &str, target_flag: Option<&str>, is_msvc: bool, inc_dir: &Path, job: &CompileJob) {
+    let mut cmd = Command::new(cxx);
+    if let Some(tf) = target_flag {
+        cmd.arg(tf);
+    }
+    if is_msvc {
+        cmd.args([
+            "/nologo",
+            "/std:c++20",
+            "/O2",
+            "/DNDEBUG",
+            "/GR-",
+            "/EHs-c-",
+            "/GL-",
+            "/Zc:__cplusplus",
+            "/constexpr:steps10000000",
+        ]);
+        for f in &job.flags {
+            cmd.arg(f);
+        }
+        cmd.arg(format!("/I{}", inc_dir.display()));
+        cmd.arg("/c").arg(&job.src);
+        cmd.arg(format!("/Fo{}", job.obj.display()));
+    } else {
+        cmd.args([
+            "-std=c++20",
+            "-O3",
+            "-DNDEBUG",
+            "-fvisibility=hidden",
+            "-fvisibility-inlines-hidden",
+            "-fno-exceptions",
+            "-fno-rtti",
+            "-fno-lto",
+            "-fno-math-errno",
+        ]);
+        for f in &job.flags {
+            cmd.arg(f);
+        }
+        cmd.arg(format!("-I{}", inc_dir.display()));
+        cmd.arg("-c").arg(&job.src).arg("-o").arg(&job.obj);
+    }
+    let status = cmd
+        .status()
+        .unwrap_or_else(|e| panic!("failed to spawn {cxx} for {}: {e}", job.src.display()));
+    if !status.success() {
+        panic!("C++ compilation failed for {}", job.src.display());
+    }
+}
+
+fn main() {
+    println!("cargo:rerun-if-env-changed=CARACAL_LIB_DIR");
+    println!("cargo:rerun-if-env-changed=CARACAL_SRC_DIR");
+    println!("cargo:rerun-if-env-changed=CXX");
+    println!("cargo:rerun-if-env-changed=AR");
+
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let target = env::var("TARGET").unwrap_or_default();
+    let host = env::var("HOST").unwrap_or_default();
+    let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    let target_features = env::var("CARGO_CFG_TARGET_FEATURE").unwrap_or_default();
+
+    if let Ok(dir) = env::var("CARACAL_LIB_DIR") {
+        if !dir.trim().is_empty() {
+            println!("cargo:rustc-link-search=native={dir}");
+            println!("cargo:rustc-link-lib=caracal");
+            return;
+        }
+    }
+
+    let repo_root = resolve_source_root(&manifest_dir);
+    let inc_dir = repo_root.join("include");
+    emit_rerun_recursive(&inc_dir);
+    emit_rerun_recursive(&repo_root.join("src"));
+
+    let (cxx, target_flag) = resolve_cxx(&target, &host, &target_env);
+    let is_msvc = target_env == "msvc" && !cxx.to_ascii_lowercase().contains("clang++");
+    let is_gcc = !is_msvc && detect_is_gcc(&cxx);
+    let ar = resolve_ar(&target, &host, &target_env);
+
+    let obj_dir = out_dir.join("caracal_objs");
+    fs::create_dir_all(&obj_dir).expect("mkdir caracal_objs");
+
+    let has_wasm_simd128 = target_arch.starts_with("wasm")
+        && target_features.split(',').any(|f| f.trim() == "simd128");
+    let has_arm_neon = target_arch == "aarch64"
+        || (target_arch == "arm" && target_features.split(',').any(|f| f.trim() == "neon"));
+
+    let mut base_flags: Vec<String> = Vec::new();
+    if !is_msvc && !target_arch.starts_with("wasm") && target_os != "windows" {
+        base_flags.push("-fPIC".to_string());
+    }
+    if !is_msvc {
+        if target_arch == "x86_64" || target_arch == "x86" {
+            base_flags.extend(["-mno-avx", "-mno-avx2", "-mno-avx512f"].into_iter().map(str::to_string));
+        } else if target_arch == "aarch64" {
+            base_flags.push("-march=armv8-a".to_string());
+        } else if has_wasm_simd128 {
+            base_flags.push("-mno-simd128".to_string());
+            base_flags.push("-DCARACAL_WASM_SIMD128_ENABLED=1".to_string());
+        }
+    }
+
+    let mut jobs: Vec<CompileJob> = Vec::new();
+    for &rel in BASE_TUS {
+        let src = repo_root.join(rel);
+        assert!(src.is_file(), "missing Caracal source file {}", src.display());
+        let ext = if is_msvc { "obj" } else { "o" };
+        let obj_name = format!("{}.{}", rel.replace('/', "_").trim_end_matches(".cpp"), ext);
+        jobs.push(CompileJob {
+            src,
+            obj: obj_dir.join(obj_name),
+            flags: base_flags.clone(),
+        });
+    }
+
+    let mut add_job = |rel: &str, extra: &[&str]| {
+        let src = repo_root.join(rel);
+        assert!(src.is_file(), "missing Caracal source file {}", src.display());
+        let ext = if is_msvc { "obj" } else { "o" };
+        let obj_name = format!("{}.{}", rel.replace('/', "_").trim_end_matches(".cpp"), ext);
+        let obj = obj_dir.join(obj_name);
+        let mut flags: Vec<String> = Vec::new();
+        if !is_msvc && !target_arch.starts_with("wasm") && target_os != "windows" {
+            flags.push("-fPIC".to_string());
+        }
+        for &f in extra {
+            flags.push(f.to_string());
+        }
+        jobs.push(CompileJob { src, obj, flags });
+    };
+
+    if !is_msvc && (target_arch == "x86_64" || target_arch == "x86") {
+        let mut avx2_flags = vec!["-mavx2", "-mno-avx512f"];
+        if is_gcc {
+            avx2_flags.push("-fno-tree-slp-vectorize");
+        }
+        for &rel in X86_AVX2_TUS {
+            add_job(rel, &avx2_flags);
+        }
+        if target_arch == "x86_64" {
+            let mut avx512_flags = vec!["-mavx512f", "-mavx512bw", "-mavx512vl"];
+            if is_gcc {
+                avx512_flags.push("-fno-tree-slp-vectorize");
+            }
+            for &rel in X86_AVX512_TUS {
+                add_job(rel, &avx512_flags);
+            }
+        }
+    } else if has_arm_neon {
+        let neon_flags: &[&str] = if !is_msvc && target_arch == "aarch64" {
+            &["-march=armv8-a"]
+        } else {
+            &[]
+        };
+        for &rel in ARM_NEON_TUS {
+            add_job(rel, neon_flags);
+        }
+    } else if has_wasm_simd128 {
+        for &rel in WASM_SIMD128_TUS {
+            add_job(rel, &["-msimd128", "-mno-relaxed-simd", "-DCARACAL_WASM_SIMD128_ENABLED=1"]);
+        }
+    }
+
+    let max_threads = env::var("NUM_JOBS")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(4)
+        })
+        .min(jobs.len().max(1));
+
+    let next_idx = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..max_threads {
+            s.spawn(|| loop {
+                let idx = next_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if idx >= jobs.len() {
+                    break;
+                }
+                compile_job(&cxx, target_flag.as_deref(), is_msvc, &inc_dir, &jobs[idx]);
+            });
+        }
+    });
+
+    if is_msvc {
+        let archive = out_dir.join("caracal.lib");
+        let _ = fs::remove_file(&archive);
+        let mut cmd = Command::new(&ar);
+        cmd.arg("/NOLOGO").arg(format!("/OUT:{}", archive.display()));
+        for j in &jobs {
+            cmd.arg(&j.obj);
+        }
+        let st = cmd.status().unwrap_or_else(|e| panic!("failed to spawn {ar}: {e}"));
+        assert!(st.success(), "{ar} failed creating {}", archive.display());
+    } else {
+        let archive = out_dir.join("libcaracal.a");
+        let _ = fs::remove_file(&archive);
+        let mut cmd = Command::new(&ar);
+        cmd.arg("crus").arg(&archive);
+        for j in &jobs {
+            cmd.arg(&j.obj);
+        }
+        let st = cmd.status().unwrap_or_else(|e| panic!("failed to spawn {ar}: {e}"));
+        assert!(st.success(), "{ar} failed creating {}", archive.display());
+    }
+
+    println!("cargo:rustc-link-search=native={}", out_dir.display());
+    println!("cargo:rustc-link-lib=static=caracal");
+    let is_apple = matches!(target_os.as_str(), "macos" | "ios" | "tvos" | "watchos" | "visionos");
+    if is_apple || matches!(target_os.as_str(), "android" | "freebsd" | "openbsd") {
+        println!("cargo:rustc-link-lib=c++");
+    } else if !is_msvc && !target_arch.starts_with("wasm") && target_os != "unknown" {
+        println!("cargo:rustc-link-lib=stdc++");
+    }
+    if !is_apple && !is_msvc && !target_arch.starts_with("wasm") && target_os != "windows" && target_os != "unknown" {
+        println!("cargo:rustc-link-lib=m");
+    }
+}

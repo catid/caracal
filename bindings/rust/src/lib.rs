@@ -1,5 +1,6 @@
 //! Reusable, exclusively borrowed reader for Caracal ABI 1.
-mod ffi;
+pub use purrfec_caracal_sys as sys;
+use purrfec_caracal_sys as ffi;
 pub use ffi::{Camera, Config, Detection, Point, PoseOptions};
 use std::mem::{size_of, MaybeUninit};
 const _: () = assert!(size_of::<Config>() == 320 && size_of::<Detection>() == 4192);
@@ -88,16 +89,6 @@ pub struct Detector {
     w: i32,
     h: i32,
     scratch: Vec<u8>,
-}
-impl Default for Detection {
-    fn default() -> Self {
-        // SAFETY: the C initializer writes the full fixed-layout output.
-        unsafe {
-            let mut d = MaybeUninit::uninit();
-            ffi::caracal_detection_init(d.as_mut_ptr());
-            d.assume_init()
-        }
-    }
 }
 impl Detector {
     pub fn new(w: i32, h: i32, profile: u32) -> Result<Self, Error> {
@@ -238,7 +229,9 @@ fn roundtrip() {
 
 #[test]
 fn enum_and_status_parity_with_c_header() {
-    let hdr = std::fs::read_to_string("../../include/caracal/caracal.h").unwrap();
+    let hdr_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../include/caracal/caracal.h");
+    if hdr_path.is_file() {
+    let hdr = std::fs::read_to_string(&hdr_path).unwrap();
     let parse_enum = |type_name: &str| -> Vec<(String, i32)> {
         let marker = format!("}} {type_name};");
         let end = hdr.find(&marker).unwrap_or_else(|| panic!("missing {type_name}"));
@@ -302,6 +295,7 @@ fn enum_and_status_parity_with_c_header() {
             ("CARACAL_KANNALA_BRANDT".into(), Model::KannalaBrandt as i32),
         ]
     );
+    }
     for s in 0..=6 {
         assert_ne!(status_string(s), "unknown status");
     }

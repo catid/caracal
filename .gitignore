@@ -16,3 +16,7 @@ __pycache__/
 compile_commands.json
 bindings/rust/target/
 bindings/rust/Cargo.lock
+
+bindings/rust/caracal-sys/_csrc/
+bindings/rust/caracal-sys/LICENSE
+bindings/rust/LICENSE

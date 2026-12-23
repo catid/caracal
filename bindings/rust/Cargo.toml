@@ -1,5 +1,24 @@
 [package]
-name = "caracal"
+name = "purrfec-caracal"
 version = "1.0.0"
 edition = "2021"
-links = "caracal"
+license = "BSD-3-Clause"
+repository = "https://github.com/catid/caracal"
+homepage = "https://purrfec.com"
+documentation = "https://docs.rs/purrfec-caracal"
+readme = "README.md"
+description = "Safe, zero-allocation soft-decision 3D fiducial marker detector and camera pose estimator (CARACAL_1.0)"
+keywords = ["fiducial-markers", "apriltag", "computer-vision", "pose-estimation", "robotics"]
+categories = ["computer-vision", "algorithms", "api-bindings"]
+include = [
+    "Cargo.toml",
+    "README.md",
+    "LICENSE",
+    "src/**",
+]
+
+[workspace]
+members = ["caracal-sys"]
+
+[dependencies]
+purrfec-caracal-sys = { version = "1.0.0", path = "caracal-sys" }

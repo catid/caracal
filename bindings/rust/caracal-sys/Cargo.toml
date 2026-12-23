@@ -1,0 +1,24 @@
+[package]
+name = "purrfec-caracal-sys"
+version = "1.0.0"
+edition = "2021"
+license = "BSD-3-Clause"
+repository = "https://github.com/catid/caracal"
+homepage = "https://purrfec.com"
+documentation = "https://docs.rs/purrfec-caracal-sys"
+readme = "README.md"
+description = "Low-level C99 FFI bindings for Caracal 3D fiducial marker detection (CARACAL_1.0), compiled from bundled C++20 sources without CMake"
+keywords = ["fiducial-markers", "apriltag", "computer-vision", "pose-estimation", "robotics"]
+categories = ["external-ffi-bindings", "computer-vision", "algorithms"]
+links = "caracal"
+build = "build.rs"
+include = [
+    "Cargo.toml",
+    "README.md",
+    "LICENSE",
+    "build.rs",
+    "src/**",
+    "_csrc/**",
+]
+
+[dependencies]
