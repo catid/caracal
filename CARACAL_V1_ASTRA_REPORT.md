@@ -96,6 +96,8 @@ GCC 13.3.0, Release, shared, automatic dispatch. The native capability mask was 
 
 All five medians improved in both comparisons. CPU frequency and other machine activity were not fixed. The ARRAY16 batch ranges overlap. These numbers establish behavior for this fixture only. The time to exhaust a negative frame, rectify an entire lens view or search repeatedly for other prints needs a separate budget.
 
+A later rerun of the same binaries saw higher latencies across the board. Old → new medians in µs were FAR 11,737.259 → 3,781.582, GRID 20,236.265 → 6,305.643, ARRAY16 426.442 → 429.458, M1 27,905.629 → 1,532.282 and M3 8,331.000 → 1,370.325. ARRAY16 was **0.7% slower** in that sequential repeat. To separate a small difference from changes over time, I restricted the benchmark loop to profile 2, kept CPU 56 and alternated baseline-first and candidate-first for 40 consecutive pairs. Each invocation retained the warm-up and nine timed batches. ARRAY16 was faster in 40/40 pairs. Median latencies across the runs were 262.9175 → 258.5080 µs. The median paired new/old time ratio was 0.98106. Both timings dropped sharply after pair ten. I would budget for near parity on this workload.
+
 Key changes include early pixel rejection, a sparser staggered refinement grid, continuous saddle fitting and a texture test that can try a coarse M read before paying for a local FFT. The multi-level projective fit is retained. The asymmetric `kD4Words` path still builds transposed nibble tables and scores in canonical orientation with vector leaves. The previously reported 20× figure for that optimization was not independently remeasured against a pre-optimization scorer. Both sides here already contain it.
 
 ### False locks and difficult positive reads
