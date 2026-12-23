@@ -63,7 +63,9 @@ class TestCaracal(unittest.TestCase):
             g.calibrate(caracal.PINHOLE, 640, 480, left[:2])
 
     def test_enum_and_status_parity_with_c_header(self):
-        hdr = (Path(__file__).resolve().parents[3] / "include/caracal/caracal.h").read_text()
+        sdist_hdr = Path(__file__).resolve().parents[1] / "_csrc/include/caracal/caracal.h"
+        hdr_path = sdist_hdr if sdist_hdr.is_file() else (Path(__file__).resolve().parents[3] / "include/caracal/caracal.h")
+        hdr = hdr_path.read_text(encoding="utf-8")
 
         def parse_enum(type_name):
             m = re.search(rf"typedef\s+enum\s*\{{([^}}]*)\}}\s*{type_name}\s*;", hdr)

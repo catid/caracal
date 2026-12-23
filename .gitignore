@@ -20,3 +20,11 @@ bindings/rust/Cargo.lock
 bindings/rust/caracal-sys/_csrc/
 bindings/rust/caracal-sys/LICENSE
 bindings/rust/LICENSE
+dist/
+*.egg-info/
+*.su
+bindings/python/_csrc/
+bindings/python/build/
+bindings/python/dist/
+bindings/python/*.egg-info/
+bindings/python/caracal/_libcaracal*

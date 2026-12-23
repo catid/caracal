@@ -1,0 +1,8 @@
+include License.md
+include README.md
+include pyproject.toml
+include setup.py
+recursive-include caracal *.py
+recursive-include tests *.py
+graft _csrc
+global-exclude *.o *.obj *.a *.so *.dylib *.dll *.pyd *.su *.pyc __pycache__

@@ -1,9 +1,57 @@
 [build-system]
-requires = ["setuptools"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "caracal"
+name = "purrfec-caracal"
 version = "1.0.0"
+description = "Occlusion-tolerant Walsh-Hadamard fiducial marker detection, 6-DoF pose estimation, and camera calibration (CARACAL_1.0)"
+readme = "README.md"
+license = "BSD-3-Clause"
+license-files = ["License.md"]
 requires-python = ">=3.9"
-description = "Caracal fiducial marker detection"
+authors = [
+    { name = "Christopher A. Taylor" },
+]
+keywords = [
+    "fiducial-markers",
+    "computer-vision",
+    "pose-estimation",
+    "camera-calibration",
+    "robotics",
+    "apriltag",
+    "aruco",
+    "walsh-hadamard",
+    "simd",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: C",
+    "Programming Language :: C++",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Image Recognition",
+    "Topic :: Software Development :: Libraries",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://purrfec.com"
+Repository = "https://github.com/catid/caracal"
+Issues = "https://github.com/catid/caracal/issues"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["caracal*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

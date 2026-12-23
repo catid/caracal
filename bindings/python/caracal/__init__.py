@@ -10,7 +10,25 @@ FAR, GRID, ARRAY16, M1, M3 = range(5)
 PINHOLE, BROWN_CONRADY, KANNALA_BRANDT = range(3)
 MIRRORED, INVERTED, POSE, REFINE, MULTIPLE, UNDISTORT, FAST = (1 << i for i in range(7))
 U, D, I, S, P = C.c_uint32, C.c_double, C.c_int, C.c_size_t, C.c_void_p
-_lib = C.CDLL(os.environ.get("CARACAL_LIBRARY") or ctypes.util.find_library("caracal") or "libcaracal.so")
+def _load_caracal_lib():
+    from pathlib import Path
+    if env_lib := os.environ.get("CARACAL_LIBRARY"):
+        return C.CDLL(env_lib)
+    cands = []
+    if env_dir := os.environ.get("CARACAL_LIB_DIR"):
+        d = Path(env_dir)
+        cands.extend(sorted(p for p in d.glob("_libcaracal*") if p.suffix in (".so", ".dylib", ".dll", ".pyd")))
+        cands.extend([d / "libcaracal.so", d / "libcaracal.dylib", d / "caracal.dll"])
+    pkg_dir = Path(__file__).resolve().parent
+    cands.extend(sorted(p for p in pkg_dir.glob("_libcaracal*") if p.suffix in (".so", ".dylib", ".dll", ".pyd")))
+    cands.extend([pkg_dir / "libcaracal.so", pkg_dir / "libcaracal.dylib", pkg_dir / "caracal.dll"])
+    for cand in cands:
+        if cand.is_file():
+            return C.CDLL(str(cand))
+    return C.CDLL(ctypes.util.find_library("caracal") or "libcaracal.so")
+
+
+_lib = _load_caracal_lib()
 
 
 def _fields(t, names):
