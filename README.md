@@ -2,7 +2,7 @@
 
 ![Caracal](docs/logo.svg)
 
-**Print a square. Find it in a grayscale image. Tell your robot where it is.** Caracal reads a marker ID, locates its corners and estimates its position and orientation from one calibrated camera.
+**Print a square. Find it in a grayscale image. Tell your robot where it is.** Caracal reads a marker ID, locates its corners and estimates its position and orientation from one calibrated camera. You can also use a printed board to calibrate the camera itself.
 
 Try walking toward a GRID marker. From far away you see a checker of large black and white cells. Up close, the tiny dots and crosses tell the reader which part of the square is still in view.
 
@@ -36,9 +36,17 @@ Print the SVG at actual size. Measure the square excluding the added quiet zone,
 
 The [usage guide](docs/USAGE.md) includes a complete C99 example, C++20 ownership, lens calibration, custom cutouts and language bindings. The [five-minute math guide](math.md) shows why a faint cell still gets a vote.
 
+## Calibrate a camera or land on a pad
+
+Pick a [ready-to-print sheet](docs/printables/README.md) and measure the 100 mm bar with a ruler. For calibration, take pictures at different tilts and move the pattern into the corners of the image. GRID and ARRAY16 can return measured points even when the outside of the square disappears.
+
+Caracal fits pinhole, Brown–Conrady and wide-angle fisheye cameras. Check the coverage grid, per-view errors and parameter uncertainty before trying a new image. Two synchronized cameras can even see different parts of the same board.
+
+For robotics, combine several markers into a rigid 3D target or estimate the transform from a camera to a robot arm. Each pose includes a covariance estimate and a way to spot ambiguous planar views. Feed in the last pose to reduce flips or add camera velocity to compensate for rolling shutter.
+
 ## One library for five profiles
 
-`libcaracal` exposes the `CARACAL_1.0` C ABI through [caracal.h](include/caracal/caracal.h). Allocate scratch storage once per concurrent reader. Detection, pose fitting and rendering use caller-owned memory.
+`libcaracal` exposes the `CARACAL_1.0` C ABI through [caracal.h](include/caracal/caracal.h). Allocate scratch storage once per concurrent reader. Detection, pose fitting, calibration and rendering use caller-owned memory.
 
 The scorer chooses scalar, AVX2, AVX-512BW, NEON or WebAssembly SIMD128 where supported. The camera can use pinhole, Brown–Conrady or Kannala–Brandt projection. Returned corners and reprojection error are in input pixels.
 
@@ -48,17 +56,17 @@ These are single-thread medians on one Threadripper PRO 9985WX core. The benchma
 
 | Profile | Time per frame | Frames per second |
 | --- | ---: | ---: |
-| FAR | 2.619 ms | 382 |
-| GRID | 4.558 ms | 219 |
-| ARRAY16 | 0.258 ms | 3,879 |
-| M1 | 1.100 ms | 909 |
-| M3 | 0.995 ms | 1,005 |
+| FAR | 2.601 ms | 384 |
+| GRID | 4.519 ms | 221 |
+| ARRAY16 | 0.250 ms | 3,995 |
+| M1 | 1.079 ms | 926 |
+| M3 | 0.979 ms | 1,021 |
 
 The [benchmark notes](docs/BENCHMARKS.md) describe the inputs and accuracy checks. Image content, motion blur, lens correction and failed searches can change latency substantially. Test on your camera before choosing a frame budget.
 
 ## More ways to try it
 
-- [Python](bindings/python) uses ctypes and accepts writable byte buffers without copying.
+- [Python](bindings/python) includes the calibration solvers and accepts writable byte buffers without copying.
 - [Rust](bindings/rust) builds offline and borrows image and result slices.
 - [Go](bindings/go) uses cgo with the C99 header.
 - [WebAssembly](bindings/wasm) runs in Node and browsers with no host imports.

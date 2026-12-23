@@ -82,15 +82,65 @@ For a Kannala–Brandt fisheye use the ray angle $`\theta=\arctan r`$.
 
 At the origin use the continuous limit. Pixel coordinates are $`(f_x x_d+c_x,f_y y_d+c_y)`$. For individual inverse queries, Newton iteration solves the Brown pair or the scalar angle equation. To rectify a frame, start at each desired pinhole pixel, project forward through the lens and sample the input bilinearly.
 
-## From a homography to six degrees of freedom
+## Measured points and two poses
 
-A plane induces a homography proportional to $`K[R_1\ R_2\ t]`$. Refine the measured warp using the guard or lattice, remove the intrinsics and orthonormalize the first two columns. The third column is their cross product. Compare two pose seeds after Gauss–Newton updates on a 3 × 3 grid in normalized coordinates. The physical side sets translation scale.
+The decoded warp predicts where to look. For an ARRAY16 board of side $`s`$, a saddle has coordinates $`s(i,j)/16`$ with indices from −7 to 7. GRID uses $`s(i,j)/11`$ with indices from −3 to 3. A cropped board keeps those absolute coordinates. Signed intensity differences on opposite sides of each arm give two edge profiles. Their positive derivative centroids refine the crossing directly on the sensor.
 
-Finally, reproject the four print corners through the original lens. The returned pixel residual compares these predictions with the refined image corners.
+A plane induces $`H \sim K[R_1\ R_2\ t]`$. Remove the intrinsics and examine the local derivative perpendicular to the viewing ray. IPPE scales the two tangent columns so their largest singular value is one. Completing the columns to orthonormal vectors leaves a simultaneous sign choice along the ray. Fit translation for each choice, then refine the two poses against lens-projected pixels.
 
 ```math
-\mathrm{RMSE}=\sqrt{\tfrac14\sum_{i=0}^{3}
-\lVert q_i-\pi(RP_i+t)\rVert_2^2}.
+e_i=q_i-\pi(RP_i+t),\qquad
+E=\sqrt{\frac{1}{N}\sum_i \lVert e_i\rVert_2^2}.
 ```
 
-A small residual means the pose agrees with its input corners. A wrong print scale can still produce a small residual and a wrong depth. Verify physical dimensions independently.
+The ambiguity ratio $`E_2/\max(E_1,10^{-10})`$ uses ordered RMS errors on common inliers and a lower limit of one. If both descents reach one rotation, the alternate IPPE rotation is retained with translation optimized separately. A ratio close to one warns of a possible flip. A previous pose can break near ties and start another descent. The ratio is computed before that choice.
+
+For independent noise of standard deviation $`\sigma`$ per pixel axis, linearize the inlier prediction with respect to a left rotation increment and additive translation. The local covariance is
+
+```math
+\Sigma=\sigma^2(J^\mathsf{T}J)^{-1}.
+```
+
+It describes one minimum. It cannot encode both flip branches, incorrect print scale or correlated corner errors. A rigid marker constellation replaces each point by $`R_m P_i+t_m`$ before projection. Distinct face depths remove the planar sign construction.
+
+For a rolling shutter with readout time $`T`$ and image height $`h`$, evaluate each observation at its measured row $`v`$. With camera velocity $`u`$ and angular velocity $`\omega`$ expressed in midpoint axes, use
+
+```math
+\Delta t=T(v/h-1/2),\qquad
+Q_i=\exp(-[\omega]_\times\Delta t)(RP_i+t-u\Delta t).
+```
+
+Project $`Q_i`$ in the same residual and differentiate through the row transform. The pose is referenced to the middle row.
+
+## Learning a lens and a stereo baseline
+
+Center both point clouds and scale to RMS radius $`\sqrt{2}`$ before fitting each homography. With zero skew, Zhang’s constraints on its first two columns determine the intrinsic matrix up to the scale of $`B`$.
+
+```math
+B=K^{-\mathsf{T}}K^{-1},\quad
+h_1^\mathsf{T}Bh_2=0,\quad
+h_1^\mathsf{T}Bh_1=h_2^\mathsf{T}Bh_2.
+```
+
+Different tilts supply independent constraints. Strong fisheye distortion bends straight lines, so also test focal lengths with an equidistant inverse. Choose the seed with lowest robust reprojection cost. Refine intrinsics, lens coefficients and board poses by Levenberg–Marquardt. Cauchy weights $`1/(1+\lVert e_i\rVert_2^2/4)`$ reduce the influence of mislabeled points.
+
+Only global parameters connect different views. If $`A`$ is the global normal block, $`D_v`$ a six-dimensional pose block and $`C_v`$ the coupling, eliminate each pose before solving.
+
+```math
+S=A-\sum_v C_v D_v^{-1}C_v^\mathsf{T},\qquad
+S\,\delta=g-\sum_v C_v D_v^{-1}g_v.
+```
+
+Back-substitute for board poses. At convergence, invert the undamped inlier Schur complement and scale by residual variance for marginal uncertainty. Check spatial coverage and tilt diversity too. A tightly clustered data set can hide edge errors.
+
+For stereo, keep both lenses fixed and use the inter-camera transform as the global unknown. Start with the polar rotation of the summed relative rotations. The two cameras project $`T_v P_i`$ and $`T_{12}T_v P_j`$ from one physical board. Independent indices explain why disjoint visible patches work.
+
+## Hand-eye calibration
+
+Let $`C_i`$ map board to camera and $`G_i`$ map gripper to base. Use $`F_i=G_i`$ for a moving camera and $`F_i=G_i^{-1}`$ for a fixed camera. In either case $`F_i X C_i`$ is constant, so
+
+```math
+A X=X B,\quad A=F_i^{-1}F_j,\quad B=C_i C_j^{-1}.
+```
+
+Park–Martin aligns rotation log vectors across motions. With this rotation, solve $`(R_A-I)t_X=R_X t_B-t_A`$ and refine both parts against the relative-motion residual. Motion around just one axis leaves a translation direction unconstrained.

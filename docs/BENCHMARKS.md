@@ -8,11 +8,11 @@ The machine for this run was an AMD Ryzen Threadripper PRO 9985WX with Linux log
 
 | Profile | Median µs | Min–max batch mean µs | Frames/s |
 | --- | ---: | ---: | ---: |
-| FAR | 2,618.786 | 2,610.817–2,637.609 | 381.86 |
-| GRID | 4,557.522 | 4,544.409–4,562.401 | 219.42 |
-| ARRAY16 | 257.825 | 255.989–272.742 | 3,878.60 |
-| M1 | 1,100.055 | 1,093.968–1,132.860 | 909.05 |
-| M3 | 994.905 | 991.097–1,041.606 | 1,005.12 |
+| FAR | 2,601.475 | 2,534.400–2,610.829 | 384.40 |
+| GRID | 4,519.312 | 4,446.854–4,526.005 | 221.27 |
+| ARRAY16 | 250.286 | 250.176–265.858 | 3,995.43 |
+| M1 | 1,079.436 | 1,069.858–1,113.382 | 926.41 |
+| M3 | 979.375 | 976.403–1,018.329 | 1,021.06 |
 
 The timed region includes search, decoding, refinement and pose. Frame creation and workspace allocation happen before timing. Throughput is the reciprocal of the median latency. These warm-cache results describe one easy target per profile. Negative frames, heavy distortion, multiple prints and partial views can cost much more.
 
@@ -22,11 +22,28 @@ Run `ctest --test-dir build -V -R integration`. An independent ray tracer sample
 
 | Projection | Max translation error | Max rotation error | Max corner RMSE |
 | --- | ---: | ---: | ---: |
-| Pinhole | 0.7830 mm | 0.2565° | 0.1729 px |
-| Brown–Conrady | 0.9509 mm | 0.4750° | 0.1291 px |
-| Kannala–Brandt | 0.4669 mm | 0.1087° | 0.1151 px |
+| Pinhole | 0.7366 mm | 0.2511° | 0.1389 px |
+| Brown–Conrady | 1.1217 mm | 0.4452° | 0.1045 px |
+| Kannala–Brandt | 0.4789 mm | 0.1090° | 0.1079 px |
 
 Each maximum is taken separately over five profiles. All fifteen cases returned the correct ID. The checks require errors below 1.5 mm, 0.75° and 0.4 px. These limits describe this synthetic fixture. They do not quantify uncertainty on a physical camera.
+
+## Calibration and motion
+
+Run `ctest --test-dir build -V -R metrology`. A separate scanline renderer projects GRID and ARRAY16 boards into 640 × 480 frames with four subpixel samples per pixel. The extraction step starts with perturbed intrinsics. The lens fit receives only raw image points, board points, image dimensions and model type.
+
+Each lens uses 34 views including edge crops, with a 28 px outlier added in 16 views. Both filled all 16 image cells. A new ARRAY16 frame was decoded using each estimated camera.
+
+| Lens | Fit RMS | Inliers | Held-out position error | Held-out angle error |
+| --- | ---: | ---: | ---: | ---: |
+| Brown–Conrady | 0.1189 px | 4,208 | 0.136 mm | 0.0332° |
+| Kannala–Brandt | 0.1143 px | 4,545 | 0.059 mm | 0.0143° |
+
+The same experiment used 16 synchronized pairs per model with a nominal 74 mm baseline. Translation errors were 0.0061 and 0.0194 mm respectively. Retaining only measurements on opposite halves of the board gave 0.0586 and 0.0406 mm. These are controlled simulations with known intrinsics for stereo.
+
+A 19 ms rolling-shutter render used 2.5 rad/s yaw and camera motion along x and z. On the same 225 measured points, the global-shutter fit gave 1.5888 px RMS, 13.9931 mm position error and 7.2482° angle error. With the known motion the errors fell to 0.1012 px, 0.0033 mm and 0.0170°. Real motion estimates have noise and timestamp uncertainty.
+
+In 600 noisy trials on a tilted board, empirical mean squared tangent errors divided by predicted variances ranged from 0.920 to 1.013. The near-front-facing sweep counted 35 changes of projected normal sign over 80 frames without history and zero with a prior initialized on the correct branch. This tests branch continuity on a trajectory where the true sign remains constant.
 
 ## Stress and rejection
 
