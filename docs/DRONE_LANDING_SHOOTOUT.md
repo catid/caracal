@@ -1,7 +1,7 @@
 # Multi-Scale Drone Landing Pad Shootout (`500 mm` Square, `30 m` to `5 cm`)
 
 > [!NOTE]
-> **Research Preview (`0.1.0-alpha`):** All measurements below come from deterministic synthetic optical sweeps and paired single-thread C++20/C99 reader benchmarks on an AMD Threadripper PRO 9985WX. Single-code multi-scale `M1`/`M3` decoders are experimental (`-DCARACAL_ENABLE_MULTISCALE=ON`) and their print dictionaries are not yet frozen. Discrete multi-tag baselines (`P1`–`P4`) are benchmark-only reference configurations evaluated for objective engineering comparison; this document makes no claims regarding patent scope, legal coverage, commercial systems, or flight qualification.
+> **Historical study.** The charts and counts below describe the original 0.1 synthetic comparison on a Threadripper PRO 9985WX. Caracal 1.0 includes M1 and M3 by default. For current measurements and reproducible commands see [Benchmarks](BENCHMARKS.md). This study did not evaluate flight safety.
 
 ---
 
