@@ -19,6 +19,7 @@ jobs:
       - run: cmake --build build -j4
       - run: ctest --test-dir build --output-on-failure
       - run: tests/consumer.sh build
+      - run: python3 -B tests/printables.py build
       - run: |
           export LD_LIBRARY_PATH="$PWD/build" CARACAL_LIB_DIR="$PWD/build" CARACAL_LIBRARY="$PWD/build/libcaracal.so"
           PYTHONPATH=bindings/python python3 -m unittest discover -s bindings/python/tests
@@ -60,4 +61,4 @@ jobs:
       - run: |
           cmake -G Ninja -B build/fuzz -DCARACAL_FUZZ=ON -DCARACAL_BUILD_TOOLS=OFF -DCARACAL_BUILD_TESTS=OFF
           cmake --build build/fuzz -j4
-          for t in api detect generate; do build/fuzz/fuzz_"$t" -max_total_time=15; done
+          for t in api detect generate geometry; do build/fuzz/fuzz_"$t" -max_total_time=15; done

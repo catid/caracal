@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_CARACAL_EXPORTS = set(re.findall(r"\bcaracal_\w+(?=;)", (ROOT / "src/caracal.map").read_text()))
-assert len(EXPECTED_CARACAL_EXPORTS) == 20
+assert len(EXPECTED_CARACAL_EXPORTS) == 27
 assert {"_"+s for s in EXPECTED_CARACAL_EXPORTS} == set((ROOT / "src/caracal.exports").read_text().split())
 EXPECTED_WASM_FUNC_EXPORTS = EXPECTED_CARACAL_EXPORTS
 

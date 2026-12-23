@@ -6,8 +6,8 @@ export async function createCaracal(binary) {
   const {instance} = await WebAssembly.instantiate(binary, {});
   const e = instance.exports;
   if (e.caracal_abi_version() !== 1) throw Error('incompatible Caracal ABI');
-  const config = Number(e.__heap_base.value), ws = config + 136;
-  const count = ws + 8, out = count + 8, resultSize = 3824;
+  const config = Number(e.__heap_base.value), ws = config + 320;
+  const count = ws + 8, out = count + 8, resultSize = 4192;
   function memory(end) {
     const pages = Math.ceil((end - e.memory.buffer.byteLength) / 65536);
     if (pages > 0) e.memory.grow(pages);
@@ -44,7 +44,8 @@ export async function createCaracal(binary) {
       if (!(gray instanceof Uint8Array) || gray.length < length || length>2147483647 || bytes<=0)
         throw RangeError('invalid frame');
       const src=out+capacity*resultSize, scratch=src+length;
-      const v=memory(scratch+bytes);
+      const points=Math.ceil((scratch+bytes)/8)*8;
+      const v=memory(points+(options.points?7573*32:0));
       e.caracal_config_init(config);
       v.setUint32(config+8,integer(profile,0,4),true);
       v.setUint32(config+12,integer(backend,0,5),true);
@@ -54,6 +55,15 @@ export async function createCaracal(binary) {
       ['fx','fy','cx','cy','k1','k2','k3','k4','p1','p2'].forEach((key,i)=>{
         if (camera[key] !== undefined) v.setFloat64(config+56+i*8,camera[key],true);
       });
+      function set(k,z) { v.setFloat64(config+k,z??0,true); }
+      if(options.prior){
+        v.setInt32(config+136,1,true);
+        for(let j=0;j<9;j++)set(144+8*j,options.prior.rotation[j]);
+        for(let j=0;j<3;j++)set(216+8*j,options.prior.translation[j]);
+      }
+      set(240,options.readout_time_s);
+      for(let j=0;j<3;j++){set(248+8*j,options.ang_vel_rad_s?.[j]);set(272+8*j,options.lin_vel_m_s?.[j]);}
+      set(296,options.sigma_px);set(304,options.offset_x_px);set(312,options.offset_y_px);
       for(let i=0;i<capacity;i++) e.caracal_detection_init(out+i*resultSize);
       v.setUint32(ws,scratch,true);v.setUint32(ws+4,bytes,true);
       new Uint8Array(v.buffer,src,length).set(gray.subarray(0,length));
@@ -62,7 +72,16 @@ export async function createCaracal(binary) {
         const p=out+i*resultSize;
         const field=k=>v.getInt32(p+k,true);
         const values=(k,n)=>Array.from({length:n},(_,j)=>v.getFloat64(p+k+j*8,true));
-        return {id:field(8),pose_valid:!!field(12),mirrored:!!field(16),inverted:!!field(20),
+        let measured;
+        if(options.points){
+          check(e.caracal_extract_points(config,ws,src,width,height,stride,p,points,7573,count));
+          measured=Array.from({length:v.getInt32(count,true)},(_,j)=>{
+            const [obj_x,obj_y,img_x,img_y]=values(points-p+32*j,4);
+            return {obj_x,obj_y,img_x,img_y};
+          });
+        }
+        return {profile:field(4124),points:measured,pose_ambiguity:v.getFloat64(p+3824,true),
+                pose_cov:values(3832,36),covariance_valid:!!field(4120),id:field(8),pose_valid:!!field(12),mirrored:!!field(16),inverted:!!field(20),
                 tier:field(24),corners:values(32,8),rotation:values(96,9),translation:values(168,3),
                 reproj_err_px:v.getFloat64(p+192,true),confidence:v.getFloat64(p+200,true)};
       });

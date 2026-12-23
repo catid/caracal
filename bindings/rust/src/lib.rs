@@ -1,8 +1,8 @@
 //! Reusable, exclusively borrowed reader for Caracal ABI 1.
 mod ffi;
-pub use ffi::{Camera, Config, Detection};
+pub use ffi::{Camera, Config, Detection, Point, PoseOptions};
 use std::mem::{size_of, MaybeUninit};
-const _: () = assert!(size_of::<Config>() == 136 && size_of::<Detection>() == 3824);
+const _: () = assert!(size_of::<Config>() == 320 && size_of::<Detection>() == 4192);
 #[derive(Debug, PartialEq)]
 pub struct Error(pub i32);
 pub struct Detector {
@@ -42,6 +42,46 @@ impl Detector {
                 config,
                 scratch: vec![0; bytes],
             })
+        }
+    }
+    pub fn points(
+        &mut self,
+        gray: &[u8],
+        stride: i32,
+        hit: &Detection,
+        out: &mut [Point],
+    ) -> Result<usize, Error> {
+        if stride < self.w
+            || i64::from(self.h - 1) * i64::from(stride) + i64::from(self.w) > gray.len() as i64
+            || out.is_empty()
+            || out.len() > i32::MAX as usize
+        {
+            return Err(Error(1));
+        }
+        let mut n = 0;
+        let ws = ffi::Workspace {
+            data: self.scratch.as_mut_ptr(),
+            bytes: self.scratch.len(),
+        };
+        // SAFETY: the frame extent and array capacity are checked above.
+        let rc = unsafe {
+            ffi::caracal_extract_points(
+                &self.config,
+                ws,
+                gray.as_ptr(),
+                self.w,
+                self.h,
+                stride,
+                hit,
+                out.as_mut_ptr(),
+                out.len() as i32,
+                &mut n,
+            )
+        };
+        if rc == 0 {
+            Ok(n as usize)
+        } else {
+            Err(Error(rc))
         }
     }
     pub fn detect(
@@ -112,4 +152,8 @@ fn roundtrip() {
         .collect();
     assert_eq!(reader.detect(&img, 240, &mut d), Ok(1));
     assert_eq!(d[0].id, 42);
+    assert_eq!(d[0].covariance_valid, 1);
+    let mut points = [Point::default(); 4];
+    assert_eq!(reader.points(&img, 240, &d[0], &mut points), Ok(4));
+    assert_eq!(reader.points(&[], 240, &d[0], &mut points), Err(Error(1)));
 }

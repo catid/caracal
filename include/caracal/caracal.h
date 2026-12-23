@@ -6,6 +6,7 @@
 #define CARACAL_VERSION_MINOR 0
 #define CARACAL_VERSION_PATCH 0
 #define CARACAL_ABI_VERSION 1u
+#define CARACAL_MAX_POINTS 7573
 #if defined(_WIN32) && defined(CARACAL_SHARED)
 #ifdef CARACAL_BUILD
 #define CARACAL_API __declspec(dllexport)
@@ -25,7 +26,9 @@ typedef enum {
   CARACAL_INVALID_ARGUMENT,
   CARACAL_ABI_MISMATCH,
   CARACAL_BUFFER_TOO_SMALL,
-  CARACAL_UNSUPPORTED_BACKEND
+  CARACAL_UNSUPPORTED_BACKEND,
+  CARACAL_DEGENERATE,
+  CARACAL_NO_CONVERGENCE
 } caracal_status_t;
 typedef enum {
   CARACAL_FAR,
@@ -63,11 +66,22 @@ typedef struct {
   uint32_t abi_version, struct_size, model, reserved;
   double fx, fy, cx, cy, k1, k2, k3, k4, p1, p2;
 } caracal_camera_t;
+/* A zeroed options record selects a global shutter, no prior and
+   0.25 pixel independent measurement noise. Camera velocities are in
+   camera axes. Pose refers to the middle row. */
+typedef struct {
+  int32_t has_prior_pose, image_height;
+  double prior_rotation[9], prior_translation[3];
+  double readout_time_s, ang_vel_rad_s[3], lin_vel_m_s[3], sigma_px;
+} caracal_pose_options_t;
 typedef struct {
   uint32_t abi_version, struct_size, profile, backend, detect_flags, reserved;
   double side_m;
   uint64_t erasure_mask; /* FAR/GRID only, <=16 canonical bits x+8*y */
   caracal_camera_t camera;
+  caracal_pose_options_t pose_options;
+  /* Offset of the rectification window in pinhole pixels. */
+  double offset_x_px, offset_y_px;
 } caracal_config_t;
 typedef struct {
   void *data;
@@ -77,14 +91,71 @@ typedef struct {
    0 ----> 1    +x right, +y down, +z forward
    |       |    row-major object-to-camera rotation, t in meters
    3 ----- 2    reflect object x before R when mirrored
-   tier 1 = coarse, 3 = local lattice. RMSE uses all four image corners.
-   Evidence and margin are profile-specific, not probabilities. */
+   tier 1 = coarse, 3 = local lattice. RMSE uses the four corners or measured
+   points with row compensation. Evidence and margin are profile-specific, not
+   probabilities. */
 typedef struct {
   uint32_t abi_version, struct_size;
   int32_t id, pose_valid, mirrored, inverted, tier, mesh_count;
   double corners[8], rotation[9], translation[3], reproj_err_px, confidence,
       vtc_bits, margin, mesh_xy[450];
+  double pose_ambiguity, pose_cov[36];
+  int32_t covariance_valid, profile;
+  double board_h[8]; /* decoded normalized board to pinhole warp */
 } caracal_detection_t;
+
+/* Marker origin is the center. Coordinates are meters and sensor pixels.
+   The same board frame must be used for both views of a stereo pair. */
+typedef struct {
+  double obj_x, obj_y, img_x, img_y;
+} caracal_point_t;
+typedef struct {
+  const caracal_point_t *points;
+  int count;
+} caracal_view_t;
+typedef struct {
+  double rotation[9], translation[3];
+} caracal_transform_t;
+typedef struct {
+  caracal_transform_t pose;
+  double reproj_err_px, pose_ambiguity, pose_cov[36];
+  int covariance_valid, matched_markers, inliers, iterations;
+} caracal_pose_t;
+/* One identified and associated point group per observed marker.
+   marker_to_rig maps marker-centered meters into rig coordinates. */
+typedef struct {
+  int id, profile;
+  double side_m;
+  caracal_transform_t marker_to_rig;
+  caracal_view_t view;
+} caracal_rig_marker_t;
+typedef struct {
+  caracal_transform_t pose;
+  double rms_px;
+  int inliers;
+} caracal_view_result_t;
+enum { CARACAL_WEAK_COVERAGE = 1, CARACAL_WEAK_TILT = 2, CARACAL_SINGULAR = 4 };
+typedef struct {
+  caracal_camera_t camera;
+  double rms_px, sigma_fx, sigma_fy, sigma_cx, sigma_cy, sigma_dist[5];
+  double min_tilt_deg, max_tilt_deg, tilt_span_deg, tilt_std_deg;
+  int inliers, iterations, flags, filled_cells, cell_counts[16];
+  uint16_t fov_coverage_mask;
+  /* Wrapped RMS spread of Z-Y-X Euler angles about their circular means. */
+  double yaw_std_deg, pitch_std_deg, roll_std_deg;
+} caracal_calibration_t;
+typedef struct {
+  caracal_transform_t camera1_to_camera2;
+  double rms_px, rms_left_px, rms_right_px, baseline_m, sigma_baseline_m,
+      pose_cov[36];
+  int inliers, iterations, covariance_valid;
+} caracal_stereo_t;
+typedef enum { CARACAL_EYE_IN_HAND, CARACAL_EYE_TO_HAND } caracal_hand_mode_t;
+typedef struct {
+  caracal_transform_t transform;
+  double rot_err_rad, trans_err_m, pose_cov[36];
+  int iterations, covariance_valid;
+} caracal_hand_eye_t;
 typedef struct {
   int id, best, next, rot;
   uint8_t mirrored, inverted;
@@ -100,6 +171,35 @@ typedef struct {
   uint32_t abi_version, struct_size, profile, id, pixels, black, white, logo;
   double side_mm, quiet, logo_width, logo_height;
 } caracal_render_options_t;
+/* Workspace for geometry calls. Pass the number of views, markers or
+   poses. One unit suffices for extraction and single-plane pose. */
+CARACAL_API size_t caracal_calibration_workspace_size(int count);
+CARACAL_API caracal_status_t caracal_extract_points(
+    const caracal_config_t *, caracal_workspace_t, const uint8_t *gray,
+    int width, int height, int stride, const caracal_detection_t *,
+    caracal_point_t *points, int capacity, int *count);
+CARACAL_API caracal_status_t caracal_estimate_pose(
+    const caracal_camera_t *, caracal_workspace_t, caracal_view_t,
+    const caracal_pose_options_t *, caracal_pose_t *);
+CARACAL_API caracal_status_t caracal_localize_rig(
+    const caracal_camera_t *, caracal_workspace_t, const caracal_rig_marker_t *,
+    int count, const caracal_pose_options_t *, caracal_pose_t *);
+/* Optional final argument points to count output records. */
+CARACAL_API caracal_status_t caracal_calibrate(int model, int width, int height,
+                                               const caracal_view_t *,
+                                               int count, caracal_workspace_t,
+                                               caracal_calibration_t *,
+                                               caracal_view_result_t *);
+CARACAL_API caracal_status_t caracal_calibrate_stereo(
+    const caracal_camera_t *left, const caracal_camera_t *right,
+    const caracal_view_t *a, const caracal_view_t *b, int count,
+    caracal_workspace_t, caracal_stereo_t *, caracal_view_result_t *);
+/* Absolute synchronized poses. Output camera to gripper (in hand)
+   or camera to base (to hand). */
+CARACAL_API caracal_status_t caracal_calibrate_hand_eye(
+    int mode, const caracal_transform_t *gripper_to_base,
+    const caracal_transform_t *board_to_camera, int count, caracal_workspace_t,
+    caracal_hand_eye_t *);
 CARACAL_API const char *caracal_version_string(void);
 CARACAL_API uint32_t caracal_abi_version(void);
 CARACAL_API const char *caracal_status_string(caracal_status_t status);
@@ -120,6 +220,7 @@ CARACAL_API int caracal_available(int backend);
 /* One unaligned buffer per concurrent call. Initialize every output slot.
    Input and output ranges must be disjoint. Zero detections is success.
    First max_detections discoveries sorted by ID then first corner. */
+/* Includes scratch for caracal_extract_points and caracal_estimate_pose. */
 CARACAL_API size_t caracal_workspace_size(int width, int height);
 CARACAL_API caracal_status_t caracal_detect(const caracal_config_t *,
                                             caracal_workspace_t,

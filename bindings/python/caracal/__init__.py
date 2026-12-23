@@ -20,16 +20,29 @@ class Camera(C.Structure):
         D, "fx fy cx cy k1 k2 k3 k4 p1 p2")
 
 
+class PoseOptions(C.Structure):
+    _fields_ = _fields(I, "has_prior_pose image_height") + [
+        ("prior_rotation", D*9), ("prior_translation", D*3), ("readout_time_s", D),
+        ("ang_vel_rad_s", D*3), ("lin_vel_m_s", D*3), ("sigma_px", D)]
+
+
+class Point(C.Structure):
+    _fields_ = _fields(D, "obj_x obj_y img_x img_y")
+
+
 class Config(C.Structure):
     _fields_ = _fields(U, "abi_version struct_size profile backend detect_flags reserved") + [
-        ("side_m", D), ("erasure_mask", C.c_uint64), ("camera", Camera)]
+        ("side_m", D), ("erasure_mask", C.c_uint64), ("camera", Camera),
+        ("pose_options", PoseOptions), ("offset_x_px", D), ("offset_y_px", D)]
 
 
 class Detection(C.Structure):
     _fields_ = _fields(U, "abi_version struct_size") + _fields(
         I, "id pose_valid mirrored inverted tier mesh_count") + [
         ("corners", D*8), ("rotation", D*9), ("translation", D*3)] + _fields(
-        D, "reproj_err_px confidence vtc_bits margin") + [("mesh_xy", D*450)]
+        D, "reproj_err_px confidence vtc_bits margin") + [
+            ("mesh_xy", D*450), ("pose_ambiguity", D), ("pose_cov", D*36),
+            ("covariance_valid", I), ("profile", I), ("board_h", D*8)]
 
 
 class _Workspace(C.Structure):
@@ -47,13 +60,14 @@ def _fn(name, result, *args):
     return func
 
 
-if _fn("abi_version", U)() != 1 or list(map(C.sizeof, (Config, Detection, RenderOptions))) != [136, 3824, 64]:
+if _fn("abi_version", U)() != 1 or list(map(C.sizeof, (Config, Detection, RenderOptions))) != [320, 4192, 64]:
     raise ImportError("incompatible Caracal ABI")
 
 _init = _fn("config_init", None, P)
 _init_det = _fn("detection_init", None, P)
 _size = _fn("workspace_size", S, I, I)
 _detect = _fn("detect", I, P, _Workspace, P, I, I, I, P, I, P)
+_extract = _fn("extract_points", I, P, _Workspace, P, I, I, I, P, P, I, P)
 _message = _fn("status_string", C.c_char_p, I)
 _render_init = _fn("render_options_init", None, P)
 _render = _fn("render_gray", I, P, P, I, S)
@@ -86,6 +100,22 @@ class Detector:
         _init(C.byref(self.config))
         self.config.profile = profile
 
+    def points(self, image, detection, stride=None):
+        """Measure visible calibration points on the original frame."""
+        w, h = self._width, self._height
+        stride = w if stride is None else stride
+        view = memoryview(image).cast("B")
+        if not isinstance(detection, Detection) or not (w <= stride < 2**31 and len(view) >= stride*(h-1)+w):
+            raise ValueError("invalid frame or detection")
+        arr = C.c_ubyte*len(view)
+        data = arr.from_buffer_copy(view) if view.readonly else arr.from_buffer(view)
+        points, count = (Point*7573)(), I()
+        with self._lock:
+            ws = _Workspace(C.addressof(self._scratch), len(self._scratch))
+            _check(_extract(C.byref(self.config), ws, data, w, h, stride, C.byref(detection),
+                            points, len(points), C.byref(count)))
+        return points[:count.value]
+
     def detect(self, image, stride=None, capacity=1):
         """Accept a contiguous byte buffer. Writable buffers are borrowed."""
         w, h = self._width, self._height
@@ -103,3 +133,133 @@ class Detector:
             ws = _Workspace(C.addressof(self._scratch), len(self._scratch))
             _check(_detect(C.byref(self.config), ws, data, w, h, stride, result, capacity, C.byref(count)))
         return result[:count.value]
+
+EYE_IN_HAND, EYE_TO_HAND = range(2)
+WEAK_COVERAGE, WEAK_TILT, SINGULAR = 1, 2, 4
+
+
+class Transform(C.Structure):
+    """Row-major rotation and translation in meters."""
+    _fields_ = [("rotation", D*9), ("translation", D*3)]
+
+
+class Pose(C.Structure):
+    _fields_ = [("pose", Transform), ("reproj_err_px", D), ("pose_ambiguity", D),
+                ("pose_cov", D*36)] + _fields(I, "covariance_valid matched_markers inliers iterations")
+
+
+class Calibration(C.Structure):
+    _fields_ = [("camera", Camera)] + _fields(D, "rms_px sigma_fx sigma_fy sigma_cx sigma_cy") + [
+        ("sigma_dist", D*5)] + _fields(D, "min_tilt_deg max_tilt_deg tilt_span_deg tilt_std_deg") + _fields(
+            I, "inliers iterations flags filled_cells") + [
+                ("cell_counts", I*16), ("fov_coverage_mask", C.c_uint16)] + _fields(
+                    D, "yaw_std_deg pitch_std_deg roll_std_deg")
+
+
+class Stereo(C.Structure):
+    _fields_ = [("camera1_to_camera2", Transform)] + _fields(
+        D, "rms_px rms_left_px rms_right_px baseline_m sigma_baseline_m") + [
+            ("pose_cov", D*36)] + _fields(I, "inliers iterations covariance_valid")
+
+
+class HandEye(C.Structure):
+    _fields_ = [("transform", Transform), ("rot_err_rad", D), ("trans_err_m", D),
+                ("pose_cov", D*36)] + _fields(I, "iterations covariance_valid")
+
+
+class ViewResult(C.Structure):
+    _fields_ = [("pose", Transform), ("rms_px", D), ("inliers", I)]
+
+
+class _View(C.Structure):
+    _fields_ = [("points", C.POINTER(Point)), ("count", I)]
+
+
+class _Marker(C.Structure):
+    _fields_ = [("id", I), ("profile", I), ("side_m", D),
+                ("marker_to_rig", Transform), ("view", _View)]
+
+
+if list(map(C.sizeof, (Pose, Calibration, Stereo, HandEye, ViewResult))) != [416, 320, 440, 408, 112]:
+    raise ImportError("incompatible geometry layout")
+
+_geo_size = _fn("calibration_workspace_size", S, I)
+_pose = _fn("estimate_pose", I, C.POINTER(Camera), _Workspace, _View, C.POINTER(PoseOptions), P)
+_rig = _fn("localize_rig", I, C.POINTER(Camera), _Workspace, P, I, C.POINTER(PoseOptions), P)
+_mono = _fn("calibrate", I, I, I, I, P, I, _Workspace, P, P)
+_stereo = _fn("calibrate_stereo", I, C.POINTER(Camera), C.POINTER(Camera), P, P, I, _Workspace, P, P)
+_hand = _fn("calibrate_hand_eye", I, I, P, P, I, _Workspace, P)
+
+
+def _view(points):
+    n = len(points)
+    if not 1 <= n <= 65536:
+        raise ValueError("invalid point count")
+    # The pointer field keeps its backing array alive throughout the call.
+    return _View((Point*n)(*points), n)
+
+
+class Geometry:
+    """One reusable geometry workspace per thread, sized in views or markers."""
+    def __init__(self, capacity=64):
+        if not 1 <= capacity <= 1024:
+            raise ValueError("invalid capacity")
+        self._scratch = C.create_string_buffer(_geo_size(capacity))
+        self._ws = _Workspace(C.addressof(self._scratch), len(self._scratch))
+        self._capacity = capacity
+        self._lock = threading.Lock()
+
+    def _count(self, first, second=None):
+        n = len(first)
+        if not 1 <= n <= self._capacity or (second is not None and len(second) != n):
+            raise ValueError("invalid or mismatched view count")
+        return n
+
+    def estimate_pose(self, camera, points, options=None):
+        result, view = Pose(), _view(points)
+        with self._lock:
+            _check(_pose(camera, self._ws, view, options, C.byref(result)))
+        return result
+
+    def localize_rig(self, camera, markers, options=None):
+        """Use (id, profile, side_m, marker_to_rig, points) for each observation."""
+        n = self._count(markers)
+        data = (_Marker*n)()
+        for i, (marker_id, profile, side, transform, points) in enumerate(markers):
+            if not (0 <= marker_id <= 4095 and 0 <= profile <= 4):
+                raise ValueError("invalid marker")
+            data[i] = _Marker(marker_id, profile, side, transform, _view(points))
+        result = Pose()
+        with self._lock:
+            _check(_rig(camera, self._ws, data, n, options, C.byref(result)))
+        return result
+
+    def calibrate(self, model, width, height, views):
+        """Return intrinsics with diagnostics and one result per input view."""
+        if not (0 <= model <= 2 and 32 <= width <= 65536 and 32 <= height <= 65536):
+            raise ValueError("invalid model or dimensions")
+        n = self._count(views)
+        data = (_View*n)(*map(_view, views))
+        result, poses = Calibration(), (ViewResult*n)()
+        with self._lock:
+            _check(_mono(model, width, height, data, n, self._ws, C.byref(result), poses))
+        return result, poses
+
+    def calibrate_stereo(self, left, right, views_left, views_right):
+        """Return the left-to-right transform and board poses in the left camera."""
+        n = self._count(views_left, views_right)
+        a, b = (_View*n)(*map(_view, views_left)), (_View*n)(*map(_view, views_right))
+        result, poses = Stereo(), (ViewResult*n)()
+        with self._lock:
+            _check(_stereo(left, right, a, b, n, self._ws, C.byref(result), poses))
+        return result, poses
+
+    def calibrate_hand_eye(self, mode, gripper_to_base, board_to_camera):
+        if mode not in (EYE_IN_HAND, EYE_TO_HAND):
+            raise ValueError("invalid mode")
+        n = self._count(gripper_to_base, board_to_camera)
+        g, b = (Transform*n)(*gripper_to_base), (Transform*n)(*board_to_camera)
+        result = HandEye()
+        with self._lock:
+            _check(_hand(mode, g, b, n, self._ws, C.byref(result)))
+        return result

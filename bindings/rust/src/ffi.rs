@@ -17,6 +17,26 @@ pub struct Camera {
     pub p2: f64,
 }
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct PoseOptions {
+    pub has_prior_pose: i32,
+    pub image_height: i32,
+    pub prior_rotation: [f64; 9],
+    pub prior_translation: [f64; 3],
+    pub readout_time_s: f64,
+    pub ang_vel_rad_s: [f64; 3],
+    pub lin_vel_m_s: [f64; 3],
+    pub sigma_px: f64,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Point {
+    pub obj_x: f64,
+    pub obj_y: f64,
+    pub img_x: f64,
+    pub img_y: f64,
+}
+#[repr(C)]
 pub struct Config {
     pub abi_version: u32,
     pub struct_size: u32,
@@ -27,6 +47,9 @@ pub struct Config {
     pub side_m: f64,
     pub erasure_mask: u64,
     pub camera: Camera,
+    pub pose_options: PoseOptions,
+    pub offset_x_px: f64,
+    pub offset_y_px: f64,
 }
 #[repr(C)]
 pub struct Detection {
@@ -46,6 +69,11 @@ pub struct Detection {
     pub vtc_bits: f64,
     pub margin: f64,
     pub mesh_xy: [f64; 450],
+    pub pose_ambiguity: f64,
+    pub pose_cov: [f64; 36],
+    pub covariance_valid: i32,
+    pub profile: i32,
+    board_h: [f64; 8],
 }
 #[repr(C)]
 pub struct Workspace {
@@ -57,6 +85,18 @@ extern "C" {
     pub fn caracal_workspace_size(w: i32, h: i32) -> usize;
     pub fn caracal_config_init(c: *mut Config);
     pub fn caracal_detection_init(d: *mut Detection);
+    pub fn caracal_extract_points(
+        c: *const Config,
+        ws: Workspace,
+        image: *const u8,
+        w: i32,
+        h: i32,
+        stride: i32,
+        d: *const Detection,
+        points: *mut Point,
+        cap: i32,
+        count: *mut i32,
+    ) -> i32;
     pub fn caracal_detect(
         c: *const Config,
         ws: Workspace,

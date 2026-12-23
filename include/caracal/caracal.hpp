@@ -27,6 +27,23 @@ public:
                ? status_
                : (bytes_ ? CARACAL_BUFFER_TOO_SMALL : CARACAL_INVALID_ARGUMENT);
   }
+  int points(const caracal_config_t &cfg, std::span<const uint8_t> pixels,
+             int stride, const caracal_detection_t &hit,
+             std::span<caracal_point_t> out) noexcept {
+    if (!memory_)
+      return 0;
+    if (stride < width_ ||
+        uint64_t(height_ - 1) * stride + width_ > pixels.size() ||
+        out.empty() || out.size() > INT_MAX) {
+      status_ = CARACAL_INVALID_ARGUMENT;
+      return 0;
+    }
+    int n = 0;
+    status_ = caracal_extract_points(&cfg, {memory_.get(), bytes_},
+                                     pixels.data(), width_, height_, stride,
+                                     &hit, out.data(), int(out.size()), &n);
+    return status_ == CARACAL_OK ? n : 0;
+  }
   int detect(const caracal_config_t &c, std::span<const uint8_t> pixels,
              int stride, std::span<caracal_detection_t> out) noexcept {
     if (!memory_)

@@ -5,11 +5,18 @@ CARACAL_1.0 {
     caracal_available;
     caracal_available_backends;
     caracal_backend_name;
+    caracal_calibrate;
+    caracal_calibrate_hand_eye;
+    caracal_calibrate_stereo;
+    caracal_calibration_workspace_size;
     caracal_camera_init;
     caracal_config_init;
     caracal_detect;
     caracal_detection_init;
+    caracal_estimate_pose;
+    caracal_extract_points;
     caracal_ink;
+    caracal_localize_rig;
     caracal_logo_mask;
     caracal_print_width;
     caracal_render_gray;

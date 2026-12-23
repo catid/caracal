@@ -27,7 +27,18 @@ type Camera struct {
 	K              [4]float64
 	P              [2]float64
 }
+type Point struct{ ObjX, ObjY, ImgX, ImgY float64 }
+type Options struct {
+	Prior                                  *Detection
+	ReadoutTime, SigmaPx, OffsetX, OffsetY float64
+	Angular, Linear                        [3]float64
+	Points                                 bool
+}
 type Detection struct {
+	Ambiguity        float64
+	Covariance       [36]float64
+	CovarianceValid  bool
+	Points           []Point
 	ID, Tier         int
 	PoseValid        bool
 	Corners          [8]float64
@@ -53,6 +64,9 @@ func New(w, h, profile int) (*Detector, error) {
 	return &Detector{w: w, h: h, profile: uint32(profile), scratch: make([]byte, n)}, nil
 }
 func (r *Detector) Detect(gray []byte, stride int, camera Camera, side float64, capacity int) ([]Detection, error) {
+	return r.DetectWithOptions(gray, stride, camera, side, capacity, Options{})
+}
+func (r *Detector) DetectWithOptions(gray []byte, stride int, camera Camera, side float64, capacity int, options Options) ([]Detection, error) {
 	if len(r.scratch) == 0 || stride < r.w || stride > 2147483647 || int64(stride)*int64(r.h-1)+int64(r.w) > int64(len(gray)) || capacity < 1 || capacity > 65536 {
 		return nil, errors.New("invalid frame or capacity")
 	}
@@ -62,6 +76,24 @@ func (r *Detector) Detect(gray []byte, stride int, camera Camera, side float64, 
 	C.caracal_config_init(&cfg)
 	cfg.profile = C.uint32_t(r.profile)
 	cfg.side_m = C.double(side)
+	cfg.offset_x_px = C.double(options.OffsetX)
+	cfg.offset_y_px = C.double(options.OffsetY)
+	o := &cfg.pose_options
+	o.readout_time_s = C.double(options.ReadoutTime)
+	o.sigma_px = C.double(options.SigmaPx)
+	for i := 0; i < 3; i++ {
+		o.ang_vel_rad_s[i] = C.double(options.Angular[i])
+		o.lin_vel_m_s[i] = C.double(options.Linear[i])
+	}
+	if options.Prior != nil {
+		o.has_prior_pose = 1
+		for i, x := range options.Prior.Rotation {
+			o.prior_rotation[i] = C.double(x)
+		}
+		for i, x := range options.Prior.Translation {
+			o.prior_translation[i] = C.double(x)
+		}
+	}
 	c := &cfg.camera
 	c.model = C.uint32_t(camera.Model)
 	c.fx, c.fy, c.cx, c.cy = C.double(camera.Fx), C.double(camera.Fy), C.double(camera.Cx), C.double(camera.Cy)
@@ -85,6 +117,23 @@ func (r *Detector) Detect(gray []byte, stride int, camera Camera, side float64, 
 		d := &out[i]
 		v := &result[i]
 		v.ID = int(d.id)
+		v.Ambiguity = float64(d.pose_ambiguity)
+		v.CovarianceValid = d.covariance_valid != 0
+		for j, x := range d.pose_cov {
+			v.Covariance[j] = float64(x)
+		}
+		if options.Points {
+			points := make([]C.caracal_point_t, C.CARACAL_MAX_POINTS)
+			var count C.int
+			rc := C.caracal_extract_points(&cfg, ws, (*C.uint8_t)(&gray[0]), C.int(r.w), C.int(r.h), C.int(stride), d, &points[0], C.int(len(points)), &count)
+			if rc != 0 {
+				return nil, errors.New(C.GoString(C.caracal_status_string(rc)))
+			}
+			v.Points = make([]Point, count)
+			for j, x := range points[:count] {
+				v.Points[j] = Point{float64(x.obj_x), float64(x.obj_y), float64(x.img_x), float64(x.img_y)}
+			}
+		}
 		v.Tier = int(d.tier)
 		v.PoseValid = d.pose_valid != 0
 		v.RMSE = float64(d.reproj_err_px)
@@ -100,4 +149,19 @@ func (r *Detector) Detect(gray []byte, stride int, camera Camera, side float64, 
 		}
 	}
 	return result, nil
+}
+
+// Render returns an antialiased square print with the default quiet zone.
+func Render(profile, id, pixels int) ([]byte, error) {
+	if profile < Far || profile > M3 || id < 0 || id > 4095 || pixels < 16 || pixels > 16384 {
+		return nil, errors.New("invalid marker")
+	}
+	var o C.caracal_render_options_t
+	C.caracal_render_options_init(&o)
+	o.profile, o.id, o.pixels = C.uint32_t(profile), C.uint32_t(id), C.uint32_t(pixels)
+	img := make([]byte, pixels*pixels)
+	if rc := C.caracal_render_gray(&o, (*C.uint8_t)(&img[0]), C.int(pixels), C.size_t(len(img))); rc != 0 {
+		return nil, errors.New(C.GoString(C.caracal_status_string(rc)))
+	}
+	return img, nil
 }

@@ -1,4 +1,4 @@
-#include "internal.hpp"
+#include "geometry.hpp"
 #include "nested/types.hpp"
 #include <cstring>
 using namespace caracal;
@@ -6,10 +6,11 @@ using namespace caracal;
 const char *caracal_version_string() { return "1.0.0"; }
 uint32_t caracal_abi_version() { return CARACAL_ABI_VERSION; }
 const char *caracal_status_string(caracal_status_t s) {
-  constexpr const char *names[] = {"success", "invalid argument",
-                                   "ABI mismatch", "buffer too small",
-                                   "unsupported backend"};
-  return unsigned(s) < 5 ? names[s] : "unknown status";
+  constexpr const char *names[] = {
+      "success",          "invalid argument",    "ABI mismatch",
+      "buffer too small", "unsupported backend", "degenerate observations",
+      "no convergence"};
+  return unsigned(s) < 7 ? names[s] : "unknown status";
 }
 const char *caracal_backend_name(int b) {
   constexpr const char *names[] = {"auto",     "scalar", "avx2",
@@ -99,9 +100,16 @@ P project(const Camera &c, P p) {
 P distort(const Camera &c, P p) {
   return project(c, {(p.x - c.cx) / c.fx, (p.y - c.cy) / c.fy});
 }
-void finish(const Camera &c, double side, caracal_detection_t &d) {
+void finish(const Camera &c, const caracal_config_t &cfg,
+            caracal_workspace_t ws, Image im, caracal_detection_t &d) {
   d.abi_version = 1;
   d.struct_size = sizeof(d);
+  d.profile = cfg.profile;
+  Quad q;
+  for (int i = 0; i < 4; i++)
+    q[i] = {d.corners[i * 2], d.corners[i * 2 + 1]};
+  auto warp = fromQuad(q, .5);
+  memcpy(d.board_h, &warp, sizeof warp);
   if (c.model) {
     auto warp = [&](double *a, int n) {
       for (int i = 0; i < 2 * n; i += 2) {
@@ -113,36 +121,16 @@ void finish(const Camera &c, double side, caracal_detection_t &d) {
     warp(d.corners, 4);
     warp(d.mesh_xy, d.mesh_count);
   }
-  if (!d.pose_valid)
-    return;
-  double sum = 0;
-  for (int i = 0; i < 4; ++i) {
-    double x = (i == 1 || i == 2 ? .5 : -.5) * side * (d.mirrored ? -1 : 1),
-           y = (i < 2 ? -.5 : .5) * side;
-    auto v = [&](int k) {
-      return d.translation[k] + x * d.rotation[3 * k] +
-             y * d.rotation[3 * k + 1];
-    };
-    if (!(v(2) > 0)) {
-      d.pose_valid = 0;
-      return;
-    }
-    sum += (project(c, {v(0) / v(2), v(1) / v(2)}) -
-            P{d.corners[i * 2], d.corners[i * 2 + 1]})
-               .sq();
-  }
-  if (isfinite(sum))
-    d.reproj_err_px = sqrt(sum * .25);
-  else
-    d.pose_valid = 0;
+  if (cfg.detect_flags & CARACAL_FLAG_POSE)
+    geo::finishPose(cfg, ws, im, d);
 }
-bool duplicate(const caracal_detection_t *out, int n, int id, const double *corners) {
+bool duplicate(const caracal_detection_t *out, int n, int id,
+               const double *corners) {
   auto center = [](const double *q) {
     return P{q[0] + q[2] + q[4] + q[6], q[1] + q[3] + q[5] + q[7]} * .25;
   };
   for (int i = 0; i < n; ++i)
-    if (out[i].id == id &&
-        (center(out[i].corners) - center(corners)).sq() < 4)
+    if (out[i].id == id && (center(out[i].corners) - center(corners)).sq() < 4)
       return true;
   return false;
 }
@@ -165,6 +153,10 @@ bool suppress(uint8_t *data, int w, int h, const Quad &q) {
   return changed;
 }
 } // namespace
+P caracal::geo::project(const Cam &c, P p) {
+  P q = lens(c, p);
+  return {c.fx * q.x + c.cx, c.fy * q.y + c.cy};
+}
 size_t caracal_workspace_size(int w, int h) {
   if (w < 32 || h < 32 || w > 16384 || h > 16384)
     return 0;
@@ -172,7 +164,9 @@ size_t caracal_workspace_size(int w, int h) {
   if (!frame)
     return 0;
   uint64_t n = uint64_t(w) * h + max(frame, cms_workspace_size(w, h));
-  return n > PTRDIFF_MAX ? 0 : size_t(n);
+  return n > PTRDIFF_MAX
+             ? 0
+             : max(size_t(n), caracal_calibration_workspace_size(1));
 }
 caracal_status_t caracal_detect(const caracal_config_t *cfg,
                                 caracal_workspace_t ws, const uint8_t *gray,
@@ -190,6 +184,12 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
     return CARACAL_ABI_MISMATCH;
   auto c = cfg->camera;
   auto f = cfg->detect_flags;
+  auto opt = cfg->pose_options;
+  opt.image_height = h;
+  Image original{gray, w, h, stride};
+  if (!geo::options(opt) ||
+      !(abs(cfg->offset_x_px) < 1e7 && abs(cfg->offset_y_px) < 1e7))
+    return CARACAL_INVALID_ARGUMENT;
   bool nested = cfg->profile >= CARACAL_M1;
   if (cfg->reserved || cfg->profile > CARACAL_M3 || cfg->backend > 5 ||
       (f & ~127u) || !valid(c) || !(cfg->side_m > 0 && cfg->side_m <= 1e6) ||
@@ -210,11 +210,12 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
     capacity = 1;
   auto buffer = static_cast<uint8_t *>(ws.data);
   ws = {buffer + w * h, ws.bytes - w * h};
-  if (c.model) {
+  bool shifted = cfg->offset_x_px || cfg->offset_y_px;
+  if (c.model || shifted) {
     Image src{gray, w, h, stride};
     for (int y = 0; y < h; y++)
       for (int x = 0; x < w; x++) {
-        auto p = distort(c, {double(x), double(y)});
+        auto p = distort(c, {x + cfg->offset_x_px, y + cfg->offset_y_px});
         double v = src(p);
         buffer[y * w + x] = v < 0 ? 128 : uint8_t(v + .5);
       }
@@ -238,7 +239,7 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
                   f,
                   backend,
                   bool(f & CARACAL_FLAG_REFINE),
-                  bool(f & CARACAL_FLAG_POSE)};
+                  false};
   int n = 0;
   if (!nested) {
     n = readFrame(&rc, ws, gray, w, h, stride, out, capacity);
@@ -320,7 +321,17 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
     }
   }
   for (int i = 0; i < n; i++) {
-    finish(c, rc.side_m, out[i]);
+    if (shifted) {
+      auto shift = [&](double *a, int n) {
+        for (int k = 0; k < n; k++) {
+          a[2 * k] += cfg->offset_x_px;
+          a[2 * k + 1] += cfg->offset_y_px;
+        }
+      };
+      shift(out[i].corners, 4);
+      shift(out[i].mesh_xy, out[i].mesh_count);
+    }
+    finish(c, *cfg, ws, original, out[i]);
     for (double v : out[i].corners)
       if (!isfinite(v))
         return CARACAL_INVALID_ARGUMENT;
@@ -400,8 +411,8 @@ caracal_status_t caracal_undistort_point(const Camera *c, double x, double y,
           value *= t * t;
         return value;
       };
-      double lower = 1 + term(c->k1, 1) + term(c->k2, 2) +
-                     term(c->k3, 3) + term(k4, 4);
+      double lower =
+          1 + term(c->k1, 1) + term(c->k2, 2) + term(c->k3, 3) + term(k4, 4);
       if (lower <= 0) {
         step = (hi - lo) * .5;
       } else {
@@ -421,8 +432,8 @@ caracal_status_t caracal_undistort_point(const Camera *c, double x, double y,
     for (int i = 0; i < 56; ++i) {
       double a = t * t;
       double f = radius(t) - r;
-      double df = 1 + a * (3 * c->k1 +
-                           a * (5 * c->k2 + a * (7 * c->k3 + 9 * a * k4)));
+      double df =
+          1 + a * (3 * c->k1 + a * (5 * c->k2 + a * (7 * c->k3 + 9 * a * k4)));
       if (abs(f) < 1e-13 && df > 0)
         break;
       (f < 0 ? lo : hi) = t;

@@ -4,13 +4,39 @@
 #define SIZE(t, v) CHECK(sizeof(caracal_##t##_t) == (v), size_##t)
 #define OFFSET(t, f, v) CHECK(offsetof(caracal_##t##_t, f) == (v), t##_##f)
 SIZE(camera, 96);
-SIZE(config, 136);
-SIZE(detection, 3824);
+SIZE(config, 320);
+SIZE(detection, 4192);
 SIZE(render_options, 64);
 SIZE(score, 20);
 OFFSET(config, side_m, 24);
 OFFSET(config, erasure_mask, 32);
 OFFSET(config, camera, 40);
+SIZE(pose_options, 168);
+OFFSET(config, pose_options, 136);
+OFFSET(config, offset_x_px, 304);
+OFFSET(detection, pose_ambiguity, 3824);
+OFFSET(detection, pose_cov, 3832);
+OFFSET(detection, covariance_valid, 4120);
+OFFSET(detection, profile, 4124);
+OFFSET(detection, board_h, 4128);
+SIZE(point, 32);
+SIZE(pose, 416);
+SIZE(transform, 96);
+SIZE(calibration, 320);
+OFFSET(calibration, yaw_std_deg, 296);
+SIZE(view_result, 112);
+SIZE(stereo, 440);
+SIZE(hand_eye, 408);
+#if UINTPTR_MAX == UINT64_MAX
+SIZE(view, 16);
+SIZE(rig_marker, 128);
+#endif
+OFFSET(calibration, sigma_dist, 136);
+OFFSET(calibration, fov_coverage_mask, 288);
+OFFSET(stereo, pose_cov, 136);
+OFFSET(hand_eye, pose_cov, 112);
+OFFSET(pose, pose_cov, 112);
+OFFSET(rig_marker, view, 112);
 OFFSET(camera, fx, 16);
 OFFSET(camera, k1, 48);
 OFFSET(camera, p1, 80);
@@ -29,6 +55,8 @@ CHECK(offsetof(struct aligned, d) == 8, alignment);
 int main(void) {
   caracal_config_t c;
   caracal_config_init(&c);
-  return c.struct_size != sizeof(c) || c.abi_version != caracal_abi_version() ||
+  return caracal_workspace_size(32, 32) <
+             caracal_calibration_workspace_size(1) ||
+         c.struct_size != sizeof(c) || c.abi_version != caracal_abi_version() ||
          strcmp(caracal_version_string(), "1.0.0");
 }

@@ -37,6 +37,8 @@ let package = Package(
             ],
             sources: [
                 "src/caracal/api.cpp",
+                "src/caracal/position.cpp",
+                "src/caracal/calibrate.cpp",
                 "src/caracal/render.cpp",
                 "src/caracal/nested/code.cpp",
                 "src/caracal/nested/reader.cpp",
