@@ -51,34 +51,39 @@ namespace {
   __asm__ volatile(".byte 0x0f, 0x01, 0xd0" : "=a"(eax), "=d"(edx) : "c"(0));
   return (uint64_t(edx) << 32) | eax;
 }
-inline int x86_simd_level() {
+constexpr unsigned kCapAvx2 = 1u;
+constexpr unsigned kCapAvx512 = 2u;
+inline unsigned x86_simd_caps() {
 #if defined(__GLIBC__) && (defined(__GNUC__) || defined(__clang__))
+  unsigned caps = __builtin_cpu_supports("avx2") ? kCapAvx2 : 0u;
 #if defined(__x86_64__)
-  if (__builtin_cpu_supports("avx512bw") && __builtin_cpu_supports("avx512vl"))
-    return 2;
+  if ((caps & kCapAvx2) && __builtin_cpu_supports("avx512f") &&
+      __builtin_cpu_supports("avx512bw") && __builtin_cpu_supports("avx512vl"))
+    caps |= kCapAvx512;
 #endif
-  return __builtin_cpu_supports("avx2") ? 1 : 0;
+  return caps;
 #else
   unsigned eax = 0, ebx = 0, ecx = 0, edx = 0;
   if (!__get_cpuid(1, &eax, &ebx, &ecx, &edx))
-    return 0;
+    return 0u;
   // OSXSAVE (bit 27) + AVX (bit 28)
   if ((ecx & ((1u << 27) | (1u << 28))) != ((1u << 27) | (1u << 28)))
-    return 0;
+    return 0u;
   uint64_t xcr0 = xgetbv0();
   if ((xcr0 & 0x6ULL) != 0x6ULL)
-    return 0;
+    return 0u;
   if (!__get_cpuid_count(7, 0, &eax, &ebx, &ecx, &edx))
-    return 0;
-  bool has_avx2 = (ebx & (1u << 5)) != 0;
+    return 0u;
+  unsigned caps = ((ebx & (1u << 5)) != 0) ? kCapAvx2 : 0u;
 #if defined(__x86_64__)
   // XCR0 ZMM state bits (5|6|7 = 0xE0) + AVX512F(16) + AVX512BW(30) +
-  // AVX512VL(31)
+  // AVX512VL(31), requiring AVX2 as well for 256-bit VEX ops inside AVX-512 TUs.
   constexpr unsigned kAvx512Mask = (1u << 16) | (1u << 30) | (1u << 31);
-  if ((xcr0 & 0xE6ULL) == 0xE6ULL && (ebx & kAvx512Mask) == kAvx512Mask)
-    return 2;
+  if ((caps & kCapAvx2) && (xcr0 & 0xE6ULL) == 0xE6ULL &&
+      (ebx & kAvx512Mask) == kAvx512Mask)
+    caps |= kCapAvx512;
 #endif
-  return has_avx2 ? 1 : 0;
+  return caps;
 #endif
 }
 } // namespace
@@ -86,14 +91,14 @@ inline int x86_simd_level() {
 
 static Kernel dispatch(caracal_backend_t b) {
 #if defined(__x86_64__)
-  int lvl = (b == CARACAL_SCALAR) ? 0 : x86_simd_level();
-  if ((b == CARACAL_AUTO || b == CARACAL_AVX512BW) && lvl >= 2)
+  unsigned caps = (b == CARACAL_SCALAR) ? 0u : x86_simd_caps();
+  if ((b == CARACAL_AUTO || b == CARACAL_AVX512BW) && (caps & kCapAvx512))
     return fwht_avx512;
-  if ((b == CARACAL_AUTO || b == CARACAL_AVX2) && lvl >= 1)
+  if ((b == CARACAL_AUTO || b == CARACAL_AVX2) && (caps & kCapAvx2))
     return fwht_avx2;
 #elif defined(__i386__)
-  int lvl = (b == CARACAL_SCALAR) ? 0 : x86_simd_level();
-  if ((b == CARACAL_AUTO || b == CARACAL_AVX2) && lvl >= 1)
+  unsigned caps = (b == CARACAL_SCALAR) ? 0u : x86_simd_caps();
+  if ((b == CARACAL_AUTO || b == CARACAL_AVX2) && (caps & kCapAvx2))
     return fwht_avx2;
 #elif defined(__aarch64__) || defined(__ARM_NEON)
   if (b == CARACAL_AUTO || b == CARACAL_NEON)
@@ -120,14 +125,14 @@ using AsymKernel = caracal_score_t (*)(uint8_t *, const int8_t[8][64]);
 
 static AsymKernel dispatchAsym(caracal_backend_t b) {
 #if defined(__x86_64__)
-  int lvl = (b == CARACAL_SCALAR) ? 0 : x86_simd_level();
-  if ((b == CARACAL_AUTO || b == CARACAL_AVX512BW) && lvl >= 2)
+  unsigned caps = (b == CARACAL_SCALAR) ? 0u : x86_simd_caps();
+  if ((b == CARACAL_AUTO || b == CARACAL_AVX512BW) && (caps & kCapAvx512))
     return fwht_asym_avx512;
-  if ((b == CARACAL_AUTO || b == CARACAL_AVX2) && lvl >= 1)
+  if ((b == CARACAL_AUTO || b == CARACAL_AVX2) && (caps & kCapAvx2))
     return fwht_asym_avx2;
 #elif defined(__i386__)
-  int lvl = (b == CARACAL_SCALAR) ? 0 : x86_simd_level();
-  if ((b == CARACAL_AUTO || b == CARACAL_AVX2) && lvl >= 1)
+  unsigned caps = (b == CARACAL_SCALAR) ? 0u : x86_simd_caps();
+  if ((b == CARACAL_AUTO || b == CARACAL_AVX2) && (caps & kCapAvx2))
     return fwht_asym_avx2;
 #elif defined(__aarch64__) || defined(__ARM_NEON)
   if (b == CARACAL_AUTO || b == CARACAL_NEON)

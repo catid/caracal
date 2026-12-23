@@ -8,11 +8,11 @@ The machine for this run was an AMD Ryzen Threadripper PRO 9985WX with Linux log
 
 | Profile | Median µs | Min–max batch mean µs | Frames/s |
 | --- | ---: | ---: | ---: |
-| FAR | 2,601.475 | 2,534.400–2,610.829 | 384.40 |
-| GRID | 4,519.312 | 4,446.854–4,526.005 | 221.27 |
-| ARRAY16 | 250.286 | 250.176–265.858 | 3,995.43 |
-| M1 | 1,079.436 | 1,069.858–1,113.382 | 926.41 |
-| M3 | 979.375 | 976.403–1,018.329 | 1,021.06 |
+| FAR | 2,579.725 | 2,459.655–2,621.691 | 387.64 |
+| GRID | 4,351.658 | 4,133.440–4,492.994 | 229.80 |
+| ARRAY16 | 232.305 | 230.634–254.498 | 4,304.68 |
+| M1 | 1,110.502 | 1,058.773–1,119.268 | 900.49 |
+| M3 | 994.698 | 916.192–1,039.685 | 1,005.33 |
 
 The timed region includes search, decoding, refinement and pose. Frame creation and workspace allocation happen before timing. Throughput is the reciprocal of the median latency. These warm-cache results describe one easy target per profile. Negative frames, heavy distortion, multiple prints and partial views can cost much more.
 

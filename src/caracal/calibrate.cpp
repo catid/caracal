@@ -207,21 +207,98 @@ struct Survey {
   }
   bool initialize(Model &m, int width, int height) {
     if (stereo()) {
-      Rot mean{{}, {}, {}};
-      Vec t{};
+      auto viewCost = [](View v, const Cam &c, T pose) {
+        double sum = 0;
+        for (int j = 0; j < v.count; ++j) {
+          Point p = v.points[j];
+          P u = pixel(c, pose * obj(p)), e = img(p) - u;
+          double r = e.sq();
+          if (!(r < bad))
+            return bad;
+          sum += 4 * log1p(.25 * r);
+        }
+        return sum;
+      };
+      // Retain both planar IPPE branches per eye so near-frontal narrow crops
+      // (where monocular FMA rounding can tie the two branches) are jointly
+      // disambiguated across all synchronized stereo pairs.
+      struct PairSeeds {
+        T a[2], b[2];
+      };
+      auto ps = reinterpret_cast<PairSeeds *>(frames + count);
+      // Note: Frame is 1088 B <= 2048 B, leaving >= 960 B * count + 262 KiB free,
+      // and PairSeeds is 4 * sizeof(T) = 384 B * count.
       for (int i = 0; i < count; i++) {
-        T a, b, alt;
-        if (!seeds(left[i], m.cam, a, alt) || !seeds(right[i], second, b, alt))
+        if (!seeds(left[i], m.cam, ps[i].a[0], ps[i].a[1]) ||
+            !seeds(right[i], second, ps[i].b[0], ps[i].b[1]))
           return false;
-        frames[i].pose = a;
-        T link = b * a.inv();
-        mean.a = mean.a + link.r.a;
-        mean.b = mean.b + link.r.b;
-        mean.c = mean.c + link.r.c;
-        t = t + link.t;
       }
-      m.link.t = t * (1. / count);
-      return polar(mean, m.link.r);
+      double best_cost = bad;
+      T best_link{};
+      auto tryLink = [&](T cand_link) {
+        if (!cand_link.valid())
+          return;
+        double total = 0;
+        for (int k = 0; k < count; ++k) {
+          double c0 = viewCost(left[k], m.cam, ps[k].a[0]) +
+                      viewCost(right[k], second, cand_link * ps[k].a[0]);
+          double c1 = viewCost(left[k], m.cam, ps[k].a[1]) +
+                      viewCost(right[k], second, cand_link * ps[k].a[1]);
+          frames[k].next = (c1 < c0) ? ps[k].a[1] : ps[k].a[0];
+          total += min(c0, c1);
+          if (!(total < bad))
+            return;
+        }
+        if (total < best_cost) {
+          best_cost = total;
+          best_link = cand_link;
+          for (int k = 0; k < count; ++k)
+            frames[k].pose = frames[k].next;
+        }
+      };
+      Rot mean0{{}, {}, {}};
+      Vec t0{};
+      for (int i = 0; i < count; ++i) {
+        T l0 = ps[i].b[0] * ps[i].a[0].inv();
+        mean0.a = mean0.a + l0.r.a;
+        mean0.b = mean0.b + l0.r.b;
+        mean0.c = mean0.c + l0.r.c;
+        t0 = t0 + l0.t;
+        for (int ca = 0; ca < 2; ++ca)
+          for (int cb = 0; cb < 2; ++cb)
+            tryLink(ps[i].b[cb] * ps[i].a[ca].inv());
+      }
+      T avg_link{{}, t0 * (1. / count)};
+      if (polar(mean0, avg_link.r))
+        tryLink(avg_link);
+      if (!(best_cost < bad))
+        return false;
+      // Polar-average the branch-consistent per-view links around best_link.
+      Rot mean_in{{}, {}, {}};
+      Vec t_in{};
+      int nin = 0;
+      for (int i = 0; i < count; ++i) {
+        T a_sel = frames[i].pose;
+        double e0 = viewCost(right[i], second, ps[i].b[0]) +
+                    (ps[i].b[0].t - (best_link * a_sel).t).sq() * 1e3;
+        double e1 = viewCost(right[i], second, ps[i].b[1]) +
+                    (ps[i].b[1].t - (best_link * a_sel).t).sq() * 1e3;
+        T lk = ((e1 < e0) ? ps[i].b[1] : ps[i].b[0]) * a_sel.inv();
+        if (logR(lk.r * best_link.r.tr()).len() < 0.35) {
+          mean_in.a = mean_in.a + lk.r.a;
+          mean_in.b = mean_in.b + lk.r.b;
+          mean_in.c = mean_in.c + lk.r.c;
+          t_in = t_in + lk.t;
+          ++nin;
+        }
+      }
+      if (nin > 0) {
+        T refined{{}, t_in * (1. / nin)};
+        if (polar(mean_in, refined.r))
+          tryLink(refined);
+      }
+      m.link = best_link;
+      return m.link.valid();
     }
     // Evaluate several equidistant scales before BA. Outermost rays
     // can lie beyond the horizon for too short a trial focal length.
@@ -274,6 +351,9 @@ struct Survey {
       else
         for (int j = 0; j < dim; j++)
           parameter(next.cam, j) += d[j];
+      double step_sq = 0;
+      for (int j = 0; j < dim; ++j)
+        step_sq += d[j] * d[j];
       for (int i = 0; i < count; i++) {
         auto &f = frames[i];
         double local[6]{};
@@ -284,6 +364,8 @@ struct Survey {
           for (int a = 0; a < 6; a++)
             local[a] += f.inv[a][j] * b;
         }
+        for (int j = 0; j < 6; ++j)
+          step_sq += local[j] * local[j];
         f.next = f.pose.plus(local);
       }
       double score = camera(next.cam) && next.link.valid()
@@ -294,8 +376,10 @@ struct Survey {
         for (int i = 0; i < count; i++)
           frames[i].pose = frames[i].next;
         lambda = max(1e-12, lambda * .3);
-        if (cost - score < 1e-11 * (1 + cost))
+        if (cost - score < 1e-11 * (1 + cost) || step_sq < 1e-22)
           break;
+      } else if (step_sq < 1e-20) {
+        break;
       } else if ((lambda *= 8) > 1e10)
         return CARACAL_NO_CONVERGENCE;
       if (k == 99)

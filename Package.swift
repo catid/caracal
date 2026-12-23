@@ -1,6 +1,6 @@
 // swift-tools-version: 5.9
-// Caracal — Soft-Decision, Zero-Corner 3D Fiducial Markers (Swift Package Manager)
-// Uses standard per-file target attributes so remote Git URL dependencies build directly in Xcode and SwiftPM.
+// Caracal — Soft-Decision, Zero-Corner 3D Fiducial Markers & Camera Metrology (SwiftPM)
+// Single unified CARACAL_1.0 target across iOS, macOS, tvOS, watchOS, and visionOS.
 
 import PackageDescription
 
@@ -24,14 +24,24 @@ let package = Package(
             name: "Caracal",
             path: ".",
             exclude: [
+                "AGENTS.md",
                 "CMakeLists.txt",
                 "License.md",
+                "PATENTS.md",
                 "README.md",
+                "abi",
+                "bindings",
                 "cmake",
                 "docs",
+                "fuzz",
+                "math.md",
+                "math_details.md",
+                "proofs",
                 "scripts",
                 "src/caracal.exports",
                 "src/caracal.map",
+                "src/caracal/fwht_wasm_simd128.cpp",
+                "src/caracal/nested/wasm_simd128.cpp",
                 "tests",
                 "tools",
             ],

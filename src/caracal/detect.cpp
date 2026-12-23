@@ -42,11 +42,13 @@ Levels measure(Image im, Layout l, H h) {
 
 namespace {
 struct Tile {
-  int parent, head, next, count, energy;
+  int64_t energy;
+  int parent, head, next, count;
   uint8_t low, high;
 };
 struct Component {
-  int key, root;
+  int64_t key;
+  int root;
 };
 struct Scene {
   Image im;
@@ -218,13 +220,14 @@ struct Scene {
 #if defined(__aarch64__)
       if (!im.hflip && !im.invert && x >= 2 && x + 6 <= im.w && y >= 2 &&
           y + 6 <= im.h) {
-        const uint8_t *r0 = im.data + ptrdiff_t(y) * im.stride + x;
+        const ptrdiff_t s = im.stride;
+        const uint8_t *r0 = im.data + ptrdiff_t(y) * s + x;
         uint32x4_t rows4 = vdupq_n_u32(0);
         uint32_t w0, w1, w2, w3;
         memcpy(&w0, r0, 4);
-        memcpy(&w1, r0 + im.stride, 4);
-        memcpy(&w2, r0 + 2 * im.stride, 4);
-        memcpy(&w3, r0 + 3 * im.stride, 4);
+        memcpy(&w1, r0 + s, 4);
+        memcpy(&w2, r0 + 2 * s, 4);
+        memcpy(&w3, r0 + 3 * s, 4);
         rows4 = vsetq_lane_u32(w0, rows4, 0);
         rows4 = vsetq_lane_u32(w1, rows4, 1);
         rows4 = vsetq_lane_u32(w2, rows4, 2);
@@ -499,11 +502,18 @@ Hit decode(Image im, Layout l, H h, double bs, bool raw = false, int small = 0,
       farPitch = pitch, step = a.sq() > b.sq() ? 8 : 1;
     if ((l.grid && !raw) || pitch > 4) {
       double t = 0;
+      int cnt = 0;
       double r = l.grid && !raw && light == Lighting::Guard ? .22 : .115;
       for (double j : {-r, r})
-        for (double k : {-r, r})
-          t += im(p + a * j + b * k);
-      z = t * .25;
+        for (double k : {-r, r}) {
+          double v_sub = im(p + a * j + b * k);
+          if (v_sub >= 0) {
+            t += v_sub;
+            ++cnt;
+          }
+        }
+      if (cnt > 0)
+        z = t / cnt;
     }
     if (z >= 246)
       continue;
@@ -1123,21 +1133,32 @@ static int detectImpl(const ReaderConfig *cfg, caracal_workspace_t ws,
   auto commit_on = [&](Hit &&hit, Image active_im) {
     if (hit.id < 0)
       return false;
+    if (found >= capacity)
+      return true;
     for (int j = 0; j < found; j++) {
-      P p{};
-      for (int i = 0; i < 4; i++)
-        p = p + P{out[j].corners[2 * i], out[j].corners[2 * i + 1]} * .25;
-      if ((p - hit.h()).len() < max(5., (hit.h(3, 0) - hit.h()).len()))
+      Quad qj;
+      P cj{};
+      for (int i = 0; i < 4; i++) {
+        qj[i] = {out[j].corners[2 * i], out[j].corners[2 * i + 1]};
+        cj = cj + qj[i] * .25;
+      }
+      P uv_in_j = fromQuad(qj, 1).inv()(hit.h().x, hit.h().y);
+      if (isfinite(uv_in_j.x) && isfinite(uv_in_j.y) &&
+          max(abs(uv_in_j.x), abs(uv_in_j.y)) <= 1.05)
+        return false;
+      P j_in_hit = hit.h.inv()(cj.x, cj.y);
+      if (isfinite(j_in_hit.x) && isfinite(j_in_hit.y) &&
+          max(abs(j_in_hit.x), abs(j_in_hit.y)) <= l.width * .525)
         return false;
     }
     if (cfg->refine)
       refine(active_im, l, hit);
     pose(*cfg, l, hit, out[found++]);
-    return !cfg->multiple || found == capacity;
+    return !cfg->multiple || found >= capacity;
   };
   auto run_mesh_modes = [&](bool inv_mode) {
     for (int mir_mode = 0; mir_mode < (allow_mir ? 2 : 1); ++mir_mode) {
-      if (found && !cfg->multiple)
+      if (found >= capacity || (found && !cfg->multiple))
         return true;
       Image mim{data, w, h, stride, mir_mode != 0, inv_mode};
       do {
@@ -1155,7 +1176,7 @@ static int detectImpl(const ReaderConfig *cfg, caracal_workspace_t ws,
           break;
       } while (cfg->multiple && found < capacity);
     }
-    return found > 0 && (!cfg->multiple || found == capacity);
+    return found > 0 && (!cfg->multiple || found >= capacity);
   };
   if (l.sheet) {
     if (run_mesh_modes(false))
@@ -1327,11 +1348,19 @@ static int detectImpl(const ReaderConfig *cfg, caracal_workspace_t ws,
             for (int r = 4; r <= 12; r++) {
               P p = center + P{double(x), double(y)};
               double dark = 0, bright = 0;
+              bool oob = false;
               for (int a = 0; a < 16; a++) {
                 P d = ring[a];
-                dark += im(p + d * (r - .5));
-                bright += im(p + d * (r + 1.5));
+                double vd = im(p + d * (r - .5)), vb = im(p + d * (r + 1.5));
+                if (vd < 0 || vb < 0) {
+                  oob = true;
+                  break;
+                }
+                dark += vd;
+                bright += vb;
               }
+              if (oob)
+                continue;
               double s = bright - dark;
               if (s > best)
                 best = s, q = p, size = 2 * r + 1;
@@ -1376,12 +1405,18 @@ Hit tiny(Image im, Layout l, P center, double size) {
         for (int r : {4, 5, 6, 7, 8, 9, 10, 12}) {
           auto p = center + P{double(x), double(y)};
           double e = 0;
+          bool oob = false;
           for (int i = 0; i < 20; i++) {
             double a = pi * i / 10;
             P v{cos(a), sin(a)};
-            e += im(p + v * (r + 1)) - im(p + v * (r - 1));
+            double vo = im(p + v * (r + 1)), vi = im(p + v * (r - 1));
+            if (vo < 0 || vi < 0) {
+              oob = true;
+              break;
+            }
+            e += vo - vi;
           }
-          if (e > top)
+          if (!oob && e > top)
             top = e, q = p, radius = r;
         }
     if (top < 430)

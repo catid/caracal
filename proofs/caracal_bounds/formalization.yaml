@@ -1,0 +1,92 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/mathlib-initiative/formalization.yaml/main/schema/formalization.schema.json
+version: "v0.4"
+
+project:
+  name: "CaracalBounds"
+  description: >-
+    Complete zero-Mathlib (Init-only) Lean 4 formalization of the CARACAL_1.0
+    algebraic, combinatorial, fixed-point SIMD, statistical false-alarm, multi-scale
+    branch-and-bound, and planar-homography camera-calibration foundations (all 13
+    public theorems 01..13 across all 6 proof modules: D4Orbit, Occlusion, WalshInt16,
+    VtcH0, MultiScale, and Calibration).
+  authors:
+    - "Christopher A. Taylor"
+  license: "BSD-3-Clause"
+  responsible_maintainers:
+    - "Christopher A. Taylor"
+
+classification:
+  arxiv: ["cs.CV", "cs.IT", "cs.RO", "cs.LO"]
+  msc2020: ["94B05", "68T45", "62F03", "65G50", "68Q60"]
+
+sources:
+  - title: "Caracal: Occlusion-Proof Fiducial Markers, Joint Body-Pip Walsh Decoding, VTC Verification, and Camera Calibration"
+    type: "other"
+    relationship: "adapts"
+    authors:
+      - "Christopher A. Taylor"
+    id: "https://github.com/catid/caracal"
+    location: "math.md, docs/USAGE.md, and src/caracal/"
+
+formalizations:
+  - language: "lean4"
+    toolchain: "leanprover/lean4:v4.35.0-rc2"
+    mathlib: "none (Init-only)"
+    build_command: "lake build CaracalBounds Challenge Solution AxiomAudit -KleanArgs=-DwarningAsError=true"
+    declarations:
+      - source: "Ledger 01 (Pillar A): D4 x {+-1} 16-State Discrete Square & 64-Bit Board Group Action, Two-Sided d4Inverse, Hamming Isometry, and [64, 16] Parent-Code Closure"
+        lean: "CaracalBounds.d4_grid_action_group"
+        module: "CaracalBounds.D4Orbit"
+        status: "proved"
+      - source: "Ledger 02 (Pillar A): Strict Total Order of D4 x {+-1} Tie-Breaking (Lowest ID, Lowest State), Permutation-Invariant Winner & Runner-Up Score, and Widened Int16 Negation Safety"
+        lean: "CaracalBounds.d4_tiebreak_deterministic"
+        module: "CaracalBounds.D4Orbit"
+        status: "proved"
+      - source: "Ledger 03 (Pillar B): Symbolic Finite Translate-Intersection Lower Bound (|S cap (x xor S)| >= 2|S| - |E|) and Distinct-Orbit Collision Guarantee (51,712 - 10,496 = 41,216)"
+        lean: "CaracalBounds.translate_intersection_occlusion"
+        module: "CaracalBounds.Occlusion"
+        status: "proved"
+      - source: "Ledger 04 (Pillar B): Parent-Code Injectivity (|E| = 65,536), Self-Orbit Rank Cap (<= 10,496), Universal d_min = 0 on All 25/25 4x4 Crops, and Sharp d_min = 2 on All 6/6 3x8 & 8x3 Strips"
+        lean: "CaracalBounds.d4_crop_4x4_zero_vs_3x8_two"
+        module: "CaracalBounds.Occlusion"
+        status: "proved"
+      - source: "Ledger 05 (Pillar C): scoreAsymD4 16-Group [-512, +512] Sharp Range (at y = -128), Exact Two-Byte lo/hi Split, Int8/UInt16 Accumulator Safety, and Lossless Int16 Recombination"
+        lean: "CaracalBounds.asym_d4_lohi_exact_no_overflow"
+        module: "CaracalBounds.WalshInt16"
+        status: "proved"
+      - source: "Ledger 06 (Pillar C): Sharp ||H_4||_{infty -> 1} = 8, 12-Subpixel Common-Mode S Cancellation (||H_4 Fn||_1 <= 4 Without Clamping), 1/2-ULP Rounded Per-Cell L1 <= 4*scale + 2, and Kronecker Character Bound"
+        lean: "CaracalBounds.joint_pip_walsh_cell_l1_bound"
+        module: "CaracalBounds.WalshInt16"
+        status: "proved"
+      - source: "Ledger 07 (Pillar C): Exact CARACAL_GRID (64 * 362 = 23,168 <= 32,767) & CARACAL_ARRAY16 (256 * 122 = 31,232 <= 32,767) Walsh Budgets and Inductive 2^m-Point FWHT Stage-by-Stage Int16 Safety"
+        lean: "CaracalBounds.joint_pip_fwht_int16_safe"
+        module: "CaracalBounds.WalshInt16"
+        status: "proved"
+      - source: "Ledger 08 (Pillar D): Exact +1/+1 Bit ALLOW_MIRRORED | ALLOW_INVERTED Active-Hypothesis Scaling (14,656 -> 29,312 -> 58,624) and Universal Prior-Debit Invariance"
+        lean: "CaracalBounds.vtc_mir_inv_prior_debit_exact"
+        module: "CaracalBounds.VtcH0"
+        status: "proved"
+      - source: "Ledger 09 (Pillar D): VTC Multi-Hypothesis Multi-Beta-Look H0 Union + Markov False-Accept Guarantee (2^tau * M_{H0}(accept) <= P_{0,tot}) and n-Cell Fair-Sign E_0[LR] = 1 Product Identity"
+        lean: "CaracalBounds.vtc_h0_union_bound_pfa"
+        module: "CaracalBounds.VtcH0"
+        status: "proved"
+      - source: "Ledger 10 (Pillar E): Multi-Scale M1/M3 Strict 2D Prefix Lattice Bounds Check, Coordinate Recovery, Dominance over 1D Flattened Offsets, and n = 22 Row-Wrap False-Match Prevention"
+        lean: "CaracalBounds.ms_prefix_2d_no_row_wrap"
+        module: "CaracalBounds.MultiScale"
+        status: "proved"
+      - source: "Ledger 11 (Pillar E): q-ary (q = 4 M1, q = 8 M3) Boolean-Cube Walsh Pip Inversion Identity and Universal msPipMax / msUbRawSum Joint-Score Upper Bound"
+        lean: "CaracalBounds.ms_walsh_pip_identity_and_pmax"
+        module: "CaracalBounds.MultiScale"
+        status: "proved"
+      - source: "Ledger 12 (Pillar E): Exact Additive Suffix Upper-Bound (rem_ub) Envelope, Monotone Checkpoint Tightening, Zero-Slack Floor-Division Equivalence (q * ubRaw <= thresh <-> ubRaw <= thresh / q), and Lossless Pruning"
+        lean: "CaracalBounds.ms_rem_ub_suffix_pruning_exact"
+        module: "CaracalBounds.MultiScale"
+        status: "proved"
+      - source: "Ledger 13 (Pillar F): Zhang (2000) Planar-Homography Image-of-the-Absolute-Conic (IAC) Adjugate Inversion, Homography Orthogonality & Equal-Norm Linear Constraints (h1^T B h2 = 0, h1^T B h1 = h2^T B h2), and Strict Positive-Definiteness"
+        lean: "CaracalBounds.zhang_iac_homography_orthogonality"
+        module: "CaracalBounds.Calibration"
+        status: "proved"
+
+acknowledgements: >-
+  Built strictly on Lean 4 core (v4.35.0-rc2) with zero external dependencies,
+  structured for independent multi-kernel verification via comparator.json.

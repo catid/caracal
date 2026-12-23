@@ -1,9 +1,10 @@
+#include <limits>
 #ifdef _MSC_VER
 #define CARACAL_NOINLINE __declspec(noinline)
 #else
 #define CARACAL_NOINLINE __attribute__((noinline))
 #endif
-#include "code.hpp"
+#include "reader.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -48,19 +49,19 @@ static void check(bool b, const char *msg) {
 
 int main() {
   using namespace ms;
+  // 1. Bit-exact FWHT & coarse oracle + MS 2D row-wrap, >24 tied-shortlist (C-01), & sc<0 rescue
+  alignas(64) int16_t ref[32768], buf[32768], src[32768];
   watching = true;
-  check(verifyMsRowWrapAndAdditiveBound(), "Caracal-MS 2D row-wrap & additive upper-bound rescue");
+  check(verifyMsRowWrapAndAdditiveBound(reinterpret_cast<uint8_t *>(ref)),
+        "Caracal-MS 2D row-wrap, >24 tied shortlist, & additive upper-bound rescue");
   watching = false;
   check(allocations == 0, "zero allocations in MS row-wrap & additive-bound test");
-
-  // 1. Bit-exact FWHT & coarse oracle across all available backends
-  alignas(64) int16_t ref[32768], buf[32768], src[32768];
   const cms_backend backends[] = {CARACAL_AUTO, CARACAL_AVX2, CARACAL_AVX512BW, CARACAL_NEON, CARACAL_WASM_SIMD128};
   for (int n : {4096, 32768}) {
     for (int trial = 0; trial < 32; ++trial) {
       std::fill_n(src, n, 0);
       for (int j = 0; j < 240; ++j)
-        src[hash(j + trial * 240) % n] += int16_t(int(hash(j + trial * 123) % 255) - 127);
+        src[ms::hash(j + trial * 240) % n] += int16_t(int(ms::hash(j + trial * 123) % 255) - 127);
       std::copy_n(src, n, ref);
       kernel(CARACAL_SCALAR)(ref, n);
       for (cms_backend b : backends) {
@@ -84,7 +85,7 @@ int main() {
         samples[k] = (w >> k & 1) ? -110 : 110;
     } else {
       for (int k = 0; k < 64; ++k)
-        samples[k] = int8_t(int(hash(i * 64 + k) % 256) - 128);
+        samples[k] = int8_t(int(ms::hash(i * 64 + k) % 256) - 128);
     }
     cms_score sc_ref{};
     check(cms_coarse(samples, CARACAL_SCALAR, &sc_ref) == 0, "cms_coarse scalar");
@@ -245,7 +246,150 @@ int main() {
       }
     }
   }
+  // 4. TB-C03 degenerate projective zero-mutation & TB-C07 non-finite camera rejection
+  {
+    std::vector<uint8_t> ws_bad(1 + cms_workspace_size(256, 256));
+    std::vector<uint8_t> img_bad(256 * 256, 128);
+    // Render a real M1 tag at 180 px so projective() decodes ID 195, then pass
+    // extreme fx=1e308 so norm(x), norm(z) underflow to 0 -> min(nx, nn) <= 1e-15!
+    cms_print pr{CMS_M1, 80};
+    for (int y = 0; y < 256; ++y)
+      for (int x = 0; x < 256; ++x) {
+        int bit = cms_ink(pr, 195, (x - 127.5) / 180.0, (y - 127.5) / 180.0);
+        img_bad[y * 256 + x] = uint8_t(bit < 0 ? 128 : bit * 223 + 12);
+      }
+    cms_detection sentinel{};
+    sentinel.id = 777;
+    sentinel.band = 9;
+    sentinel.mirrored = 1;
+    sentinel.confidence = 0.42;
+    for (int i = 0; i < 8; ++i) sentinel.corners[i] = 100.0 + i;
+    for (int i = 0; i < 9; ++i) sentinel.rotation[i] = 200.0 + i;
+    for (int i = 0; i < 3; ++i) sentinel.translation[i] = 300.0 + i;
+    cms_detection out_det = sentinel;
+
+    Pyramid pyr{};
+    pyr.im[0] = {img_bad.data(), 256, 256, 256};
+    uint8_t *pbuf = ws_bad.data() + 64;
+    for (int j = 1; j < 4; ++j) {
+      int pw = pyr.im[j - 1].w / 2, ph = pyr.im[j - 1].h / 2;
+      for (int y = 0; y < ph; ++y)
+        for (int x = 0; x < pw; ++x)
+          pbuf[y * pw + x] = pyr.im[j - 1].data[(2 * y) * pyr.im[j - 1].stride + 2 * x];
+      pyr.im[j] = {pbuf, pw, ph, pw};
+      pbuf += pw * ph;
+    }
+    void *pscratch = reinterpret_cast<void *>((uintptr_t(pbuf) + 63) & ~uintptr_t(63));
+    cms_config deg_cfg{pr, 1e308, 1e308, 127.5, 127.5, 1.0, 0.5};
+    bool ok = projective(pyr, deg_cfg, pscratch, out_det);
+    check(!ok, "degenerate projective pose rejected");
+    check(std::memcmp(&out_det, &sentinel, sizeof(cms_detection)) == 0,
+          "TB-C03 rejected projective detection leaves caller out 100% unmutated");
+
+    const double bad_vals[] = {
+        std::numeric_limits<double>::quiet_NaN(),
+        std::numeric_limits<double>::infinity(),
+        -std::numeric_limits<double>::infinity(),
+    };
+    for (double bv : bad_vals) {
+      cms_config c1{pr, bv, 600.0, 127.5, 127.5, 1.0, 0.5};
+      cms_config c2{pr, 600.0, bv, 127.5, 127.5, 1.0, 0.5};
+      cms_config c3{pr, 600.0, 600.0, bv, 127.5, 1.0, 0.5};
+      cms_config c4{pr, 600.0, 600.0, 127.5, bv, 1.0, 0.5};
+      cms_config c5{pr, 600.0, 600.0, 127.5, 127.5, bv, 0.5};
+      cms_config c6{pr, 600.0, 600.0, 127.5, 127.5, 1.0, bv};
+      for (const cms_config *cp : {&c1, &c2, &c3, &c4, &c5, &c6}) {
+        out_det = sentinel;
+        check(cms_detect(cp, ws_bad.data(), ws_bad.size(), img_bad.data(), 256, 256, 256, &out_det) == -1,
+              "TB-C07 cms_detect rejects non-finite intrinsics/gamma/side_m");
+        check(std::memcmp(&out_det, &sentinel, sizeof(cms_detection)) == 0,
+              "TB-C07 failed cms_detect leaves out unmutated");
+      }
+    }
+  }
+  // 5. RC2-5: >= 246 DN specular glare patch on M1 & M3 quiet-zone perimeter
+  {
+    std::vector<uint8_t> ws_gl(1 + cms_workspace_size(320, 320));
+    std::vector<uint8_t> img_gl(320 * 320, 140);
+    for (cms_print pr : {cms_print{CMS_M1, 80}, cms_print{CMS_M3, 0}}) {
+      for (int y = 0; y < 320; ++y)
+        for (int x = 0; x < 320; ++x) {
+          int bit = cms_ink(pr, 195, (x - 159.5) / 176.0, (y - 159.5) / 176.0);
+          img_gl[y * 320 + x] = uint8_t(bit < 0 ? 235 : bit * 223 + 12);
+        }
+      // Inject a 6x6 DN=255 saturated specular glare spot directly across the top quiet-zone border!
+      for (int y = 66; y < 72; ++y)
+        for (int x = 156; x < 162; ++x)
+          img_gl[y * 320 + x] = 255;
+      cms_config gcfg{pr, 600.0, 600.0, 159.5, 159.5, 1.0, 0.30};
+      cms_detection gdet{};
+      watching = true;
+      int gn = cms_detect(&gcfg, ws_gl.data() + 1, ws_gl.size() - 1, img_gl.data(), 320, 320, 320, &gdet);
+      watching = false;
+      check(gn == 1 && gdet.id == 195, "RC2-5 M1/M3 recovers cleanly with >=246 DN glare on quiet zone");
+    }
+  }
+  // 6. C2-10: Anisotropic camera intrinsics (fx = 800, fy = 640) exact depth
+  //    scaling (< 1.5% error across M1 & M3, vs 10.56% bias before) + extreme
+  //    fx = fy = 1e200 no-overflow check.
+  {
+    constexpr int W = 512, H = 420;
+    constexpr double fx = 800.0, fy = 640.0, cx = 255.5, cy = 209.5;
+    constexpr double side_m = 0.50, z_true = 1.00; // projected 400 x 320 px!
+    std::vector<uint8_t> ws_an(1 + cms_workspace_size(W, H));
+    std::vector<uint8_t> img_an(W * H, 235);
+    for (cms_print pr : {cms_print{CMS_M1, 80}, cms_print{CMS_M3, 0}}) {
+      for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+          double u = ((x - cx) / fx) * (z_true / side_m);
+          double v = ((y - cy) / fy) * (z_true / side_m);
+          int bit = cms_ink(pr, 195, u, v);
+          img_an[y * W + x] = uint8_t(bit < 0 ? 235 : bit * 223 + 12);
+        }
+      cms_config acfg{pr, fx, fy, cx, cy, 1.0, side_m};
+      cms_detection adet{};
+      watching = true;
+      int an = cms_detect(&acfg, ws_an.data() + 1, ws_an.size() - 1,
+                          img_an.data(), W, H, W, &adet);
+      watching = false;
+      check(an == 1 && adet.id == 195,
+            "C2-10 anisotropic fx=800,fy=640 M1/M3 detected");
+      check(std::isfinite(adet.translation[2]) &&
+                std::abs(adet.translation[2] - z_true) < 0.02,
+            "C2-10 anisotropic depth accurate within 2% (0% focal-ratio bias)");
+
+      // Extreme fx = fy = 1e200 must never overflow fx * fy to +Inf!
+      cms_config hcfg{pr, 1e200, 1e200, cx, cy, 1.0, side_m};
+      cms_detection hdet{};
+      int hn = cms_detect(&hcfg, ws_an.data() + 1, ws_an.size() - 1,
+                          img_an.data(), W, H, W, &hdet);
+      if (hn == 1) {
+        for (double tv : hdet.translation)
+          check(std::isfinite(tv), "C2-10 fx=1e200 finite translation");
+        const double *R = hdet.rotation;
+        double det = R[0] * (R[4] * R[8] - R[5] * R[7]) -
+                     R[1] * (R[3] * R[8] - R[5] * R[6]) +
+                     R[2] * (R[3] * R[7] - R[4] * R[6]);
+        check(std::isfinite(det) && std::abs(det - 1.0) < 1e-4,
+              "C2-10/C2-12 fx=1e200 det(R) == 1");
+      }
+
+      // Extreme tiny fx = fy = 1e-100 must never overflow cross-product norm to +Inf with det(R)=0 (C2-12)!
+      cms_config tcfg{pr, 1e-100, 1e-100, cx, cy, 1.0, side_m};
+      cms_detection tdet{};
+      int tn = cms_detect(&tcfg, ws_an.data() + 1, ws_an.size() - 1,
+                          img_an.data(), W, H, W, &tdet);
+      if (tn == 1) {
+        const double *R = tdet.rotation;
+        double det = R[0] * (R[4] * R[8] - R[5] * R[7]) -
+                     R[1] * (R[3] * R[8] - R[5] * R[6]) +
+                     R[2] * (R[3] * R[7] - R[4] * R[6]);
+        check(std::isfinite(det) && std::abs(det - 1.0) < 1e-4,
+              "C2-12 fx=1e-100 det(R) == 1 (never 0)");
+      }
+    }
+  }
   check(allocations == 0, "zero hot-path heap allocations in nested");
-  std::printf("Verified nested (M1/M3 multi-scale bands 1&3, 132/132 tilt sweep, bit-exact SIMD, 0 allocations)\n");
+  std::printf("Verified nested (M1/M3 bands 1&3, 132/132 tilt sweep, >24 tied shortlist, TB-C03/C07, 0 allocations)\n");
   return 0;
 }

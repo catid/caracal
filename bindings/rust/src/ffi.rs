@@ -82,6 +82,12 @@ pub struct Workspace {
 }
 extern "C" {
     pub fn caracal_abi_version() -> u32;
+    pub fn caracal_status_string(status: i32) -> *const std::ffi::c_char;
+    pub fn caracal_backend_name(backend: i32) -> *const std::ffi::c_char;
+    pub fn caracal_available_backends() -> u32;
+    pub fn caracal_active_backend(requested: i32) -> i32;
+    pub fn caracal_available(backend: i32) -> i32;
+
     pub fn caracal_workspace_size(w: i32, h: i32) -> usize;
     pub fn caracal_config_init(c: *mut Config);
     pub fn caracal_detection_init(d: *mut Detection);

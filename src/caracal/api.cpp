@@ -67,13 +67,14 @@ template <class T> bool compatible(const T &s) {
   return s.abi_version == 1 && s.struct_size == sizeof(T);
 }
 bool valid(const Camera &c) {
-  if (c.model > 2 || c.reserved || !(c.fx >= .001 && c.fy >= .001))
+  if (c.model > 2 || c.reserved || !isfinite(c.fx) || !isfinite(c.fy) ||
+      !(c.fx >= .001 && c.fy >= .001))
     return false;
   for (double v : {c.fx, c.fy, c.cx, c.cy})
-    if (!(abs(v) <= 1e8))
+    if (!isfinite(v) || !(abs(v) <= 1e8))
       return false;
   for (double v : {c.k1, c.k2, c.k3, c.k4, c.p1, c.p2})
-    if (!(abs(v) <= 100))
+    if (!isfinite(v) || !(abs(v) <= 100))
       return false;
   return true;
 }
@@ -126,12 +127,31 @@ void finish(const Camera &c, const caracal_config_t &cfg,
 }
 bool duplicate(const caracal_detection_t *out, int n, int id,
                const double *corners) {
-  auto center = [](const double *q) {
-    return P{q[0] + q[2] + q[4] + q[6], q[1] + q[3] + q[5] + q[7]} * .25;
-  };
-  for (int i = 0; i < n; ++i)
-    if (out[i].id == id && (center(out[i].corners) - center(corners)).sq() < 4)
+  Quad qc;
+  P cc{};
+  for (int k = 0; k < 4; ++k) {
+    qc[k] = {corners[2 * k], corners[2 * k + 1]};
+    cc = cc + qc[k] * .25;
+  }
+  auto inv_c = fromQuad(qc, 1).inv();
+  for (int i = 0; i < n; ++i) {
+    if (out[i].id != id)
+      continue;
+    Quad qi;
+    P ci{};
+    for (int k = 0; k < 4; ++k) {
+      qi[k] = {out[i].corners[2 * k], out[i].corners[2 * k + 1]};
+      ci = ci + qi[k] * .25;
+    }
+    if ((ci - cc).sq() < 4)
       return true;
+    P u1 = fromQuad(qi, 1).inv()(cc.x, cc.y);
+    if (isfinite(u1.x) && isfinite(u1.y) && max(abs(u1.x), abs(u1.y)) <= 1.05)
+      return true;
+    P u2 = inv_c(ci.x, ci.y);
+    if (isfinite(u2.x) && isfinite(u2.y) && max(abs(u2.x), abs(u2.y)) <= 1.05)
+      return true;
+  }
   return false;
 }
 bool suppress(uint8_t *data, int w, int h, const Quad &q) {
@@ -145,9 +165,9 @@ bool suppress(uint8_t *data, int w, int h, const Quad &q) {
   for (int y = int(clamp(lo.y, 0., double(h))); y <= min(hi.y, h - 1.); y++)
     for (int x = int(clamp(lo.x, 0., double(w))); x <= min(hi.x, w - 1.); x++) {
       auto p = inv(x, y);
-      if (max(abs(p.x), abs(p.y)) <= 1.001) {
-        changed |= data[y * w + x] != 128;
-        data[y * w + x] = 128;
+      if (isfinite(p.x) && isfinite(p.y) && max(abs(p.x), abs(p.y)) <= 1.001) {
+        changed |= data[ptrdiff_t(y) * w + x] != 128;
+        data[ptrdiff_t(y) * w + x] = 128;
       }
     }
   return changed;
@@ -187,7 +207,8 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
   auto opt = cfg->pose_options;
   opt.image_height = h;
   Image original{gray, w, h, stride};
-  if (!geo::options(opt) ||
+  if (!geo::options(opt) || !isfinite(cfg->offset_x_px) ||
+      !isfinite(cfg->offset_y_px) || !isfinite(cfg->side_m) ||
       !(abs(cfg->offset_x_px) < 1e7 && abs(cfg->offset_y_px) < 1e7))
     return CARACAL_INVALID_ARGUMENT;
   bool nested = cfg->profile >= CARACAL_M1;
@@ -223,7 +244,7 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
     stride = w;
   } else if ((nested || cfg->profile == CARACAL_ARRAY16) && capacity > 1) {
     for (int y = 0; y < h; y++)
-      memcpy(buffer + w * y, gray + stride * y, w);
+      memcpy(buffer + ptrdiff_t(w) * y, gray + ptrdiff_t(stride) * y, size_t(w));
     gray = buffer;
     stride = w;
   }
@@ -312,7 +333,7 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
         break;
       if (gray != buffer) {
         for (int y = 0; y < h; y++)
-          memcpy(buffer + w * y, gray + stride * y, w);
+          memcpy(buffer + ptrdiff_t(w) * y, gray + ptrdiff_t(stride) * y, size_t(w));
         gray = buffer;
         stride = w;
       }

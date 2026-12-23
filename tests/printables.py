@@ -113,11 +113,15 @@ if __name__ == "__main__":
     assert subprocess.run([build/"caracal_gen", "--sheet","a4","--quiet","0.1",
                            build/"invalid.svg"],capture_output=True).returncode == 2
     paths = set()
+    PAGE_PROFILES = {
+        "us_letter": ["FAR", "GRID", "ARRAY16", "M1", "M3"],
+        "a4": ["GRID", "ARRAY16", "M1", "M3"],
+        "a3": ["ARRAY16", "M3"],
+        "tabloid_11x17": ["ARRAY16", "M3"],
+        "landing_pad_500mm": ["M1", "M3"],
+    }
     for name, (page,w,h,side) in PAGES.items():
-        profiles = ["M1","M3"] if page=="pad" else ["ARRAY16"]
-        if page == "a4":
-            profiles.append("GRID")
-        for profile in profiles:
+        for profile in PAGE_PROFILES[name]:
             path = SHEETS/f"caracal_{profile.lower()}_{name}.svg"
             paths.add(path)
             output = path if args.write else build/path.name

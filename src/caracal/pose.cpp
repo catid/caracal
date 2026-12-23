@@ -49,7 +49,7 @@ struct Pattern {
             a == 0   ? 1
             : a == 1 ? 0
             : l.grid
-                ? micro(id, i - 2, j - 2)
+                ? ((micro(id, i - 2, j - 2) != 0) ^ inv_payload)
                 : ((sign(word(id), i - 2 + (j - 2) * 8) > 0) ^ inv_payload);
       }
   }
@@ -107,16 +107,21 @@ struct Pattern {
   }
 };
 // Compose an inverse warp correction in macro-cell coordinates.
-H compose(H a, H b) {
-  double z = 1 / (a.g * b.c + a.h * b.f + 1);
-  return {(a.a * b.a + a.b * b.d + a.c * b.g) * z,
-          (a.a * b.b + a.b * b.e + a.c * b.h) * z,
-          (a.a * b.c + a.b * b.f + a.c) * z,
-          (a.d * b.a + a.e * b.d + a.f * b.g) * z,
-          (a.d * b.b + a.e * b.e + a.f * b.h) * z,
-          (a.d * b.c + a.e * b.f + a.f) * z,
-          (a.g * b.a + a.h * b.d + b.g) * z,
-          (a.g * b.b + a.h * b.e + b.h) * z};
+H compose(H a, const HInv &b) {
+  if (!b.valid())
+    return a;
+  double s22 = a.g * b.m02 + a.h * b.m12 + b.m22;
+  if (!(abs(s22) > 1e-12) || !isfinite(s22))
+    return a;
+  double z = 1.0 / s22;
+  return {(a.a * b.m00 + a.b * b.m10 + a.c * b.m20) * z,
+          (a.a * b.m01 + a.b * b.m11 + a.c * b.m21) * z,
+          (a.a * b.m02 + a.b * b.m12 + a.c * b.m22) * z,
+          (a.d * b.m00 + a.e * b.m10 + a.f * b.m20) * z,
+          (a.d * b.m01 + a.e * b.m11 + a.f * b.m21) * z,
+          (a.d * b.m02 + a.e * b.m12 + a.f * b.m22) * z,
+          (a.g * b.m00 + a.h * b.m10 + b.m20) * z,
+          (a.g * b.m01 + a.h * b.m11 + b.m21) * z};
 }
 struct Model {
   H h;
@@ -128,7 +133,7 @@ double fit(Image im, const Pattern &t, Model &m, int rounds,
            bool moving = false) {
   double error = 1;
   for (int iter = 0; iter < rounds; iter++) {
-    H inv = m.h.inv();
+    auto inv = m.h.inv();
     auto q = m.h.corners(t.edge);
     double x0 = im.w, y0 = im.h, x1 = 0, y1 = 0;
     for (P p : q) {
@@ -148,15 +153,17 @@ double fit(Image im, const Pattern &t, Model &m, int rounds,
       for (int x = max(0, int(x0) - 1) + (moving ? 0 : iter % skip);
            x <= min(im.w - 1, int(x1) + 1); x += skip) {
         P p = inv(x, y);
+        if (!isfinite(p.x) || !isfinite(p.y))
+          continue;
         double r = max(abs(p.x), abs(p.y));
         if (!(r < t.edge + .42))
           continue;
         if (t.mask && r < 4 &&
             ((t.mask >> (int(p.x + 4) + 8 * int(p.y + 4))) & 1))
           continue;
-        double z = 1 / (1 + inv.g * x + inv.h * y);
-        P a{(inv.a - p.x * inv.g) * z, (inv.b - p.x * inv.h) * z},
-            b{(inv.d - p.y * inv.g) * z, (inv.e - p.y * inv.h) * z};
+        double z = 1.0 / (inv.m20 * x + inv.m21 * y + inv.m22);
+        P a{(inv.m00 - p.x * inv.m20) * z, (inv.m01 - p.x * inv.m21) * z},
+            b{(inv.m10 - p.y * inv.m20) * z, (inv.m11 - p.y * inv.m21) * z};
         double rx = a.len() * m.sigma, ry = b.len() * m.sigma;
         if (!(rx > .00001 && ry > .00001 && rx < 2.5 && ry < 2.5))
           continue;
@@ -246,7 +253,7 @@ struct V {
   V cross(V b) const {
     return {y * b.z - z * b.y, z * b.x - x * b.z, x * b.y - y * b.x};
   }
-  double len() const { return sqrt(dot(*this)); }
+  double len() const { return hypot(x, y, z); }
   V unit() const { return *this * (1 / max(len(), 1e-12)); }
 };
 struct Rigid {
@@ -256,10 +263,8 @@ struct Rigid {
     b = a.cross(b).cross(a).unit();
   }
   double optimize(const ReaderConfig &c, H h) {
-    double cost = 0;
     for (int iter = 0; iter < 18; iter++) {
       Normal<6> eq;
-      cost = 0;
       for (double u : {-1., 0., 1.})
         for (double v : {-1., 0., 1.}) {
           auto q = a * u + b * v, p = q + t;
@@ -267,7 +272,6 @@ struct Rigid {
           auto goal = h(u, v);
           double dx = (goal.x - c.cx) / c.fx - x,
                  dy = (goal.y - c.cy) / c.fy - y;
-          cost += dx * dx + dy * dy;
           eq.add({1., 0., -x, -x * q.y, q.z + x * q.x, -q.y}, dx * p.z);
           eq.add({0., 1., -y, -q.z - y * q.y, y * q.x, q.x}, dy * p.z);
         }
@@ -282,7 +286,20 @@ struct Rigid {
       if (w.len() < 1e-9)
         break;
     }
-    return t.z > 0 ? cost : 1e10;
+    if (!(a.len() > 0.99 && b.len() > 0.99 && t.z > 1e-6))
+      return 1e10;
+    double final_cost = 0;
+    for (double u : {-1., 0., 1.})
+      for (double v : {-1., 0., 1.}) {
+        auto p = a * u + b * v + t;
+        if (!(p.z > 1e-6))
+          return 1e10;
+        auto goal = h(u, v);
+        double dx = (goal.x - c.cx) / c.fx - p.x / p.z,
+               dy = (goal.y - c.cy) / c.fy - p.y / p.z;
+        final_cost += dx * dx + dy * dy;
+      }
+    return isfinite(final_cost) ? final_cost : 1e10;
   }
 };
 } // namespace
@@ -451,8 +468,11 @@ void refine(Image im, Layout l, Hit &hit) {
     for (int y = -30; y <= 30; y++)
       for (int x = -30; x <= 30; x++) {
         auto p = m.h(x / 8., y / 8.);
-        double a = im(p + P{1, 0}) - im(p - P{1, 0}),
-               b = im(p + P{0, 1}) - im(p - P{0, 1});
+        double px = im(p + P{1, 0}), mx = im(p - P{1, 0}),
+               py = im(p + P{0, 1}), my = im(p - P{0, 1});
+        if (min({px, mx, py, my}) < 0)
+          continue;
+        double a = px - mx, b = py - my;
         xx += a * a;
         xy += a * b;
         yy += b * b;
@@ -484,7 +504,9 @@ void pose(const ReaderConfig &c, Layout l, const Hit &hit,
   auto corners = hit.h.corners(l.width * .5);
   for (int i = 0; i < 4; i++)
     out.corners[2 * i] = corners[i].x, out.corners[2 * i + 1] = corners[i].y;
-  if (!c.pose || !(c.fx > 0 && c.fy > 0 && c.side_m > 0))
+  if (!c.pose || !isfinite(c.fx) || !isfinite(c.fy) || !isfinite(c.cx) ||
+      !isfinite(c.cy) || !isfinite(c.side_m) ||
+      !(c.fx > 0 && c.fy > 0 && c.side_m > 0))
     return;
   double radius = l.cells() * .5;
   H pose_h = hit.mirrored ? hit.h.flipX() : hit.h;
@@ -492,6 +514,10 @@ void pose(const ReaderConfig &c, Layout l, const Hit &hit,
   V x{(h.a - c.cx * h.g) / c.fx, (h.d - c.cy * h.g) / c.fy, h.g},
       y{(h.b - c.cx * h.h) / c.fx, (h.e - c.cy * h.h) / c.fy, h.h},
       z{(h.c - c.cx) / c.fx, (h.f - c.cy) / c.fy, 1};
+  double lx = x.len(), ly = y.len(), lz = z.len();
+  if (!isfinite(lx) || !isfinite(ly) || !isfinite(lz) ||
+      !(lx > 1e-9 && ly > 1e-9))
+    return;
   Rigid p{x, y, z * (2 / (x.len() + y.len()))};
   p.fix();
   V ray = z.unit();
@@ -503,7 +529,13 @@ void pose(const ReaderConfig &c, Layout l, const Hit &hit,
     p = alt, e = other;
   if (!(e < 1e8))
     return;
-  V t = p.t * (c.side_m * radius / l.width), a = p.a, b = p.b, d = a.cross(b);
+  V t = p.t * (c.side_m * (radius / l.width)), a = p.a, b = p.b, d = a.cross(b);
+  if (!isfinite(t.x) || !isfinite(t.y) || !isfinite(t.z) || !isfinite(a.x) ||
+      !isfinite(a.y) || !isfinite(a.z) || !isfinite(b.x) || !isfinite(b.y) ||
+      !isfinite(b.z) ||
+      !(t.z > 0 && abs(a.len() - 1.0) < 1e-4 && abs(b.len() - 1.0) < 1e-4 &&
+        abs(d.len() - 1.0) < 1e-4))
+    return;
   double r[] = {a.x, b.x, d.x, a.y, b.y, d.y, a.z, b.z, d.z};
   copy_n(r, 9, out.rotation);
   out.translation[0] = t.x;

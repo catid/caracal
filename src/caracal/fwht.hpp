@@ -45,7 +45,7 @@ constexpr std::array<uint64_t, 8> gridFineCosets(int plane12) {
   return c;
 }
 
-inline void seedD4Coset(int16_t *t, const int8_t *y, int q) {
+[[maybe_unused]] static inline void seedD4Coset(int16_t *t, const int8_t *y, int q) {
   for (int i = 0; i < 4096; i++)
     t[i] = 0;
   uint64_t coset = kD4Coset[q];
@@ -53,7 +53,7 @@ inline void seedD4Coset(int16_t *t, const int8_t *y, int q) {
     t[kD4Col[j]] += ((coset >> j) & 1ULL) ? -int(y[j]) : int(y[j]);
 }
 
-inline void updateD4Top(int sc, int idx12, int q, int16_t signed_val,
+[[maybe_unused]] static inline void updateD4Top(int sc, int idx12, int q, int16_t signed_val,
                         int &best, int &next, int &win_id, int &win_st) {
   uint16_t packed = kD4Lut[(q << 12) | idx12];
   if (packed == 0xFFFFu)
@@ -78,8 +78,8 @@ inline void updateD4Top(int sc, int idx12, int q, int16_t signed_val,
 
 // When y == nullptr: in-place 4096-point signed FWHT + top-2 signed scores (rot=0, mir=0, inv=0).
 // Otherwise: 8-coset D4 x {+-1} 58,624-state ML scorer over 3,664 IDs (using t[4096] as scratch).
-// Additionally, when out_raw_only != 0 (passed via y == reinterpret_cast<const int8_t*>(1)), performs
-// raw in-place 4096-point FWHT without zeroing the winning lane!
+// Additionally, when y == kRawTransformTag, performs raw in-place 4096-point FWHT
+// without zeroing the winning lane!
 inline const int8_t *const kRawTransformTag = reinterpret_cast<const int8_t *>(uintptr_t(1));
 
 caracal_score_t fwht_scalar(int16_t *, const int8_t *);
@@ -88,8 +88,9 @@ caracal_score_t fwht_avx512(int16_t *, const int8_t *);
 caracal_score_t fwht_neon(int16_t *, const int8_t *);
 caracal_score_t fwht_wasm_simd128(int16_t *, const int8_t *);
 // Workspace-synthesized 16x4 grouped nibble LUT for asymmetric erasure_mask scoring:
-//   - Avoids +59.4 KiB static .rodata / .wasm bloat by unpacking existing kD4Words[3664]
-//     once per frame into caracal_workspace_t when erasure_mask is asymmetric.
+//   - Avoids +58.0 KiB (59,392 B table; 58.625 KiB / 60,032 B kAsymD4Bytes with SIMD scratch)
+//     static .rodata / .wasm bloat by unpacking existing kD4Words[3664] once per frame into
+//     caracal_workspace_t exclusively when erasure_mask is non-zero and D4-asymmetric.
 //   - Each 64-bit canonical codeword is split into 16 4-bit groups g in 0..15:
 //       nib(g, id) = (kD4Words[id] >> (4 * g)) & 0xF   (padded to 3712 = 58 * 64 lanes).
 //   - Two-byte exact dot-product split (zero quantization of int8_t yc in [-128, +127]):
@@ -102,7 +103,7 @@ inline constexpr int kAsymD4Stride = 3712; // 58 * 64 (multiple of 64, 32, and 1
 inline constexpr size_t kAsymD4TableBytes = 16 * size_t(kAsymD4Stride);
 inline constexpr size_t kAsymD4Bytes = kAsymD4TableBytes + 640; // +640 B aligned SIMD LUT/lane scratch (0 stack vector spills)
 
-inline void buildAsymGroupLuts(const int8_t *yc, uint8_t lut_lo[16][16],
+[[maybe_unused]] static inline void buildAsymGroupLuts(const int8_t *yc, uint8_t lut_lo[16][16],
                                uint8_t lut_hi[16][16]) {
   for (int g = 0; g < 16; ++g) {
     const int y0 = yc[4 * g + 0], y1 = yc[4 * g + 1],
@@ -117,7 +118,7 @@ inline void buildAsymGroupLuts(const int8_t *yc, uint8_t lut_lo[16][16],
   }
 }
 
-inline void updateAsymD4Top(int cid, int16_t val, int orient, int &best,
+[[maybe_unused]] static inline void updateAsymD4Top(int cid, int16_t val, int orient, int &best,
                             int &next, int &win_id, int &win_rot,
                             uint8_t &win_mir, uint8_t &win_inv) {
   // Widen int16_t -> int BEFORE negation so extreme negative sums never overflow.

@@ -3,6 +3,84 @@ mod ffi;
 pub use ffi::{Camera, Config, Detection, Point, PoseOptions};
 use std::mem::{size_of, MaybeUninit};
 const _: () = assert!(size_of::<Config>() == 320 && size_of::<Detection>() == 4192);
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Ok = 0,
+    InvalidArgument = 1,
+    AbiMismatch = 2,
+    BufferTooSmall = 3,
+    UnsupportedBackend = 4,
+    Degenerate = 5,
+    NoConvergence = 6,
+}
+
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Profile {
+    Far = 0,
+    Grid = 1,
+    Array16 = 2,
+    M1 = 3,
+    M3 = 4,
+}
+
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backend {
+    Auto = 0,
+    Scalar = 1,
+    Avx2 = 2,
+    Avx512Bw = 3,
+    Neon = 4,
+    WasmSimd128 = 5,
+}
+
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Model {
+    Pinhole = 0,
+    BrownConrady = 1,
+    KannalaBrandt = 2,
+}
+
+pub mod flags {
+    pub const NONE: u32 = 0;
+    pub const ALLOW_MIRRORED: u32 = 1;
+    pub const ALLOW_INVERTED: u32 = 2;
+    pub const POSE: u32 = 4;
+    pub const REFINE: u32 = 8;
+    pub const MULTIPLE: u32 = 16;
+    pub const UNDISTORT: u32 = 32;
+    pub const FAST: u32 = 64;
+}
+
+pub fn status_string(status: i32) -> &'static str {
+    unsafe {
+        let p = ffi::caracal_status_string(status);
+        std::ffi::CStr::from_ptr(p).to_str().unwrap_or("unknown status")
+    }
+}
+
+pub fn backend_name(backend: i32) -> &'static str {
+    unsafe {
+        let p = ffi::caracal_backend_name(backend);
+        std::ffi::CStr::from_ptr(p).to_str().unwrap_or("unknown")
+    }
+}
+
+pub fn available_backends() -> u32 {
+    unsafe { ffi::caracal_available_backends() }
+}
+
+pub fn active_backend(requested: Backend) -> i32 {
+    unsafe { ffi::caracal_active_backend(requested as i32) }
+}
+
+pub fn backend_available(backend: Backend) -> bool {
+    unsafe { ffi::caracal_available(backend as i32) != 0 }
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Error(pub i32);
 pub struct Detector {
@@ -156,4 +234,84 @@ fn roundtrip() {
     let mut points = [Point::default(); 4];
     assert_eq!(reader.points(&img, 240, &d[0], &mut points), Ok(4));
     assert_eq!(reader.points(&[], 240, &d[0], &mut points), Err(Error(1)));
+}
+
+#[test]
+fn enum_and_status_parity_with_c_header() {
+    let hdr = std::fs::read_to_string("../../include/caracal/caracal.h").unwrap();
+    let parse_enum = |type_name: &str| -> Vec<(String, i32)> {
+        let marker = format!("}} {type_name};");
+        let end = hdr.find(&marker).unwrap_or_else(|| panic!("missing {type_name}"));
+        let start = hdr[..end].rfind('{').unwrap() + 1;
+        let body = &hdr[start..end];
+        let mut out = Vec::new();
+        let mut next_val = 0i32;
+        for raw in body.split(',') {
+            let tok = raw.trim();
+            if tok.is_empty() {
+                continue;
+            }
+            if let Some((k, v)) = tok.split_once('=') {
+                next_val = v.trim().parse().unwrap();
+                out.push((k.trim().to_string(), next_val));
+            } else {
+                out.push((tok.to_string(), next_val));
+            }
+            next_val += 1;
+        }
+        out
+    };
+    assert_eq!(
+        parse_enum("caracal_status_t"),
+        vec![
+            ("CARACAL_OK".into(), Status::Ok as i32),
+            ("CARACAL_INVALID_ARGUMENT".into(), Status::InvalidArgument as i32),
+            ("CARACAL_ABI_MISMATCH".into(), Status::AbiMismatch as i32),
+            ("CARACAL_BUFFER_TOO_SMALL".into(), Status::BufferTooSmall as i32),
+            ("CARACAL_UNSUPPORTED_BACKEND".into(), Status::UnsupportedBackend as i32),
+            ("CARACAL_DEGENERATE".into(), Status::Degenerate as i32),
+            ("CARACAL_NO_CONVERGENCE".into(), Status::NoConvergence as i32),
+        ]
+    );
+    assert_eq!(
+        parse_enum("caracal_backend_t"),
+        vec![
+            ("CARACAL_AUTO".into(), Backend::Auto as i32),
+            ("CARACAL_SCALAR".into(), Backend::Scalar as i32),
+            ("CARACAL_AVX2".into(), Backend::Avx2 as i32),
+            ("CARACAL_AVX512BW".into(), Backend::Avx512Bw as i32),
+            ("CARACAL_NEON".into(), Backend::Neon as i32),
+            ("CARACAL_WASM_SIMD128".into(), Backend::WasmSimd128 as i32),
+        ]
+    );
+    assert_eq!(
+        parse_enum("caracal_profile_t"),
+        vec![
+            ("CARACAL_FAR".into(), Profile::Far as i32),
+            ("CARACAL_GRID".into(), Profile::Grid as i32),
+            ("CARACAL_ARRAY16".into(), Profile::Array16 as i32),
+            ("CARACAL_M1".into(), Profile::M1 as i32),
+            ("CARACAL_M3".into(), Profile::M3 as i32),
+        ]
+    );
+    assert_eq!(
+        parse_enum("caracal_model_t"),
+        vec![
+            ("CARACAL_PINHOLE".into(), Model::Pinhole as i32),
+            ("CARACAL_BROWN_CONRADY".into(), Model::BrownConrady as i32),
+            ("CARACAL_KANNALA_BRANDT".into(), Model::KannalaBrandt as i32),
+        ]
+    );
+    for s in 0..=6 {
+        assert_ne!(status_string(s), "unknown status");
+    }
+    assert_eq!(status_string(99), "unknown status");
+    for b in 0..=5 {
+        assert_ne!(backend_name(b), "unknown");
+    }
+    assert_eq!(backend_name(99), "unknown");
+    assert!(backend_available(Backend::Scalar));
+    assert!(!backend_available(Backend::WasmSimd128));
+    assert_ne!(available_backends() & (1u32 << (Backend::Scalar as u32)), 0);
+    assert!(active_backend(Backend::Auto) >= Backend::Scalar as i32);
 }

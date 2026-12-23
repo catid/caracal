@@ -1,6 +1,11 @@
 package caracal
 
-import "testing"
+import (
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+)
 
 func TestBlank(t *testing.T) {
 	for p := Far; p <= M3; p++ {
@@ -41,5 +46,71 @@ func TestMetrology(t *testing.T) {
 			}
 			opts.Prior = hit
 		}
+	}
+}
+
+func parseCEnum(t *testing.T, hdr, typeName string) map[string]int {
+	t.Helper()
+	marker := "} " + typeName + ";"
+	end := strings.Index(hdr, marker)
+	if end < 0 {
+		t.Fatalf("missing enum %s", typeName)
+	}
+	start := strings.LastIndex(hdr[:end], "{")
+	out := map[string]int{}
+	next := 0
+	for _, raw := range strings.Split(hdr[start+1:end], ",") {
+		tok := strings.TrimSpace(raw)
+		if tok == "" {
+			continue
+		}
+		if k, v, ok := strings.Cut(tok, "="); ok {
+			n, err := strconv.Atoi(strings.TrimSpace(v))
+			if err != nil {
+				t.Fatal(err)
+			}
+			next = n
+			out[strings.TrimSpace(k)] = next
+		} else {
+			out[tok] = next
+		}
+		next++
+	}
+	return out
+}
+
+func TestEnumAndStatusParityWithCHeader(t *testing.T) {
+	raw, err := os.ReadFile("../../include/caracal/caracal.h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hdr := string(raw)
+	st := parseCEnum(t, hdr, "caracal_status_t")
+	if st["CARACAL_OK"] != StatusOK || st["CARACAL_UNSUPPORTED_BACKEND"] != StatusUnsupportedBackend || st["CARACAL_NO_CONVERGENCE"] != StatusNoConvergence || len(st) != 7 {
+		t.Fatalf("status enum mismatch: %v", st)
+	}
+	be := parseCEnum(t, hdr, "caracal_backend_t")
+	if be["CARACAL_AUTO"] != BackendAuto || be["CARACAL_SCALAR"] != BackendScalar || be["CARACAL_NEON"] != BackendNEON || be["CARACAL_WASM_SIMD128"] != BackendWasmSIMD128 || len(be) != 6 {
+		t.Fatalf("backend enum mismatch: %v", be)
+	}
+	fl := parseCEnum(t, hdr, "caracal_detect_flags_t")
+	if fl["CARACAL_FLAG_FAST"] != FlagFast || fl["CARACAL_FLAG_UNDISTORT"] != FlagUndistort {
+		t.Fatalf("flags mismatch: %v", fl)
+	}
+	for s := StatusOK; s <= StatusNoConvergence; s++ {
+		if StatusString(s) == "unknown status" {
+			t.Fatalf("unexpected unknown status for %d", s)
+		}
+	}
+	for b := BackendAuto; b <= BackendWasmSIMD128; b++ {
+		if BackendName(b) == "unknown" {
+			t.Fatalf("unexpected unknown backend for %d", b)
+		}
+	}
+	if !Available(BackendScalar) || Available(BackendWasmSIMD128) || (AvailableBackends()&(1<<BackendScalar)) == 0 {
+		t.Fatal("backend availability mismatch")
+	}
+	if ActiveBackend(BackendAuto) < BackendScalar {
+		t.Fatal("active backend mismatch")
 	}
 }

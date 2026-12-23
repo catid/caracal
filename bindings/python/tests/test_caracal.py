@@ -1,3 +1,5 @@
+from pathlib import Path
+import re
 import unittest
 import caracal
 
@@ -59,3 +61,61 @@ class TestCaracal(unittest.TestCase):
             g.calibrate_stereo(k.camera, k.camera, left, right[:-1])
         with self.assertRaises(ValueError):
             g.calibrate(caracal.PINHOLE, 640, 480, left[:2])
+
+    def test_enum_and_status_parity_with_c_header(self):
+        hdr = (Path(__file__).resolve().parents[3] / "include/caracal/caracal.h").read_text()
+
+        def parse_enum(type_name):
+            m = re.search(rf"typedef\s+enum\s*\{{([^}}]*)\}}\s*{type_name}\s*;", hdr)
+            self.assertIsNotNone(m)
+            out, nxt = {}, 0
+            for raw in m.group(1).split(","):
+                tok = raw.strip()
+                if not tok:
+                    continue
+                if "=" in tok:
+                    k, v = map(str.strip, tok.split("="))
+                    nxt = int(v)
+                    out[k] = nxt
+                else:
+                    out[tok] = nxt
+                nxt += 1
+            return out
+
+        self.assertEqual(parse_enum("caracal_status_t"), {
+            "CARACAL_OK": caracal.OK,
+            "CARACAL_INVALID_ARGUMENT": caracal.INVALID_ARGUMENT,
+            "CARACAL_ABI_MISMATCH": caracal.ABI_MISMATCH,
+            "CARACAL_BUFFER_TOO_SMALL": caracal.BUFFER_TOO_SMALL,
+            "CARACAL_UNSUPPORTED_BACKEND": caracal.UNSUPPORTED_BACKEND,
+            "CARACAL_DEGENERATE": caracal.DEGENERATE,
+            "CARACAL_NO_CONVERGENCE": caracal.NO_CONVERGENCE,
+        })
+        self.assertEqual(parse_enum("caracal_backend_t"), {
+            "CARACAL_AUTO": caracal.AUTO,
+            "CARACAL_SCALAR": caracal.SCALAR,
+            "CARACAL_AVX2": caracal.AVX2,
+            "CARACAL_AVX512BW": caracal.AVX512BW,
+            "CARACAL_NEON": caracal.NEON,
+            "CARACAL_WASM_SIMD128": caracal.WASM_SIMD128,
+        })
+        self.assertEqual(parse_enum("caracal_profile_t"), {
+            "CARACAL_FAR": caracal.FAR,
+            "CARACAL_GRID": caracal.GRID,
+            "CARACAL_ARRAY16": caracal.ARRAY16,
+            "CARACAL_M1": caracal.M1,
+            "CARACAL_M3": caracal.M3,
+        })
+        self.assertEqual(parse_enum("caracal_model_t"), {
+            "CARACAL_PINHOLE": caracal.PINHOLE,
+            "CARACAL_BROWN_CONRADY": caracal.BROWN_CONRADY,
+            "CARACAL_KANNALA_BRANDT": caracal.KANNALA_BRANDT,
+        })
+        for st in range(7):
+            self.assertNotEqual(caracal.status_string(st), "unknown status")
+        for be in range(6):
+            self.assertNotEqual(caracal.backend_name(be), "unknown")
+        self.assertTrue(caracal.available(caracal.SCALAR))
+        self.assertFalse(caracal.available(caracal.WASM_SIMD128))
+        self.assertNotEqual(caracal.available_backends() & (1 << caracal.SCALAR), 0)
+        self.assertGreaterEqual(caracal.active_backend(), caracal.SCALAR)

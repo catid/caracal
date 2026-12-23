@@ -1,25 +1,99 @@
 #!/usr/bin/env bash
-# Standard declarations only. wasm-ld receives no sysroot objects or archives.
+# Build freestanding 0-import WebAssembly SIMD128 & Scalar modules for unified CARACAL_1.0.
+# Zero sysroot archives or host imports are linked; cmake/wasm_runtime.c supplies bounded libm/mem primitives.
 set -euo pipefail
+
 cd "$(dirname "$0")/.."
-out=${1:-build/wasm}
-mkdir -p "$out"
-root=${HEADER_ROOT:-/usr}
-cpp=${CXX_HEADERS:-$root/lib/llvm-18/include/wasm32-wasi/c++/v1}
-compile_unit(){
- local unit=$1 opts=-mno-simd128
- [[ $unit == *avx* || $unit == *neon* ]] && return 0
- [[ $unit == *wasm_simd128* ]] && opts=-msimd128
- local target=${unit#src/caracal/}
- clang++-20 --target=wasm32 -D__wasi__ -isystem "$cpp" -isystem "$root/include/wasm32-wasi" \
- -Iinclude -std=c++20 -O3 -ffreestanding -fno-exceptions -fno-rtti -fno-lto -fno-math-errno \
- -fvisibility=hidden -ffunction-sections -fdata-sections -DCARACAL_WASM_SIMD128_ENABLED=1 \
- "$opts" -mno-relaxed-simd -c "$unit" -o "$out/${target//\//_}.o"
+out="${1:-build/wasm}"
+mkdir -p "$out/obj_simd128" "$out/obj_scalar"
+
+CC_BIN="${CC:-}"
+if [[ -z "$CC_BIN" ]]; then
+  for c in clang-20 clang-19 clang-18 clang; do
+    if command -v "$c" >/dev/null 2>&1; then CC_BIN="$c"; break; fi
+  done
+fi
+CXX_BIN="${CXX:-}"
+if [[ -z "$CXX_BIN" ]]; then
+  for c in clang++-20 clang++-19 clang++-18 clang++; do
+    if command -v "$c" >/dev/null 2>&1; then CXX_BIN="$c"; break; fi
+  done
+fi
+LD_BIN="${WASM_LD:-}"
+if [[ -z "$LD_BIN" ]]; then
+  for l in wasm-ld-20 wasm-ld-19 wasm-ld-18 wasm-ld; do
+    if command -v "$l" >/dev/null 2>&1; then LD_BIN="$l"; break; fi
+  done
+fi
+
+SYS_INC=""
+CXX_INC=""
+if [[ -z "${WASI_SYSROOT:-}" && -n "${WASI_SDK_PATH:-}" && -d "${WASI_SDK_PATH}/share/wasi-sysroot" ]]; then
+  WASI_SYSROOT="${WASI_SDK_PATH}/share/wasi-sysroot"
+fi
+if [[ -n "${WASI_SYSROOT:-}" && -d "${WASI_SYSROOT}/include" ]]; then
+  if [[ -d "${WASI_SYSROOT}/include/wasm32-wasi" ]]; then
+    SYS_INC="${WASI_SYSROOT}/include/wasm32-wasi"
+  else
+    SYS_INC="${WASI_SYSROOT}/include"
+  fi
+  for cand in "${WASI_SYSROOT}/include/wasm32-wasi/c++/v1" "${WASI_SYSROOT}/include/c++/v1"; do
+    if [[ -d "$cand" ]]; then CXX_INC="$cand"; break; fi
+  done
+fi
+if [[ -z "$SYS_INC" ]]; then
+  root="${HEADER_ROOT:-/usr}"
+  for cand in "$root/include/wasm32-wasi" "/opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi" "/opt/wasi-sdk/share/wasi-sysroot/include" "/usr/share/wasi-sysroot/include/wasm32-wasi" "/usr/share/wasi-sysroot/include"; do
+    if [[ -d "$cand" ]]; then SYS_INC="$cand"; break; fi
+  done
+  for cand in "${CXX_HEADERS:-}" "$root/lib/llvm-20/include/wasm32-wasi/c++/v1" "$root/lib/llvm-19/include/wasm32-wasi/c++/v1" "$root/lib/llvm-18/include/wasm32-wasi/c++/v1" "/opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/c++/v1" "/opt/wasi-sdk/share/wasi-sysroot/include/c++/v1" "/usr/share/wasi-sysroot/include/c++/v1"; do
+    if [[ -n "$cand" && -d "$cand" ]]; then CXX_INC="$cand"; break; fi
+  done
+fi
+if [[ -z "$SYS_INC" || -z "$CXX_INC" ]]; then
+  echo "ERROR: wasm32 C/C++ headers not found; install wasi-libc + libc++-dev-wasm32 or set WASI_SYSROOT." >&2
+  exit 1
+fi
+
+RES_ARGS=()
+if [[ -n "${WASM_CLANG_RESOURCE_DIR:-}" ]]; then
+  RES_ARGS+=("-resource-dir=${WASM_CLANG_RESOURCE_DIR}")
+fi
+
+compile_variant() {
+  local mode="$1" objdir="$2"
+  rm -f "$objdir"/*.o
+  for unit in src/caracal/*.cpp src/caracal/nested/*.cpp; do
+    [[ "$unit" == *avx* || "$unit" == *neon* ]] && continue
+    local opts="-mno-simd128" defs=()
+    if [[ "$mode" == "simd128" ]]; then
+      defs+=("-DCARACAL_WASM_SIMD128_ENABLED=1")
+      [[ "$unit" == *wasm_simd128* ]] && opts="-msimd128"
+    else
+      [[ "$unit" == *wasm_simd128* ]] && continue
+    fi
+    local target="${unit#src/caracal/}"
+    "$CXX_BIN" --target=wasm32 ${RES_ARGS[@]+"${RES_ARGS[@]}"} -D__wasi__ \
+      -isystem "$CXX_INC" -isystem "$SYS_INC" -Iinclude \
+      -std=c++20 -O3 -ffreestanding -fno-exceptions -fno-rtti -fno-lto -fno-math-errno \
+      -fvisibility=hidden -ffunction-sections -fdata-sections \
+      ${defs[@]+"${defs[@]}"} "$opts" -mno-relaxed-simd -c "$unit" -o "$objdir/${target//\//_}.o" &
+    while (( $(jobs -r | wc -l) >= 8 )); do wait -n; done
+  done
+  wait
+  "$CC_BIN" --target=wasm32 ${RES_ARGS[@]+"${RES_ARGS[@]}"} -ffreestanding -fno-math-errno -fno-lto -O3 \
+    -mno-simd128 -c cmake/wasm_runtime.c -o "$objdir/runtime.o"
 }
-export -f compile_unit
-export out root cpp
-printf '%s\n' src/caracal/*.cpp src/caracal/nested/*.cpp | xargs -P8 -n1 bash -ec 'compile_unit "$1"' _
-clang-20 --target=wasm32 -ffreestanding -fno-math-errno -fno-lto -O3 -c cmake/wasm_runtime.c -o "$out/runtime.o"
-mapfile -t exports < <(sed 's/^_/--export=/' src/caracal.exports)
-wasm-ld-20 --no-entry --strip-all --gc-sections --stack-first -z stack-size=262144 --export=__heap_base --export-memory "${exports[@]}" "$out"/*.o -o "$out/caracal.wasm"
-python3 -B tests/audit_caracal.py --wasm-build-dir "$out" --wasm-module "$out/caracal.wasm" --expect-simd128
+
+compile_variant simd128 "$out/obj_simd128"
+compile_variant scalar  "$out/obj_scalar"
+
+mapfile -t exports < <(sed s/^_/--export=/ src/caracal.exports)
+"$LD_BIN" --no-entry --strip-all --gc-sections --stack-first -z stack-size=262144 \
+  --export=__heap_base --export-memory ${exports[@]+"${exports[@]}"} "$out/obj_simd128"/*.o -o "$out/caracal_simd128.wasm"
+cp -f "$out/caracal_simd128.wasm" "$out/caracal.wasm"
+"$LD_BIN" --no-entry --strip-all --gc-sections --stack-first -z stack-size=262144 \
+  --export=__heap_base --export-memory ${exports[@]+"${exports[@]}"} "$out/obj_scalar"/*.o -o "$out/caracal_scalar.wasm"
+
+python3 -B tests/audit_caracal.py --wasm-build-dir "$out/obj_simd128" --wasm-module "$out/caracal_simd128.wasm" --expect-simd128
+python3 -B tests/audit_caracal.py --wasm-build-dir "$out/obj_scalar"  --wasm-module "$out/caracal_scalar.wasm"  --forbid-simd128

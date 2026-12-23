@@ -4,6 +4,8 @@ import ctypes.util
 import os
 import threading
 
+OK, INVALID_ARGUMENT, ABI_MISMATCH, BUFFER_TOO_SMALL, UNSUPPORTED_BACKEND, DEGENERATE, NO_CONVERGENCE = range(7)
+AUTO, SCALAR, AVX2, AVX512BW, NEON, WASM_SIMD128 = range(6)
 FAR, GRID, ARRAY16, M1, M3 = range(5)
 PINHOLE, BROWN_CONRADY, KANNALA_BRANDT = range(3)
 MIRRORED, INVERTED, POSE, REFINE, MULTIPLE, UNDISTORT, FAST = (1 << i for i in range(7))
@@ -71,6 +73,32 @@ _extract = _fn("extract_points", I, P, _Workspace, P, I, I, I, P, P, I, P)
 _message = _fn("status_string", C.c_char_p, I)
 _render_init = _fn("render_options_init", None, P)
 _render = _fn("render_gray", I, P, P, I, S)
+
+
+_avail_mask = _fn("available_backends", U)
+_active_be = _fn("active_backend", I, I)
+_be_name = _fn("backend_name", C.c_char_p, I)
+_avail = _fn("available", I, I)
+
+
+def status_string(status):
+    return _message(int(status)).decode()
+
+
+def backend_name(backend):
+    return _be_name(int(backend)).decode()
+
+
+def available_backends():
+    return int(_avail_mask())
+
+
+def active_backend(requested=AUTO):
+    return int(_active_be(int(requested)))
+
+
+def available(backend):
+    return bool(_avail(int(backend)))
 
 
 def _check(status):

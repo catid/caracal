@@ -36,35 +36,50 @@ bool admit(const int8_t *y, cms_score a) {
   }
   return m - log2(tail) - log2(58624.) - 9 >= 12;
 }
-void pose(const cms_config &c, Hit hit, cms_detection &out) {
-  out = {};
-  out.id = hit.id;
-  out.band = hit.band;
-  out.mirrored = (hit.g >> 2) & 1;
-  out.inverted = hit.g >> 3;
-  out.confidence = hit.quality;
+bool pose(const cms_config &c, Hit hit, cms_detection &out) {
+  cms_detection cand{};
+  cand.id = hit.id;
+  cand.band = hit.band;
+  cand.mirrored = (hit.g >> 2) & 1;
+  cand.inverted = hit.g >> 3;
+  cand.confidence = hit.quality;
   auto a = hit.h.a, o = hit.h.o, b = hit.h.b();
   for (int j = 0; j < (hit.g & 3); j++) {
     auto tmp = a;
     a = b;
     b = tmp * (-1);
   }
-  if (out.mirrored)
+  if (cand.mirrored)
     a = a * (-1);
-  double norm = a.len(), z = c.side_m * sqrt(c.fx * c.fy) / max(norm, b.len());
-  out.translation[0] = (o.x - c.cx) * z / c.fx;
-  out.translation[1] = (o.y - c.cy) * z / c.fy;
-  out.translation[2] = z;
-  out.rotation[0] = a.x / norm;
-  out.rotation[3] = a.y / norm;
-  out.rotation[1] = -a.y / norm * (out.mirrored ? -1 : 1);
-  out.rotation[4] = a.x / norm * (out.mirrored ? -1 : 1);
-  out.rotation[8] = out.mirrored ? -1 : 1;
+  P an{a.x / c.fx, a.y / c.fy}, bn{b.x / c.fx, b.y / c.fy};
+  double la = hypot(an.x, an.y), lb = hypot(bn.x, bn.y);
+  if (!(isfinite(la) && isfinite(lb) && la > 0 && lb > 0))
+    return false;
+  double z = c.side_m / max(la, lb);
+  double tx = ((o.x - c.cx) / c.fx) * z;
+  double ty = ((o.y - c.cy) / c.fy) * z;
+  if (!(isfinite(tx) && isfinite(ty) && isfinite(z) && z > 0))
+    return false;
+  cand.translation[0] = tx;
+  cand.translation[1] = ty;
+  cand.translation[2] = z;
+  double ux = an.x / la, uy = an.y / la;
+  if (!(isfinite(ux) && isfinite(uy)))
+    return false;
+  cand.rotation[0] = ux;
+  cand.rotation[3] = uy;
+  cand.rotation[1] = -uy * (cand.mirrored ? -1 : 1);
+  cand.rotation[4] = ux * (cand.mirrored ? -1 : 1);
+  cand.rotation[8] = cand.mirrored ? -1 : 1;
   for (int j = 0; j < 4; j++) {
     auto p = o + a * ((j == 1 || j == 2) ? .5 : -.5) + b * (j >= 2 ? .5 : -.5);
-    out.corners[2 * j] = p.x;
-    out.corners[2 * j + 1] = p.y;
+    if (!isfinite(p.x) || !isfinite(p.y))
+      return false;
+    cand.corners[2 * j] = p.x;
+    cand.corners[2 * j + 1] = p.y;
   }
+  out = cand;
+  return true;
 }
 static void reduce(Image src, uint8_t *dst) {
 #if defined(CARACAL_WASM_SIMD128_ENABLED)
@@ -109,8 +124,12 @@ int cms_detect(const cms_config *c, void *mem, size_t bytes,
   using namespace ms;
   size_t need = cms_workspace_size(w, h);
   if (!c || !mem || !gray || !out || !need || bytes < need || stride < w ||
+      uint64_t(stride) * uint64_t(h) > uint64_t(PTRDIFF_MAX) ||
       !valid(c->print) ||
-      !(c->fx > 0 && c->fy > 0 && c->gamma >= 0 && c->gamma <= 5))
+      !(isfinite(c->fx) && isfinite(c->fy) && isfinite(c->cx) &&
+        isfinite(c->cy) && isfinite(c->gamma) && isfinite(c->side_m) &&
+        c->fx > 0 && c->fy > 0 && c->side_m > 0 && c->gamma >= 0 &&
+        c->gamma <= 5))
     return -1;
   uint8_t *buf = static_cast<uint8_t *>(mem);
   Pyramid p;
@@ -179,7 +198,8 @@ int cms_detect(const cms_config *c, void *mem, size_t bytes,
       }
     }
   }
-  pose(*c, hit, *out);
+  if (!pose(*c, hit, *out))
+    return 0;
   quadfit::meshPose(p, *c, hit, *out);
   return 1;
 }

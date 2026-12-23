@@ -241,7 +241,7 @@ int bases(Image im, Grid *grids, P o, double corner, bool affine) {
         }
       }
     if (corner == .083) {
-      grids[count++] = high < 0 ? g.quarter() : g;
+      grids[count++] = high < 0 ? h.quarter() : h;
       continue;
     }
     if (abs(high) < 26)
@@ -377,11 +377,15 @@ bool sample(const Pyramid &py, Grid h, Read &z) {
 struct Candidate {
   int score = -100000, x = 0, y = 0, g = 0;
 };
+inline int divFloorQ(int num, int q) {
+  return num >= 0 ? (num / q) : -((-num + q - 1) / q);
+}
+
 Hit joint(const PatternView &pat, Grid h, Read *z, int count, cms_print d,
-          [[maybe_unused]] uint8_t *scratch = nullptr) {
+          uint8_t *scratch) {
   bool flex = d.design == CMS_M3;
   const int n = pat.n, q = 8;
-  if (count < (flex ? 9 : 16))
+  if (!scratch || count < (flex ? 9 : 16))
     return {};
   sort(z, z + count,
        [](auto &a, auto &b) { return a.reliability > b.reliability; });
@@ -400,18 +404,39 @@ Hit joint(const PatternView &pat, Grid h, Read *z, int count, cms_print d,
     if (strong * (flex ? 2 : 3) < count || strong < 7)
       return {};
   }
-  // Per-cell pip maxima and suffix bounds for exact additive upper-bound
-  // certification: T(a, id) = q * R(a) + t[id] <= q * (R(a) + sum_{c in V(a)}
-  // pmax[c]).
-  int pmax[36]{}, smax[36]{}, rem_ub[37]{};
+  // Per-cell pip maxima, sync bounds (accounting for -10 out-of-bounds score),
+  // and suffix bounds for exact additive upper-bound certification:
+  //   T(a, id) = q * R(a) + t[id] <= q * (R(a) + sum_{c in V(a)} pmax[c]).
+  int pmax[36]{}, smax[36]{}, sync_ub[36]{}, rem_ub[37]{};
   int sum_pmax = 0;
   for (int i = 0; i < count; ++i) {
     pmax[i] = *max_element(z[i].p, z[i].p + q);
     smax[i] = z[i].s[z[i].hard];
+    sync_ub[i] = max(-10, smax[i]);
     sum_pmax += pmax[i];
   }
   for (int i = count - 1; i >= 0; --i)
-    rem_ub[i] = rem_ub[i + 1] + smax[i] + pmax[i];
+    rem_ub[i] = rem_ub[i + 1] + sync_ub[i] + max(0, pmax[i]);
+
+  // Exact O(1) upper bound on the sync score of ANY registration with < 3
+  // hard-symbol matches in the 6-cell prefix {0..5}: at most 2 cells in {0..5}
+  // can achieve sync_ub[i], while the other >= 4 achieve at most miss_ub[i].
+  int lt3_base = 0, top_d0 = 0, top_d1 = 0;
+  for (int i = 0; i < 6; ++i) {
+    const int miss_ub = max(-10, smax[i] - max(0, z[i].reliability));
+    const int delta = sync_ub[i] - miss_ub;
+    lt3_base += miss_ub;
+    if (delta > top_d0) {
+      top_d1 = top_d0;
+      top_d0 = delta;
+    } else if (delta > top_d1) {
+      top_d1 = delta;
+    }
+  }
+  int lt3_tail = 0;
+  for (int i = 6; i < count; ++i)
+    lt3_tail += sync_ub[i];
+  const int lt3_max_s = lt3_base + top_d0 + top_d1 + lt3_tail;
 
   // Enforce strict 2D (x + r.x in [0, n), y + r.y in [0, n)) bounds in the
   // 6-cell prefix filter so flattened 1D offsets never wrap across a row
@@ -426,7 +451,7 @@ Hit joint(const PatternView &pat, Grid h, Read *z, int count, cms_print d,
     return matches;
   };
 
-  int unranked_best_s = -100000;
+  int unranked_best_s = lt3_max_s;
 #if defined(CARACAL_WASM_SIMD128_ENABLED)
   {
     const int off6[6] = {z[0].x + n * z[0].y, z[1].x + n * z[1].y,
@@ -499,29 +524,43 @@ Hit joint(const PatternView &pat, Grid h, Read *z, int count, cms_print d,
   int top = -100000, next = top, bx = 0, by = 0;
   Hit best{};
   auto fw = kernel(d.backend);
+  // Reuse workspace scratch (64-byte aligned) for the 4096-lane FWHT buffer
+  // so joint() stays < 3 KiB of stack across x86-64, ARM64, and WASM.
+  auto *fw_buf =
+      reinterpret_cast<int16_t *>((uintptr_t(scratch) + 63u) & ~uintptr_t(63u));
   auto evalReg = [&](int sc, int x, int y, int g) {
-    alignas(64) int16_t t[4096]{};
+    std::fill_n(fw_buf, 4096, int16_t(0));
+    const int *perm_g = pat.perm[g];
     for (int i = 0; i < count; i++) {
       auto &r = z[i];
       auto [u, v] = act(x + r.x, y + r.y, n, inverse(g));
       if (unsigned(u) >= unsigned(n) || unsigned(v) >= unsigned(n))
         continue;
-      int col[8]{};
-      for (int j = 1; j < q; j++)
-        col[j] = col[j & (j - 1)] ^ column(n, u, v, countr_zero(unsigned(j)));
-      // Walsh expansion of the 4/8 one-pip templates, accumulating all
-      // characters, including the interaction terms.
-      for (int j = 0; j < q; j++) {
-        int v0 = 0;
-        for (int l = 0; l < q; l++)
-          v0 += ((popcount(unsigned((l ^ bias(n, u, v)) & j)) & 1) ? -1 : 1) *
-                r.p[pat.perm[g][l]];
-        t[col[j]] += v0;
-      }
+      const int b = bias(n, u, v);
+      // Fast 3-stage 8-point Walsh-Hadamard expansion of the biased 8-pip
+      // scores (24 adds vs 64 popcount+mul iterations, bit-identical).
+      const int p0 = r.p[perm_g[0 ^ b]], p1 = r.p[perm_g[1 ^ b]],
+                p2 = r.p[perm_g[2 ^ b]], p3 = r.p[perm_g[3 ^ b]],
+                p4 = r.p[perm_g[4 ^ b]], p5 = r.p[perm_g[5 ^ b]],
+                p6 = r.p[perm_g[6 ^ b]], p7 = r.p[perm_g[7 ^ b]];
+      const int a0 = p0 + p1, a1 = p0 - p1, a2 = p2 + p3, a3 = p2 - p3,
+                a4 = p4 + p5, a5 = p4 - p5, a6 = p6 + p7, a7 = p6 - p7;
+      const int b0 = a0 + a2, b2 = a0 - a2, b1 = a1 + a3, b3 = a1 - a3,
+                b4 = a4 + a6, b6 = a4 - a6, b5 = a5 + a7, b7 = a5 - a7;
+      const int c0 = column(n, u, v, 0), c1 = column(n, u, v, 1),
+                c2 = column(n, u, v, 2);
+      fw_buf[0] = int16_t(fw_buf[0] + b0 + b4);
+      fw_buf[c0] = int16_t(fw_buf[c0] + b1 + b5);
+      fw_buf[c1] = int16_t(fw_buf[c1] + b2 + b6);
+      fw_buf[c0 ^ c1] = int16_t(fw_buf[c0 ^ c1] + b3 + b7);
+      fw_buf[c2] = int16_t(fw_buf[c2] + b0 - b4);
+      fw_buf[c0 ^ c2] = int16_t(fw_buf[c0 ^ c2] + b1 - b5);
+      fw_buf[c1 ^ c2] = int16_t(fw_buf[c1 ^ c2] + b2 - b6);
+      fw_buf[c0 ^ c1 ^ c2] = int16_t(fw_buf[c0 ^ c1 ^ c2] + b3 - b7);
     }
-    fw(t, 4096);
+    fw(fw_buf, 4096);
     for (int i = 0; i < ids; i++) {
-      int s = sc * q + t[i];
+      int s = sc * q + fw_buf[i];
       if (s > top) {
         next = top;
         top = s;
@@ -537,29 +576,66 @@ Hit joint(const PatternView &pat, Grid h, Read *z, int count, cms_print d,
 
   int n_ranked = 0;
   for (auto [sc, x, y, g] : rank) {
-    if (sc < 0)
+    if (sc <= -100000)
       break;
     ++n_ranked;
     evalReg(sc, x, y, g);
   }
 
-  // Exact additive upper-bound fallback: if the 6-sync shortlist failed to
-  // produce a qualifying lock (e.g. corrupted leading sync symbols with strong
-  // payload pips) or if an unranked registration's additive upper bound can
-  // still affect (top, next), evaluate the highest-bound residual
-  // registrations.
+  // Exact two-phase additive upper-bound branch-and-bound:
+  //   - A candidate can either lift `top` (>= min_top, > top) or lift `next`
+  //     into the margin failure zone `next > top - min_margin`. Thus any
+  //     registration with `ub <= prune_thresh` where
+  //       prune_thresh = (top >= min_top) ? max(next, top - min_margin)
+  //                                       : (min_top - min_margin)
+  //     is provably unable to change the accepted winner or margin verdict.
+  //   - Phase 1 collects the top-32 highest-bound unranked registrations so
+  //     best-first evaluation tightens (top, next) immediately, while tracking
+  //     `max_evicted_ub` across any overflow beyond 32.
+  //   - Phase 2 runs ONLY if `max_evicted_ub > prune_thresh` after Phase 1,
+  //     evaluating every remaining unpruned registration with live tightening
+  //     so > 32 (or > 10,000) tied-bound candidates never drop a true winner.
   const int min_top = int(ceil((count < 18 ? .92 : .80) * total * q));
   const int min_margin = max(5 * q, int(total * q * .024));
+  auto curPruneThresh = [&]() {
+    return (top >= min_top) ? max(next, top - min_margin)
+                            : (min_top - min_margin);
+  };
   const bool fast_ok = (top >= min_top && (top - next) >= min_margin);
   if (!fast_ok ||
-      (unranked_best_s > -90000 && q * (unranked_best_s + sum_pmax) > next)) {
+      q * (unranked_best_s + sum_pmax) > curPruneThresh()) {
     struct UbCand {
-      int ub = -100000, sc = -100000, x = 0, y = 0, g = 0;
+      int ub = -200000000, sc = -100000, x = 0, y = 0, g = 0;
     };
-    constexpr int kMaxExtra = 24;
+    constexpr int kMaxExtra = 32;
     UbCand extra[kMaxExtra];
-    const int base_req_raw =
-        (top >= min_top) ? (next / q) : ((min_top - 1) / q);
+    int n_extra = 0;
+    int max_evicted_ub = -200000000;
+    const int p1_thresh = curPruneThresh();
+    const int p1_req_raw = divFloorQ(p1_thresh, q);
+
+    auto scoreSyncAndUb = [&](const uint8_t *t, int x, int y, int req_raw,
+                              int &out_sc, int &out_ub_raw) -> bool {
+      const int a = x + n * y;
+      int sc = 0, ub_raw = 0;
+      for (int i = 0; i < count; ++i) {
+        const auto &r = z[i];
+        if (unsigned(x + r.x) < unsigned(n) &&
+            unsigned(y + r.y) < unsigned(n)) {
+          const int sv = r.s[t[a + r.x + n * r.y]];
+          sc += sv;
+          ub_raw += sv + pmax[i];
+        } else {
+          sc -= 10;
+          ub_raw -= 10;
+        }
+        if ((i == 5 || i == 11) && ub_raw + rem_ub[i + 1] <= req_raw)
+          return false;
+      }
+      out_sc = sc;
+      out_ub_raw = ub_raw;
+      return true;
+    };
 
     for (int g = 0; g < 8; ++g) {
       const uint8_t *t = pat.rows[g];
@@ -573,33 +649,21 @@ Hit joint(const PatternView &pat, Grid h, Read *z, int count, cms_print d,
             }
           if (already)
             continue;
-          const int req_raw = max(base_req_raw, extra[kMaxExtra - 1].ub / q);
-          const int a = x + n * y;
           int sc = 0, ub_raw = 0;
-          bool pruned = false;
-          for (int i = 0; i < count; ++i) {
-            const auto &r = z[i];
-            if (unsigned(x + r.x) < unsigned(n) &&
-                unsigned(y + r.y) < unsigned(n)) {
-              const int sv = r.s[t[a + r.x + n * r.y]];
-              sc += sv;
-              ub_raw += sv + pmax[i];
-            } else {
-              sc -= 10;
-              ub_raw -= 10;
-            }
-            if ((i == 5 || i == 11) && ub_raw + rem_ub[i + 1] <= req_raw) {
-              pruned = true;
-              break;
-            }
-          }
-          if (pruned || sc < 0)
+          if (!scoreSyncAndUb(t, x, y, p1_req_raw, sc, ub_raw))
             continue;
           const int ub = q * ub_raw;
-          if (ub <= ((top >= min_top) ? next : (min_top - 1)) ||
-              ub <= extra[kMaxExtra - 1].ub)
+          if (ub <= p1_thresh)
             continue;
-          int j = kMaxExtra - 1;
+          if (n_extra == kMaxExtra && ub <= extra[kMaxExtra - 1].ub) {
+            max_evicted_ub = max(max_evicted_ub, ub);
+            continue;
+          }
+          if (n_extra == kMaxExtra)
+            max_evicted_ub = max(max_evicted_ub, extra[kMaxExtra - 1].ub);
+          else
+            ++n_extra;
+          int j = n_extra - 1;
           while (j > 0 && extra[j - 1].ub < ub) {
             extra[j] = extra[j - 1];
             --j;
@@ -608,12 +672,40 @@ Hit joint(const PatternView &pat, Grid h, Read *z, int count, cms_print d,
         }
       }
     }
-    for (int k = 0; k < kMaxExtra; ++k) {
-      if (extra[k].sc < 0)
-        break;
-      if (top >= min_top && extra[k].ub <= next && extra[k].ub < top)
+    int eval_extra = 0;
+    for (int k = 0; k < n_extra; ++k) {
+      if (extra[k].ub <= curPruneThresh())
         break;
       evalReg(extra[k].sc, extra[k].x, extra[k].y, extra[k].g);
+      ++eval_extra;
+    }
+    if (max_evicted_ub > curPruneThresh()) {
+      for (int g = 0; g < 8; ++g) {
+        const uint8_t *t = pat.rows[g];
+        for (int y = 0; y < n; ++y) {
+          for (int x = 0; x < n; ++x) {
+            bool already = false;
+            for (int k = 0; k < n_ranked; ++k)
+              if (rank[k].g == g && rank[k].x == x && rank[k].y == y) {
+                already = true;
+                break;
+              }
+            for (int k = 0; !already && k < eval_extra; ++k)
+              if (extra[k].g == g && extra[k].x == x && extra[k].y == y)
+                already = true;
+            if (already)
+              continue;
+            const int p2_thresh = curPruneThresh();
+            const int p2_req_raw = divFloorQ(p2_thresh, q);
+            int sc = 0, ub_raw = 0;
+            if (!scoreSyncAndUb(t, x, y, p2_req_raw, sc, ub_raw))
+              continue;
+            if (q * ub_raw <= p2_thresh)
+              continue;
+            evalReg(sc, x, y, g);
+          }
+        }
+      }
     }
   }
   best.quality = double(top) / (total * q);
@@ -773,7 +865,7 @@ Hit mesh(const Pyramid &p, cms_print d, void *scratch) {
 }
 
 #if !defined(__wasm__)
-bool verifyMsRowWrapAndAdditiveBound() {
+bool verifyMsRowWrapAndAdditiveBound(uint8_t *scratch) {
   // 1. Cross-row 1D wraparound rejection check (n = 88, M1):
   // Construct 16 cells placed near the right print edge x0 = 85, y0 = 4 where
   // z[3..5] have r.x in {3, 4, 5} (so x0 + r.x >= 88 wraps into row y0 + 1 in
@@ -816,7 +908,7 @@ bool verifyMsRowWrapAndAdditiveBound() {
         z[i].p[l] = (l == (i & 3)) ? 12 : -4;
     }
     Grid g{{100.0, 100.0}, {12.0, 0.0}, {}};
-    Hit h = joint(pat, g, z, 16, cms_print{CMS_M1, 80});
+    Hit h = joint(pat, g, z, 16, cms_print{CMS_M1, 80}, scratch);
     if (h.id >= 0)
       return false;
   }
@@ -859,9 +951,187 @@ bool verifyMsRowWrapAndAdditiveBound() {
       }
     }
     Grid g{{200.0, 200.0}, {16.0, 0.0}, {}};
-    Hit h = joint(pat, g, z, 25, pr);
+    Hit h = joint(pat, g, z, 25, pr, scratch);
     if (h.id != true_id || (h.g & 7) != tg)
       return false;
+  }
+
+  // 3. >24 (>5,000) tied/higher-bound shortlist witness (TB-C02 / C-01):
+  // Corrupt the 4 leading high-reliability cells z[0..3] so true registration
+  // (tx = 50, ty = 50, tg = 5, id = 1337) has < 3 prefix matches AND give
+  // z[0..3] higher sync reward (+12) on non-true symbol 0 so thousands of
+  // earlier registrations in g = 0..4 exceed true_ub before (50, 50, 5).
+  for (cms_design des : {CMS_M1, CMS_M3}) {
+    const int n = (des == CMS_M1) ? 88 : 66;
+    const int true_id = 1337, tx = 48, ty = 48, tg = 5;
+    const cms_print pr{des, des == CMS_M1 ? 80 : 0};
+    const auto pat = pattern(n);
+    const uint8_t *t = pat.rows[tg];
+    Read z[25]{};
+    int idx = 0;
+    for (int dy = 0; dy < 5; ++dy) {
+      for (int dx = 0; dx < 5; ++dx) {
+        Read &r = z[idx];
+        r.x = dx;
+        r.y = dy;
+        const int sx = tx + dx, sy = ty + dy;
+        const auto [u, v] = act(sx, sy, n, inverse(tg));
+        const int true_sync = t[sx + n * sy];
+        const int true_pip_local = payload(n, true_id, u, v);
+        const int obs_pip = pat.perm[tg][true_pip_local];
+        r.fill = base(pr, true_id, u, v) ^ ((tg ^ (tg >> 2)) & 1);
+        if (idx < 4) {
+          const int decoy_sym = (true_sync + 1) & 7;
+          for (int s = 0; s < 8; ++s)
+            r.s[s] = (s == decoy_sym) ? 8 : 0;
+          r.hard = decoy_sym;
+          r.reliability = 8;
+        } else {
+          for (int s = 0; s < 8; ++s)
+            r.s[s] = (s == 0) ? 3 : 0;
+          r.hard = 0;
+          r.reliability = 3;
+        }
+        r.gap = 25;
+        for (int l = 0; l < 8; ++l)
+          r.p[l] = (l == obs_pip) ? 25 : 0;
+        ++idx;
+      }
+    }
+    Grid g{{200.0, 200.0}, {16.0, 0.0}, {}};
+    Hit h = joint(pat, g, z, 25, pr, scratch);
+    if (h.id != true_id || (h.g & 7) != tg)
+      return false;
+  }
+
+  // 4. Negative sync score (sc < 0) rescue witness (TB-C02d):
+  // Corrupt 5 leading sync cells with -4 on true_sync (so sc < 0 at true
+  // registration) while payload pips carry +25 per cell.
+  {
+    const int n = 66, true_id = 421, tx = 20, ty = 20, tg = 2;
+    const cms_print pr{CMS_M3, 0};
+    const auto pat = pattern(n);
+    const uint8_t *t = pat.rows[tg];
+    Read z[25]{};
+    int idx = 0;
+    for (int dy = 0; dy < 5; ++dy) {
+      for (int dx = 0; dx < 5; ++dx) {
+        Read &r = z[idx];
+        r.x = dx;
+        r.y = dy;
+        const int sx = tx + dx, sy = ty + dy;
+        const auto [u, v] = act(sx, sy, n, inverse(tg));
+        const int true_sync = t[sx + n * sy];
+        const int true_pip_local = payload(n, true_id, u, v);
+        const int obs_pip = pat.perm[tg][true_pip_local];
+        r.fill = base(pr, true_id, u, v) ^ ((tg ^ (tg >> 2)) & 1);
+        if (idx < 6) {
+          const int bad_sym = (true_sync + 1) & 7;
+          for (int s = 0; s < 8; ++s)
+            r.s[s] = (s == bad_sym) ? 4 : -4;
+          r.hard = bad_sym;
+          r.reliability = 8;
+        } else {
+          for (int s = 0; s < 8; ++s)
+            r.s[s] = (s == true_sync) ? 1 : -1;
+          r.hard = true_sync;
+          r.reliability = 2;
+        }
+        if (idx >= 6 && idx < 20) {
+          r.s[true_sync] = 2;
+          r.reliability = 3;
+        }
+        // Shift z[0..5] down to sc = 6 * (-10) + 14 * 2 + 5 * 1 = -27 < 0:
+        if (idx < 6) {
+          for (int s = 0; s < 8; ++s)
+            r.s[s] = (s == ((true_sync + 1) & 7)) ? 3 : -7;
+          r.reliability = 10;
+        }
+        r.gap = 28;
+        for (int l = 0; l < 8; ++l)
+          r.p[l] = (l == obs_pip) ? 25 : -3;
+        ++idx;
+      }
+    }
+    Grid g{{200.0, 200.0}, {16.0, 0.0}, {}};
+    Hit h = joint(pat, g, z, 25, pr, scratch);
+    if (h.id != true_id || (h.g & 7) != tg)
+      return false;
+  }
+
+  // 5. Residual margin-violation runner-up retention witness (C2-14):
+  // 16 observations (q = 8, total = 608, min_top = 4475, min_margin = 116):
+  // both candidate A (tx = 10, ty = 10, g = 0, id = 195) and rival B
+  // (tx = 34, ty = 34, g = 1, id = 777) have 0 prefix matches so initial
+  // top < min_top. Candidate A scores exact 4480 (>= min_top) while rival B
+  // scores exact 4472 (<= min_top - 1 = 4474, > min_top - min_margin = 4359).
+  // Joint MUST retain B and reject A for insufficient margin (4480 - 4472 = 8 < 116),
+  // yet accept A when rival B's support is suppressed.
+  {
+    const int n = 66, idA = 195, idB = 777;
+    const int txA = 10, tyA = 10, tgA = 0;
+    const int txB = 34, tyB = 34, tgB = 1;
+    const cms_print pr{CMS_M3, 0};
+    const auto pat = pattern(n);
+    const uint8_t *tA = pat.rows[tgA], *tB = pat.rows[tgB];
+    int diff_idx = -1;
+    for (int i = 0; i < 16; ++i) {
+      int dx = i & 3, dy = i >> 2;
+      if (tA[(txA + dx) + n * (tyA + dy)] != tB[(txB + dx) + n * (tyB + dy)]) {
+        diff_idx = i;
+        break;
+      }
+    }
+    if (diff_idx < 0)
+      return false;
+
+    auto buildCase = [&](bool enable_rival, Read (&z)[16]) {
+      for (int i = 0; i < 16; ++i) {
+        int dx = i & 3, dy = i >> 2;
+        Read &r = z[i];
+        r = {};
+        r.x = dx;
+        r.y = dy;
+        const int symA = tA[(txA + dx) + n * (tyA + dy)];
+        const int symB = tB[(txB + dx) + n * (tyB + dy)];
+        int decoy = 0;
+        while (decoy == symA || decoy == symB)
+          ++decoy;
+        for (int s = 0; s < 8; ++s)
+          r.s[s] = -10;
+        r.s[decoy] = 5;
+        r.hard = decoy;
+        r.s[symA] = 2;
+        if (enable_rival) {
+          if (symB != symA)
+            r.s[symB] = (i == diff_idx) ? 1 : 2;
+        }
+        r.reliability = 3; // smax - miss_ub = 5 - 2 = 3 >= 3 (passes strong >= 7)
+        r.gap = 40;
+        const auto [uA, vA] = act(txA + dx, tyA + dy, n, inverse(tgA));
+        const auto [uB, vB] = act(txB + dx, tyB + dy, n, inverse(tgB));
+        r.fill = base(pr, idA, uA, vA);
+        const int pipA = pat.perm[tgA][payload(n, idA, uA, vA)];
+        const int pipB = pat.perm[tgB][payload(n, idB, uB, vB)];
+        for (int l = 0; l < 8; ++l)
+          r.p[l] = -20;
+        r.p[pipA] = 33;
+        if (enable_rival)
+          r.p[pipB] = 33;
+      }
+    };
+
+    Grid g{{120.0, 120.0}, {16.0, 0.0}, {}};
+    Read z_with_b[16], z_only_a[16];
+    buildCase(true, z_with_b);
+    Hit h_with_b = joint(pat, g, z_with_b, 16, pr, scratch);
+    if (h_with_b.id >= 0)
+      return false; // Must reject A due to rival B (4480 - 4472 = 8 < 116)!
+
+    buildCase(false, z_only_a);
+    Hit h_only_a = joint(pat, g, z_only_a, 16, pr, scratch);
+    if (h_only_a.id != idA || (h_only_a.g & 7) != tgA)
+      return false; // Without rival B, A (4480 >= min_top = 4475) wins cleanly!
   }
   return true;
 }

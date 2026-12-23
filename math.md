@@ -144,3 +144,7 @@ A X=X B,\quad A=F_i^{-1}F_j,\quad B=C_i C_j^{-1}.
 ```
 
 Park–Martin aligns rotation log vectors across motions. With this rotation, solve $`(R_A-I)t_X=R_X t_B-t_A`$ and refine both parts against the relative-motion residual. Motion around just one axis leaves a translation direction unconstrained.
+
+## Further reading and formal proofs
+
+The [five-chapter mathematical reference](math_details.md) derives the codebook distance bounds, window thresholds, spectral pruning rules and lens Jacobians in full detail. Thirteen core discrete and integer bounds are machine-checked in Zero-Mathlib Lean 4 under [proofs/caracal_bounds](proofs/caracal_bounds/README.md).

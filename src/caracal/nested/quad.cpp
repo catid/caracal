@@ -408,23 +408,27 @@ bool detect(const Pyramid &p, const cms_config &cfg, void *scratch,
         errors += y[i] && ((word >> i) & 1) != unsigned(y[i] < 0);
       if (errors > 5)
         return false;
-      out = {};
-      out.confidence = r.best / sqrt(64 * sq);
-      out.id = r.state / 16;
-      out.band = 1;
-      out.mirrored = (r.state >> 2) & 1;
+      cms_detection cand{};
+      cand.confidence = r.best / sqrt(64 * sq);
+      cand.id = r.state / 16;
+      cand.band = 1;
+      cand.mirrored = (r.state >> 2) & 1;
       for (int j = 0; j < (r.state & 3); j++)
         h = h.turn();
-      if (out.mirrored) {
+      if (cand.mirrored) {
         h.a = -h.a;
         h.d = -h.d;
         h.g = -h.g;
       }
       double size = coarseSide(cfg.print);
+      if (!(1.0 - 0.5 * size * (abs(h.g) + abs(h.h)) > 1e-8))
+        return false;
       auto corners = h.corners(size * .5);
       for (int i = 0; i < 4; i++) {
-        out.corners[i * 2] = (corners[i].x + x0 + .5) * scale - .5;
-        out.corners[i * 2 + 1] = (corners[i].y + y0 + .5) * scale - .5;
+        cand.corners[i * 2] = (corners[i].x + x0 + .5) * scale - .5;
+        cand.corners[i * 2 + 1] = (corners[i].y + y0 + .5) * scale - .5;
+        if (!isfinite(cand.corners[i * 2]) || !isfinite(cand.corners[i * 2 + 1]))
+          return false;
       }
       using V = array<double, 3>;
       double fx = cfg.fx / scale, fy = cfg.fy / scale;
@@ -432,31 +436,43 @@ bool detect(const Pyramid &p, const cms_config &cfg, void *scratch,
       double cy = (cfg.cy + .5) / scale - .5 - y0;
       V x{(h.a - cx * h.g) / fx, (h.d - cy * h.g) / fy, h.g};
       V z{(h.b - cx * h.h) / fx, (h.e - cy * h.h) / fy, h.h};
-      auto norm = [](V v) {
-        return sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-      };
+      auto norm = [](V v) { return hypot(v[0], v[1], v[2]); };
       auto cross = [](V a, V b) {
         return V{a[1] * b[2] - b[1] * a[2], a[2] * b[0] - b[2] * a[0],
                  a[0] * b[1] - b[0] * a[1]};
       };
-      double depth = 2*cfg.side_m / (size * (norm(x) + norm(z)));
-      out.translation[0] = (h.c - cx) * depth / fx;
-      out.translation[1] = (h.f - cy) * depth / fy;
-      out.translation[2] = depth;
-      V normal = cross(x, z);
-      double nx = norm(x), nn = norm(normal);
-      if (!(min(nx, nn) > 1e-15))
+      auto dot = [](V a, V b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+      double nx = norm(x), nz = norm(z);
+      if (!(isfinite(nx) && isfinite(nz) && nx > 1e-15 && nz > 1e-15))
         return false;
       for (int i = 0; i < 3; i++) {
         x[i] /= nx;
+        z[i] /= nz;
+      }
+      V normal = cross(x, z);
+      double nn = norm(normal);
+      if (!(isfinite(nn) && nn > 1e-6))
+        return false;
+      for (int i = 0; i < 3; i++)
         normal[i] /= nn;
-      }
       z = cross(normal, x);
+      double det_r = dot(x, cross(z, normal));
+      if (!(isfinite(det_r) && abs(det_r - 1.0) < 1e-4))
+        return false;
+      double depth = 2 * cfg.side_m / (size * (nx + nz));
+      double tx = ((h.c - cx) / fx) * depth;
+      double ty = ((h.f - cy) / fy) * depth;
+      if (!(isfinite(tx) && isfinite(ty) && isfinite(depth) && depth > 0))
+        return false;
+      cand.translation[0] = tx;
+      cand.translation[1] = ty;
+      cand.translation[2] = depth;
       for (int i = 0; i < 3; i++) {
-        out.rotation[i * 3] = x[i];
-        out.rotation[i * 3 + 1] = z[i];
-        out.rotation[i * 3 + 2] = normal[i];
+        cand.rotation[i * 3] = x[i];
+        cand.rotation[i * 3 + 1] = z[i];
+        cand.rotation[i * 3 + 2] = normal[i];
       }
+      out = cand;
       return true;
     };
     for (int t : {104, 118, 89}) {
@@ -546,42 +562,63 @@ bool meshPose(const Pyramid &py, const cms_config &c, const Hit &hit,
   h = h.shift(-u, -v);
   for (int j = 0; j < (hit.g & 3); j++)
     h = h.turn();
-  if (out.mirrored) {
+  if ((hit.g >> 2) & 1) {
     h.a = -h.a;
     h.d = -h.d;
     h.g = -h.g;
   }
+  const double min_depth = 1.0 - 0.5 * n * (abs(h.g) + abs(h.h));
+  if (!(min_depth > 1e-8))
+    return false;
   using V = array<double, 3>;
   auto cross = [](V x, V y) {
     return V{x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2],
              x[0] * y[1] - x[1] * y[0]};
   };
-  auto norm = [](V a) { return sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]); };
+  auto dot = [](V a, V b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+  auto norm = [](V a) { return hypot(a[0], a[1], a[2]); };
   V x{(h.a - c.cx * h.g) / c.fx, (h.d - c.cy * h.g) / c.fy, h.g};
   V y{(h.b - c.cx * h.h) / c.fx, (h.e - c.cy * h.h) / c.fy, h.h};
-  V normal = cross(x, y);
-  double nx = norm(x), ny = norm(y), nn = norm(normal);
-  if (!(min(nx, ny) > .7 * max(nx, ny) && nn > .8 * nx * ny))
+  double nx = norm(x), ny = norm(y);
+  if (!(isfinite(nx) && isfinite(ny) && nx > 0 && ny > 0 &&
+        min(nx, ny) > .7 * max(nx, ny)))
     return false;
-  double z = 2*c.side_m / (n * (nx + ny));
   for (int i = 0; i < 3; i++) {
     x[i] /= nx;
+    y[i] /= ny;
+  }
+  V normal = cross(x, y);
+  double nn = norm(normal);
+  if (!(isfinite(nn) && nn > .8))
+    return false;
+  for (int i = 0; i < 3; i++)
     normal[i] /= nn;
-  }
   y = cross(normal, x);
-  for (int i = 0; i < 3; i++) {
-    out.rotation[3 * i] = x[i];
-    out.rotation[3 * i + 1] = y[i];
-    out.rotation[3 * i + 2] = normal[i];
-  }
-  out.translation[0] = (h.c - c.cx) * z / c.fx;
-  out.translation[1] = (h.f - c.cy) * z / c.fy;
-  out.translation[2] = z;
+  double det_r = dot(x, cross(y, normal));
+  if (!(isfinite(det_r) && abs(det_r - 1.0) < 1e-4))
+    return false;
+  double z = 2 * c.side_m / (n * (nx + ny));
+  double tx = ((h.c - c.cx) / c.fx) * z;
+  double ty = ((h.f - c.cy) / c.fy) * z;
+  if (!(isfinite(tx) && isfinite(ty) && isfinite(z) && z > 0))
+    return false;
   auto q = h.corners(.5 * n);
+  cms_detection cand = out;
   for (int i = 0; i < 4; i++) {
-    out.corners[2 * i] = q[i].x;
-    out.corners[2 * i + 1] = q[i].y;
+    if (!isfinite(q[i].x) || !isfinite(q[i].y))
+      return false;
+    cand.corners[2 * i] = q[i].x;
+    cand.corners[2 * i + 1] = q[i].y;
   }
+  for (int i = 0; i < 3; i++) {
+    cand.rotation[3 * i] = x[i];
+    cand.rotation[3 * i + 1] = y[i];
+    cand.rotation[3 * i + 2] = normal[i];
+  }
+  cand.translation[0] = tx;
+  cand.translation[1] = ty;
+  cand.translation[2] = z;
+  out = cand;
   return true;
 }
 } // namespace ms::quadfit

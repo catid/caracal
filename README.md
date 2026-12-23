@@ -34,11 +34,11 @@ build/caracal_gen --profile GRID --id 42 --pixels 800 grid.pgm
 
 Print the SVG at actual size. Measure the square excluding the added quiet zone, and use that measurement in meters for `side_m`. A scaling error on paper becomes a distance error in the result.
 
-The [usage guide](docs/USAGE.md) includes a complete C99 example, C++20 ownership, lens calibration, custom cutouts and language bindings. The [five-minute math guide](math.md) shows why a faint cell still gets a vote.
+The [usage guide](docs/USAGE.md) includes a complete C99 example, C++20 ownership, lens calibration, custom cutouts and language bindings. The [five-minute math guide](math.md), [chapter reference](math_details.md) and [13 Lean 4 formal proofs](proofs/caracal_bounds/README.md) show why a faint cell still gets a vote.
 
 ## Calibrate a camera or land on a pad
 
-Pick a [ready-to-print sheet](docs/printables/README.md) and measure the 100 mm bar with a ruler. For calibration, take pictures at different tilts and move the pattern into the corners of the image. GRID and ARRAY16 can return measured points even when the outside of the square disappears.
+Pick one of the [15 ready-to-print sheets](docs/printables/README.md) across US Letter, A4, A3, Tabloid and 500 mm landing-pad formats, and verify the 100 mm bar with a ruler. For calibration, take pictures at different tilts and move the pattern into the corners of the image. GRID and ARRAY16 can return measured points even when the outside of the square disappears.
 
 Caracal fits pinhole, Brown–Conrady and wide-angle fisheye cameras. Check the coverage grid, per-view errors and parameter uncertainty before trying a new image. Two synchronized cameras can even see different parts of the same board.
 
@@ -56,11 +56,11 @@ These are single-thread medians on one Threadripper PRO 9985WX core. The benchma
 
 | Profile | Time per frame | Frames per second |
 | --- | ---: | ---: |
-| FAR | 2.601 ms | 384 |
-| GRID | 4.519 ms | 221 |
-| ARRAY16 | 0.250 ms | 3,995 |
-| M1 | 1.079 ms | 926 |
-| M3 | 0.979 ms | 1,021 |
+| FAR | 2.580 ms | 388 |
+| GRID | 4.352 ms | 230 |
+| ARRAY16 | 0.232 ms | 4,305 |
+| M1 | 1.111 ms | 900 |
+| M3 | 0.995 ms | 1,005 |
 
 The [benchmark notes](docs/BENCHMARKS.md) describe the inputs and accuracy checks. Image content, motion blur, lens correction and failed searches can change latency substantially. Test on your camera before choosing a frame budget.
 

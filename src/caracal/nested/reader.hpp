@@ -32,9 +32,10 @@ struct Image {
     if (!(p.x >= 0 && p.y >= 0 && p.x < w - 1 && p.y < h - 1))
       return NAN;
     int x = int(p.x), y = int(p.y);
-    auto r = data + ptrdiff_t(y) * stride + x;
+    const ptrdiff_t s_row = stride;
+    auto r = data + ptrdiff_t(y) * s_row + x;
     double u = p.x - x, v = p.y - y;
-    if (max({r[0], r[1], r[stride], r[stride + 1]}) >= 246) {
+    if (max({r[0], r[1], r[s_row], r[s_row + 1]}) >= 246) {
       double s = 0, w = 0;
       auto add = [&](int dn, double f) {
         if (dn < 246) {
@@ -44,12 +45,12 @@ struct Image {
       };
       add(r[0], (1 - u) * (1 - v));
       add(r[1], u * (1 - v));
-      add(r[stride], (1 - u) * v);
-      add(r[stride + 1], u * v);
+      add(r[s_row], (1 - u) * v);
+      add(r[s_row + 1], u * v);
       return w > 0 ? s / w : NAN;
     }
     return (r[0] + (r[1] - r[0]) * u) * (1 - v) +
-           (r[stride] + (r[stride + 1] - r[stride]) * u) * v;
+           (r[s_row] + (r[s_row + 1] - r[s_row]) * u) * v;
   }
   bool inside(P p, double r) const {
     return p.x >= r && p.x < w - 1 - r && p.y >= r && p.y < h - 1 - r;
@@ -86,5 +87,5 @@ int wasm_ms_skip_lt_u8(const uint8_t *row, int x, int w, uint8_t th);
 int wasm_ms_joint_prefix_hits(const uint8_t *t, int nn, const int *off6,
                               const uint8_t *hard6, uint16_t *out_hits);
 #endif
-void pose(const cms_config &c, Hit hit, cms_detection &out);
+bool pose(const cms_config &c, Hit hit, cms_detection &out);
 } // namespace ms

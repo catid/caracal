@@ -291,7 +291,7 @@ uint32_t wasm_edges_4x4_mask(const uint8_t *p, ptrdiff_t stride, int th, int pas
   return uint32_t(wasm_i8x16_bitmask(wasm_v128_and(valid, keep)));
 }
 
-bool wasm_tile4x4_all_ge(const uint8_t *r0, int stride, uint8_t th) {
+bool wasm_tile4x4_all_ge(const uint8_t *r0, ptrdiff_t stride, uint8_t th) {
   v128_t rows = wasm_v128_load32_zero(r0);
   rows = wasm_v128_load32_lane(r0 + stride, rows, 1);
   rows = wasm_v128_load32_lane(r0 + 2 * stride, rows, 2);
@@ -353,7 +353,7 @@ int wasm_skip_lt_u8(const uint8_t *row, int x, int w, uint8_t th, bool invert) {
   return x;
 }
 
-void wasm_tile_grad_tensor(const uint8_t *r0_base, int stride, int &a, int &b, int &c) {
+void wasm_tile_grad_tensor(const uint8_t *r0_base, ptrdiff_t stride, int &a, int &b, int &c) {
   v128_t va = wasm_i32x4_const_splat(0), vb = va, vc = va;
   for (int j = 0; j < 4; ++j) {
     const uint8_t *r0 = r0_base + ptrdiff_t(j) * stride;
@@ -527,9 +527,9 @@ bool wasm_read_cell_16(const Image &im, const H &h, int x, int y,
           wasm_f64x2_make(a[0], b[0]),
           wasm_f64x2_mul(dx, wasm_f64x2_make(int(a[1]) - int(a[0]), int(b[1]) - int(b[0]))));
       const v128_t r1 = wasm_f64x2_add(
-          wasm_f64x2_make(a[im.stride], b[im.stride]),
-          wasm_f64x2_mul(dx, wasm_f64x2_make(int(a[im.stride + 1]) - int(a[im.stride]),
-                                             int(b[im.stride + 1]) - int(b[im.stride]))));
+          wasm_f64x2_make(a[ptrdiff_t(im.stride)], b[ptrdiff_t(im.stride)]),
+          wasm_f64x2_mul(dx, wasm_f64x2_make(int(a[ptrdiff_t(im.stride) + 1]) - int(a[ptrdiff_t(im.stride)]),
+                                             int(b[ptrdiff_t(im.stride) + 1]) - int(b[ptrdiff_t(im.stride)]))));
       const v128_t val = wasm_f64x2_add(wasm_f64x2_mul(r0, wasm_f64x2_sub(one, dy)),
                                         wasm_f64x2_mul(dy, r1));
       wasm_v128_store(z + row_i * 4 + col_pair * 2, val);

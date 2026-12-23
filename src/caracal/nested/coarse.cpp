@@ -6,21 +6,29 @@ namespace {
 // single bright background edge cannot dominate the geometric search.
 double border(Image im, Grid h) {
   double score = 0;
+  int valid = 0;
   for (int j = 0; j < 4; j++) {
     double s = 0;
     for (int i = 0; i < 12; i++) {
       double x = (i - 5.5) * .81;
       if (h.a.sq() < 6.25) {
         double w = im(h(x, 5.33)), b = im(h(x, 4.54)), a = im(h(x, 3.1));
+        if (!isfinite(w + b + a))
+          continue;
         s += .66 * clamp(w - b, -40., 65.) + .34 * clamp(a - b, -40., 80.) +
              .17 * (124 - b);
-      } else
-        s += im(h(x, 5.23)) - im(h(x, 4.52));
+      } else {
+        double w = im(h(x, 5.23)), b = im(h(x, 4.52));
+        if (!isfinite(w + b))
+          continue;
+        s += w - b;
+      }
+      ++valid;
     }
     score += s;
     h.a = h.a.perp();
   }
-  return score / 48;
+  return valid >= 24 ? score / valid : 0.0;
 }
 Grid adjust(Image im, Grid h, double &best) {
   best = abs(border(im, h));
@@ -386,16 +394,20 @@ Hit tinyRead(Image im, Grid h, cms_print d) {
 }
 double guardFit(Image im, Grid h) {
   double s = 0;
+  int valid = 0;
   for (int j = 0; j < 4; j++, h.a = h.a.perp()) {
     for (int i = 0; i < 9; i++) {
       double x = double(i - 4) * 1.075;
       double a = im(h(x, 4.52)), b = im(h(x, 5.36)), c = im(h(x, 3.34));
+      if (!isfinite(a + b + c))
+        continue;
       s += min(55., 124 - a) + .45 * clamp(b - a, -40., 55.) +
            .28 * clamp(c - a, -40., 60.) - .55 * abs(b - 144) -
            .21 * abs(c - 124);
+      ++valid;
     }
   }
-  return s / 36;
+  return valid >= 18 ? s / valid : 0.0;
 }
 // Refit the low-resolution DC guard from a high-frequency texture peak.
 // This independent proposal is useful when dark background touches a side.
@@ -497,11 +509,12 @@ Hit tiny(const Pyramid &p, cms_print d) {
   Guess seeds[20]{};
   int w = min(im.w / 2 - 16, 56), v = min(im.h / 2 - 16, 56);
   for (int r = 4; r <= 12; r++) {
-    int offsets[16], outer[16], inner[16];
+    ptrdiff_t offsets[16], outer[16], inner[16];
     for (int j = 0; j < 16; j++) {
       double a = j * numbers::pi / 8;
-      auto off = [&](double q) {
-        return int(round(q * cos(a))) + int(round(q * sin(a))) * im.stride;
+      auto off = [&](double q) -> ptrdiff_t {
+        return ptrdiff_t(lround(q * cos(a))) +
+               ptrdiff_t(lround(q * sin(a))) * ptrdiff_t(im.stride);
       };
       offsets[j] = off(r);
       outer[j] = off(r + 2);
@@ -714,7 +727,10 @@ Hit partial(const Pyramid &p, cms_print d) {
           double a = (i - 7.5) * .59;
           if (!im.inside(t(a, 5.2), 1.))
             continue;
-          s += im(t(a, 5.23)) - im(t(a, 4.56));
+          double w_val = im(t(a, 5.23)), b_val = im(t(a, 4.56));
+          if (!isfinite(w_val + b_val))
+            continue;
+          s += w_val - b_val;
           m++;
         }
       if (m >= 15 && isfinite(s))

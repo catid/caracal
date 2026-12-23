@@ -65,10 +65,22 @@ SIM_UNIV_DIR="${BUILD_ROOT}/simulator-universal"
 mkdir -p "${SIM_UNIV_DIR}"
 lipo -create "${SIM_ARM64_LIB}" "${SIM_X64_LIB}" -output "${SIM_UNIV_DIR}/libcaracal.a"
 
+HEADERS_STAGE="${BUILD_ROOT}/headers-stage"
+rm -rf "${HEADERS_STAGE}"
+mkdir -p "${HEADERS_STAGE}/caracal"
+cp -f "${REPO_ROOT}/include/caracal/caracal.h" "${HEADERS_STAGE}/caracal/caracal.h"
+cp -f "${REPO_ROOT}/include/caracal/caracal.hpp" "${HEADERS_STAGE}/caracal/caracal.hpp"
+cat > "${HEADERS_STAGE}/module.modulemap" << EOF
+module Caracal [system] {
+    umbrella header "caracal/caracal.h"
+    export *
+}
+EOF
+
 rm -rf "${OUT_XCFRAMEWORK}"
 xcodebuild -create-xcframework \
-    -library "${OS64_LIB}" -headers "${REPO_ROOT}/include" \
-    -library "${SIM_UNIV_DIR}/libcaracal.a" -headers "${REPO_ROOT}/include" \
-    -output "${OUT_XCFRAMEWORK}"
+    -library "${OS64_LIB}" -headers "${HEADERS_STAGE}" \
+    -library "${SIM_UNIV_DIR}/libcaracal.a" -headers "${HEADERS_STAGE}" \
+    -output "${OUT_XCFRAMEWORK}" 
 
 echo "PASS: Created ${OUT_XCFRAMEWORK}"

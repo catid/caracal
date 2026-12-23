@@ -107,7 +107,7 @@ void certifyD4Occlusions() {
   // Since |E| = 65,536 and kD4Lut indexes E / {+-1} (32,768 projective cosets),
   // every legal word maps bijectively to one canonical ID!
   auto canonicalIdOf = [&](int u16) -> int {
-    int proj = (u16 & 32768) ? ((u16 ^ 32767) & 32767) : u16;
+    int proj = u16 & 32767;
     // Actually kD4Rows[15] == ~0ULL, so toggling bit 15 negates all_e[u16]!
     uint16_t pk = kD4Lut[proj];
     return pk == 0xFFFFu ? -1 : int(pk >> 4);

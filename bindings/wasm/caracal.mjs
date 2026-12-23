@@ -1,90 +1,508 @@
-export const Profile = Object.freeze({FAR:0, GRID:1, ARRAY16:2, M1:3, M3:4});
-export const Model = Object.freeze({PINHOLE:0, BROWN_CONRADY:1, KANNALA_BRANDT:2});
+export const Status = Object.freeze({
+  OK: 0,
+  INVALID_ARGUMENT: 1,
+  ABI_MISMATCH: 2,
+  BUFFER_TOO_SMALL: 3,
+  UNSUPPORTED_BACKEND: 4,
+  DEGENERATE: 5,
+  NO_CONVERGENCE: 6,
+});
+export const Profile = Object.freeze({FAR: 0, GRID: 1, ARRAY16: 2, M1: 3, M3: 4});
+export const Backend = Object.freeze({
+  AUTO: 0,
+  SCALAR: 1,
+  AVX2: 2,
+  AVX512BW: 3,
+  NEON: 4,
+  WASM_SIMD128: 5,
+});
+export const Model = Object.freeze({PINHOLE: 0, BROWN_CONRADY: 1, KANNALA_BRANDT: 2});
+export const Flag = Object.freeze({
+  NONE: 0,
+  ALLOW_MIRRORED: 1,
+  ALLOW_INVERTED: 2,
+  POSE: 4,
+  REFINE: 8,
+  MULTIPLE: 16,
+  UNDISTORT: 32,
+  FAST: 64,
+});
+export const Logo = Object.freeze({NONE: 0, RECT: 1, CIRCLE: 2});
+export const HandMode = Object.freeze({EYE_IN_HAND: 0, EYE_TO_HAND: 1});
 
-// Each instance owns one growable arena. No malloc, imports or JS callbacks.
+const MAX_WASM_ALLOC = 0x7fffff00; // Strictly < 2 GiB ToInt32 sign boundary
+const RESULT_SIZE = 4192;
+
+// Each instance owns one growable arena with >>> 0 unsigned pointer safety.
+// Zero host imports, zero malloc calls, and strict post-destroy UAF protection.
+export async function loadCaracalWasm(source) {
+  let binary = source;
+  if (typeof source === 'string' || source instanceof URL) {
+    const resp = await fetch(source);
+    if (!resp.ok) {
+      throw new Error(`Failed to fetch Caracal WASM (${resp.status} ${resp.statusText})`);
+    }
+    binary = await resp.arrayBuffer();
+  }
+  return createCaracal(binary);
+}
+
 export async function createCaracal(binary) {
+  if (typeof binary === 'string' || binary instanceof URL) {
+    return loadCaracalWasm(binary);
+  }
+  if (!(binary instanceof ArrayBuffer || ArrayBuffer.isView(binary))) {
+    throw new TypeError('expected BufferSource or URL WASM binary');
+  }
   const {instance} = await WebAssembly.instantiate(binary, {});
   const e = instance.exports;
-  if (e.caracal_abi_version() !== 1) throw Error('incompatible Caracal ABI');
-  const config = Number(e.__heap_base.value), ws = config + 320;
-  const count = ws + 8, out = count + 8, resultSize = 4192;
-  function memory(end) {
-    const pages = Math.ceil((end - e.memory.buffer.byteLength) / 65536);
-    if (pages > 0) e.memory.grow(pages);
+  if ((e.caracal_abi_version() >>> 0) !== 1) {
+    throw new Error('incompatible Caracal ABI');
+  }
+
+  let destroyed = false;
+  const heapBase = ((Number(e.__heap_base.value) >>> 0) + 63) & ~63;
+  const config = heapBase >>> 0;
+  const ws = (config + 320) >>> 0;
+  const countPtr = (ws + 8) >>> 0;
+  const auxPtr = (countPtr + 8) >>> 0;
+  const arenaStart = (heapBase + 448) >>> 0;
+  let userBump = arenaStart;
+
+  function ensureAlive() {
+    if (destroyed) throw new Error('Caracal WASM instance has been destroyed');
+  }
+
+  function ensureBytes(endByte) {
+    ensureAlive();
+    if (!Number.isSafeInteger(endByte) || endByte < 0 || endByte > 0xffff0000) {
+      throw new RangeError('WASM arena offset overflow');
+    }
+    const cur = e.memory.buffer.byteLength >>> 0;
+    if (endByte > cur) {
+      const pages = Math.ceil((endByte - cur) / 65536);
+      e.memory.grow(pages);
+    }
     return new DataView(e.memory.buffer);
   }
-  function integer(n, min, max) {
-    if (!Number.isInteger(n) || n < min || n > max) throw RangeError('invalid size or selector');
+
+  function readCString(ptr) {
+    const p = ptr >>> 0;
+    if (!p) return '';
+    const u8 = new Uint8Array(e.memory.buffer);
+    let end = p;
+    while (end < u8.length && u8[end] !== 0) ++end;
+    return new TextDecoder().decode(u8.subarray(p, end));
+  }
+
+  function integer(n, min, max, label = 'value') {
+    if (!Number.isInteger(n) || n < min || n > max) {
+      throw new RangeError(`invalid ${label}: ${n}`);
+    }
     return n;
   }
-  function check(status) {
-    if (status) throw RangeError('Caracal status ' + status);
+
+  function finite(x, label = 'parameter') {
+    if (typeof x !== 'number' || !Number.isFinite(x)) {
+      throw new RangeError(`non-finite ${label}`);
+    }
+    return x;
   }
-  return {
-    backend: e.caracal_active_backend(0),
-    render(profile, id, pixels=512, quiet=0.125) {
-      integer(pixels,16,16384);
-      const length = pixels*pixels;
-      const v = memory(out+length);
-      e.caracal_render_options_init(config);
-      v.setUint32(config+8,integer(profile,0,4),true);
-      v.setUint32(config+12,integer(id,0,4095),true);
-      v.setUint32(config+16,pixels,true);
-      v.setFloat64(config+40,quiet,true);
-      check(e.caracal_render_gray(config,out,pixels,length));
-      return new Uint8Array(v.buffer,out,length).slice();
-    },
-    detect(gray, width, height, options={}) {
-      integer(width,32,16384); integer(height,32,16384);
-      const {profile=0, side_m=0.1, camera={}, capacity=1, backend=0,
-             flags=44|(capacity>1?16:0),stride=width} = options;
-      integer(stride,width,2147483647); integer(capacity,1,65536);
-      const length = (height-1)*stride+width;
-      const bytes = e.caracal_workspace_size(width,height);
-      if (!(gray instanceof Uint8Array) || gray.length < length || length>2147483647 || bytes<=0)
-        throw RangeError('invalid frame');
-      const src=out+capacity*resultSize, scratch=src+length;
-      const points=Math.ceil((scratch+bytes)/8)*8;
-      const v=memory(points+(options.points?7573*32:0));
-      e.caracal_config_init(config);
-      v.setUint32(config+8,integer(profile,0,4),true);
-      v.setUint32(config+12,integer(backend,0,5),true);
-      v.setUint32(config+16,integer(flags,0,127),true);
-      v.setFloat64(config+24,side_m,true);
-      v.setUint32(config+48,integer(camera.model??0,0,2),true);
-      ['fx','fy','cx','cy','k1','k2','k3','k4','p1','p2'].forEach((key,i)=>{
-        if (camera[key] !== undefined) v.setFloat64(config+56+i*8,camera[key],true);
-      });
-      function set(k,z) { v.setFloat64(config+k,z??0,true); }
-      if(options.prior){
-        v.setInt32(config+136,1,true);
-        for(let j=0;j<9;j++)set(144+8*j,options.prior.rotation[j]);
-        for(let j=0;j<3;j++)set(216+8*j,options.prior.translation[j]);
+
+  function check(status) {
+    if (status !== 0) {
+      const msg = readCString(e.caracal_status_string(status));
+      throw new RangeError(`Caracal status ${status} (${msg})`);
+    }
+  }
+
+  function writeCamera(v, base, camera = {}) {
+    e.caracal_camera_init(base >>> 0);
+    if (camera.model !== undefined) {
+      v.setUint32((base + 8) >>> 0, integer(camera.model, 0, 2, 'camera.model'), true);
+    }
+    const keys = ['fx', 'fy', 'cx', 'cy', 'k1', 'k2', 'k3', 'k4', 'p1', 'p2'];
+    for (let i = 0; i < keys.length; ++i) {
+      const val = camera[keys[i]];
+      if (val !== undefined) {
+        v.setFloat64((base + 16 + i * 8) >>> 0, finite(val, `camera.${keys[i]}`), true);
       }
-      set(240,options.readout_time_s);
-      for(let j=0;j<3;j++){set(248+8*j,options.ang_vel_rad_s?.[j]);set(272+8*j,options.lin_vel_m_s?.[j]);}
-      set(296,options.sigma_px);set(304,options.offset_x_px);set(312,options.offset_y_px);
-      for(let i=0;i<capacity;i++) e.caracal_detection_init(out+i*resultSize);
-      v.setUint32(ws,scratch,true);v.setUint32(ws+4,bytes,true);
-      new Uint8Array(v.buffer,src,length).set(gray.subarray(0,length));
-      check(e.caracal_detect(config,ws,src,width,height,stride,out,capacity,count));
-      return Array.from({length:v.getInt32(count,true)},(_,i)=>{
-        const p=out+i*resultSize;
-        const field=k=>v.getInt32(p+k,true);
-        const values=(k,n)=>Array.from({length:n},(_,j)=>v.getFloat64(p+k+j*8,true));
+    }
+  }
+
+  const activeAllocations = new Set();
+
+  const api = {
+    get backend() {
+      ensureAlive();
+      return e.caracal_active_backend(0);
+    },
+    get version() {
+      ensureAlive();
+      return readCString(e.caracal_version_string());
+    },
+    get abiVersion() {
+      ensureAlive();
+      return e.caracal_abi_version() >>> 0;
+    },
+    get availableBackends() {
+      ensureAlive();
+      return e.caracal_available_backends() >>> 0;
+    },
+    activeBackend(requested = 0) {
+      ensureAlive();
+      integer(requested, 0, 5, 'backend');
+      return e.caracal_active_backend(requested);
+    },
+    backendName(backend) {
+      ensureAlive();
+      integer(backend, 0, 5, 'backend');
+      return readCString(e.caracal_backend_name(backend));
+    },
+    available(backend) {
+      ensureAlive();
+      integer(backend, 0, 5, 'backend');
+      return e.caracal_available(backend) !== 0;
+    },
+    statusString(status) {
+      ensureAlive();
+      integer(status, 0, 6, 'status');
+      return readCString(e.caracal_status_string(status));
+    },
+    printWidth(profile) {
+      ensureAlive();
+      integer(profile, 0, 4, 'profile');
+      return e.caracal_print_width(profile);
+    },
+    ink(profile, id, width, u, v) {
+      ensureAlive();
+      integer(profile, 0, 4, 'profile');
+      integer(id, 0, 4095, 'id');
+      return e.caracal_ink(
+        profile,
+        id,
+        finite(width, 'width'),
+        finite(u, 'u'),
+        finite(v, 'v'),
+      );
+    },
+    score(samples, backend = 0) {
+      ensureAlive();
+      if (!(samples instanceof Int8Array) || samples.length !== 64) {
+        throw new RangeError('score requires an Int8Array of length 64');
+      }
+      integer(backend, 0, 5, 'backend');
+      const v = ensureBytes(arenaStart + 64);
+      new Int8Array(v.buffer, auxPtr, 64).set(samples);
+      const rc = e.caracal_score(auxPtr >>> 0, backend, config >>> 0);
+      if (rc !== 0) throw new RangeError('caracal_score rejected input');
+      return {
+        id: v.getInt32(config, true),
+        best: v.getInt32(config + 4, true),
+        next: v.getInt32(config + 8, true),
+        rot: v.getInt32(config + 12, true),
+        mirrored: v.getUint8(config + 16) !== 0,
+        inverted: v.getUint8(config + 17) !== 0,
+      };
+    },
+    undistortPoint(camera, x, y) {
+      ensureAlive();
+      if (!camera || typeof camera !== 'object') {
+        throw new TypeError('camera object required');
+      }
+      const v = ensureBytes(arenaStart);
+      writeCamera(v, config, camera);
+      check(e.caracal_undistort_point(
+        config >>> 0,
+        finite(x, 'x'),
+        finite(y, 'y'),
+        auxPtr >>> 0,
+        (auxPtr + 8) >>> 0,
+      ));
+      return {
+        u: v.getFloat64(auxPtr, true),
+        v: v.getFloat64(auxPtr + 8, true),
+      };
+    },
+    logoMask(options) {
+      ensureAlive();
+      if (!options || typeof options !== 'object') {
+        throw new TypeError('options object required');
+      }
+      const v = ensureBytes(arenaStart);
+      e.caracal_render_options_init(config >>> 0);
+      v.setUint32(config + 8, integer(options.profile ?? 0, 0, 4, 'profile'), true);
+      v.setUint32(config + 12, integer(options.id ?? 0, 0, 4095, 'id'), true);
+      v.setUint32(config + 28, integer(options.logo ?? 0, 0, 2, 'logo'), true);
+      if (options.logo_width !== undefined) {
+        v.setFloat64(config + 48, finite(options.logo_width, 'logo_width'), true);
+      }
+      const lh = options.logo_height ?? (options.logo === 2 ? options.logo_width : undefined);
+      if (lh !== undefined) {
+        v.setFloat64(config + 56, finite(lh, 'logo_height'), true);
+      }
+      check(e.caracal_logo_mask(config >>> 0, auxPtr >>> 0));
+      return v.getBigUint64(auxPtr, true);
+    },
+    allocAligned(bytes, align = 64) {
+      ensureAlive();
+      if (!Number.isInteger(bytes) || bytes <= 0 || bytes > MAX_WASM_ALLOC) {
+        throw new RangeError(`invalid allocation size: ${bytes}`);
+      }
+      if (!Number.isInteger(align) || align < 1 || align > 65536 || (align & (align - 1)) !== 0) {
+        throw new RangeError(`alignment must be a power of two in [1, 65536]: ${align}`);
+      }
+      const aligned = Math.ceil(userBump / align) * align;
+      const end = aligned + bytes;
+      if (end > MAX_WASM_ALLOC) {
+        throw new RangeError('WASM allocation exceeds 32-bit signed-safe arena limit');
+      }
+      ensureBytes(end);
+      const ptr = aligned >>> 0;
+      userBump = (Math.ceil(end / 64) * 64) >>> 0;
+      let freed = false;
+      const handle = {
+        get ptr() {
+          ensureAlive();
+          if (freed) throw new Error('allocation already freed');
+          return ptr;
+        },
+        get bytes() {
+          ensureAlive();
+          if (freed) throw new Error('allocation already freed');
+          return bytes;
+        },
+        view() {
+          ensureAlive();
+          if (freed) throw new Error('allocation already freed');
+          return new Uint8Array(e.memory.buffer, ptr, bytes);
+        },
+        free() {
+          ensureAlive();
+          if (freed) throw new Error('double free of aligned allocation');
+          freed = true;
+          activeAllocations.delete(handle);
+          if (activeAllocations.size === 0) {
+            userBump = arenaStart;
+          }
+        },
+      };
+      activeAllocations.add(handle);
+      return handle;
+    },
+    render(profile, id, pixels = 512, quiet = 0.125) {
+      ensureAlive();
+      integer(pixels, 16, 16384, 'pixels');
+      const length = pixels * pixels;
+      if (length > MAX_WASM_ALLOC) throw new RangeError('render buffer overflow');
+      const dst = userBump >>> 0;
+      const end = dst + length;
+      if (end > MAX_WASM_ALLOC) throw new RangeError('render arena overflow');
+      const v = ensureBytes(end);
+      e.caracal_render_options_init(config >>> 0);
+      v.setUint32(config + 8, integer(profile, 0, 4, 'profile'), true);
+      v.setUint32(config + 12, integer(id, 0, 4095, 'id'), true);
+      v.setUint32(config + 16, pixels, true);
+      v.setFloat64(config + 40, finite(quiet, 'quiet'), true);
+      check(e.caracal_render_gray(config >>> 0, dst >>> 0, pixels, length >>> 0));
+      return new Uint8Array(v.buffer, dst >>> 0, length).slice();
+    },
+    renderSvg(profile, id, side_mm = 100.0, quiet = 0.125) {
+      ensureAlive();
+      const base = userBump >>> 0;
+      let v = ensureBytes(base + 16);
+      e.caracal_render_options_init(config >>> 0);
+      v.setUint32(config + 8, integer(profile, 0, 4, 'profile'), true);
+      v.setUint32(config + 12, integer(id, 0, 4095, 'id'), true);
+      v.setFloat64(config + 32, finite(side_mm, 'side_mm'), true);
+      v.setFloat64(config + 40, finite(quiet, 'quiet'), true);
+      check(e.caracal_render_svg(config >>> 0, 0, 0, countPtr >>> 0));
+      const req = v.getUint32(countPtr, true) >>> 0;
+      if (req === 0 || base + req > MAX_WASM_ALLOC) {
+        throw new RangeError('SVG output exceeds arena limit');
+      }
+      v = ensureBytes(base + req);
+      check(e.caracal_render_svg(config >>> 0, base >>> 0, req >>> 0, countPtr >>> 0));
+      return new TextDecoder().decode(new Uint8Array(v.buffer, base >>> 0, req - 1));
+    },
+    detect(gray, width, height, options = {}) {
+      ensureAlive();
+      if (!options || typeof options !== 'object') {
+        throw new TypeError('options must be an object');
+      }
+      integer(width, 32, 16384, 'width');
+      integer(height, 32, 16384, 'height');
+      const {
+        profile = 0,
+        side_m = 0.1,
+        camera = {},
+        capacity = 1,
+        backend = 0,
+        flags = 44 | (capacity > 1 ? 16 : 0),
+        stride = width,
+      } = options;
+      integer(stride, width, MAX_WASM_ALLOC, 'stride');
+      integer(capacity, 1, 65536, 'capacity');
+      const minLength = (height - 1) * stride + width;
+      const maxLength = height * stride;
+      if (
+        !Number.isSafeInteger(minLength) ||
+        !Number.isSafeInteger(maxLength) ||
+        maxLength > MAX_WASM_ALLOC
+      ) {
+        throw new RangeError('frame stride * height overflows 32-bit arena limit');
+      }
+      if (!(gray instanceof Uint8Array)) {
+        throw new TypeError('gray frame must be a Uint8Array');
+      }
+      if (gray.length < minLength || gray.length > maxLength) {
+        throw new RangeError(
+          `invalid frame byte length ${gray.length} (expected in [${minLength}, ${maxLength}])`,
+        );
+      }
+      const detBytes = capacity * RESULT_SIZE;
+      if (!Number.isSafeInteger(detBytes) || detBytes > MAX_WASM_ALLOC) {
+        throw new RangeError('capacity * sizeof(caracal_detection_t) overflow');
+      }
+      const wsBytes = e.caracal_workspace_size(width, height) >>> 0;
+      if (wsBytes === 0 || wsBytes > MAX_WASM_ALLOC) {
+        throw new RangeError('invalid workspace size');
+      }
+
+      const outBase = (Math.ceil(userBump / 64) * 64) >>> 0;
+      const srcBase = outBase + detBytes;
+      const scratchBase = Math.ceil((srcBase + gray.length) / 64) * 64;
+      const pointsBase = Math.ceil((scratchBase + wsBytes) / 8) * 8;
+      const totalEnd = pointsBase + (options.points ? 7573 * 32 : 0);
+      if (!Number.isSafeInteger(totalEnd) || totalEnd > MAX_WASM_ALLOC) {
+        throw new RangeError('combined WASM detect arena exceeds 32-bit limit');
+      }
+
+      const out = outBase >>> 0;
+      const src = srcBase >>> 0;
+      const scratch = scratchBase >>> 0;
+      const points = pointsBase >>> 0;
+      const v = ensureBytes(totalEnd);
+
+      e.caracal_config_init(config >>> 0);
+      v.setUint32(config + 8, integer(profile, 0, 4, 'profile'), true);
+      v.setUint32(config + 12, integer(backend, 0, 5, 'backend'), true);
+      v.setUint32(config + 16, integer(flags, 0, 127, 'flags'), true);
+      v.setFloat64(config + 24, finite(side_m, 'side_m'), true);
+      const emask = options.erasureMask ?? options.erasure_mask;
+      if (emask !== undefined) {
+        v.setBigUint64(config + 32, BigInt(emask), true);
+      }
+      writeCamera(v, (config + 40) >>> 0, camera);
+
+      const setOpt = (off, val, name) => {
+        v.setFloat64((config + off) >>> 0, val === undefined ? 0 : finite(val, name), true);
+      };
+      if (options.prior) {
+        if (
+          !Array.isArray(options.prior.rotation) ||
+          options.prior.rotation.length !== 9 ||
+          !Array.isArray(options.prior.translation) ||
+          options.prior.translation.length !== 3
+        ) {
+          throw new RangeError('prior requires rotation[9] and translation[3]');
+        }
+        v.setInt32(config + 136, 1, true);
+        for (let j = 0; j < 9; ++j) setOpt(144 + 8 * j, options.prior.rotation[j], 'prior.rotation');
+        for (let j = 0; j < 3; ++j) setOpt(216 + 8 * j, options.prior.translation[j], 'prior.translation');
+      }
+      setOpt(240, options.readout_time_s, 'readout_time_s');
+      for (let j = 0; j < 3; ++j) {
+        setOpt(248 + 8 * j, options.ang_vel_rad_s?.[j], 'ang_vel_rad_s');
+        setOpt(272 + 8 * j, options.lin_vel_m_s?.[j], 'lin_vel_m_s');
+      }
+      setOpt(296, options.sigma_px, 'sigma_px');
+      setOpt(304, options.offset_x_px, 'offset_x_px');
+      setOpt(312, options.offset_y_px, 'offset_y_px');
+
+      for (let i = 0; i < capacity; ++i) {
+        e.caracal_detection_init((out + i * RESULT_SIZE) >>> 0);
+      }
+      v.setUint32(ws, scratch >>> 0, true);
+      v.setUint32(ws + 4, wsBytes >>> 0, true);
+      new Uint8Array(v.buffer, src >>> 0, gray.length).set(gray);
+      check(e.caracal_detect(
+        config >>> 0,
+        ws >>> 0,
+        src >>> 0,
+        width,
+        height,
+        stride,
+        out >>> 0,
+        capacity,
+        countPtr >>> 0,
+      ));
+
+      const nHits = v.getInt32(countPtr, true);
+      return Array.from({length: nHits}, (_, i) => {
+        const p = (out + i * RESULT_SIZE) >>> 0;
+        const field = k => v.getInt32((p + k) >>> 0, true);
+        const values = (k, n) =>
+          Array.from({length: n}, (__, j) => v.getFloat64((p + k + j * 8) >>> 0, true));
+        const meshCount = field(28);
+        const meshCoords = values(224, Math.max(0, Math.min(225, meshCount)) * 2);
         let measured;
-        if(options.points){
-          check(e.caracal_extract_points(config,ws,src,width,height,stride,p,points,7573,count));
-          measured=Array.from({length:v.getInt32(count,true)},(_,j)=>{
-            const [obj_x,obj_y,img_x,img_y]=values(points-p+32*j,4);
-            return {obj_x,obj_y,img_x,img_y};
+        if (options.points) {
+          check(e.caracal_extract_points(
+            config >>> 0,
+            ws >>> 0,
+            src >>> 0,
+            width,
+            height,
+            stride,
+            p >>> 0,
+            points >>> 0,
+            7573,
+            countPtr >>> 0,
+          ));
+          measured = Array.from({length: v.getInt32(countPtr, true)}, (__, j) => {
+            const base = (points + 32 * j) >>> 0;
+            return {
+              obj_x: v.getFloat64(base, true),
+              obj_y: v.getFloat64(base + 8, true),
+              img_x: v.getFloat64(base + 16, true),
+              img_y: v.getFloat64(base + 24, true),
+            };
           });
         }
-        return {profile:field(4124),points:measured,pose_ambiguity:v.getFloat64(p+3824,true),
-                pose_cov:values(3832,36),covariance_valid:!!field(4120),id:field(8),pose_valid:!!field(12),mirrored:!!field(16),inverted:!!field(20),
-                tier:field(24),corners:values(32,8),rotation:values(96,9),translation:values(168,3),
-                reproj_err_px:v.getFloat64(p+192,true),confidence:v.getFloat64(p+200,true)};
+        return {
+          profile: field(4124),
+          points: measured,
+          pose_ambiguity: v.getFloat64(p + 3824, true),
+          pose_cov: values(3832, 36),
+          covariance_valid: field(4120) !== 0,
+          id: field(8),
+          pose_valid: field(12) !== 0,
+          mirrored: field(16) !== 0,
+          inverted: field(20) !== 0,
+          tier: field(24),
+          mesh_count: meshCount,
+          mesh_xy: meshCoords,
+          meshXy: meshCoords,
+          vtc_bits: v.getFloat64(p + 208, true),
+          margin: v.getFloat64(p + 216, true),
+          board_h: values(4128, 8),
+          corners: values(32, 8),
+          rotation: values(96, 9),
+          translation: values(168, 3),
+          reproj_err_px: v.getFloat64(p + 192, true),
+          confidence: v.getFloat64(p + 200, true),
+        };
       });
-    }
+    },
+    destroy() {
+      destroyed = true;
+      activeAllocations.clear();
+      userBump = arenaStart;
+    },
+    free() {
+      this.destroy();
+    },
   };
+  return api;
 }

@@ -1,0 +1,24 @@
+{
+  "challenge_module": "Challenge",
+  "solution_module": "Solution",
+  "theorem_names": [
+    "CaracalBounds.d4_grid_action_group",
+    "CaracalBounds.d4_tiebreak_deterministic",
+    "CaracalBounds.translate_intersection_occlusion",
+    "CaracalBounds.d4_crop_4x4_zero_vs_3x8_two",
+    "CaracalBounds.asym_d4_lohi_exact_no_overflow",
+    "CaracalBounds.joint_pip_walsh_cell_l1_bound",
+    "CaracalBounds.joint_pip_fwht_int16_safe",
+    "CaracalBounds.vtc_mir_inv_prior_debit_exact",
+    "CaracalBounds.vtc_h0_union_bound_pfa",
+    "CaracalBounds.ms_prefix_2d_no_row_wrap",
+    "CaracalBounds.ms_walsh_pip_identity_and_pmax",
+    "CaracalBounds.ms_rem_ub_suffix_pruning_exact",
+    "CaracalBounds.zhang_iac_homography_orthogonality"
+  ],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

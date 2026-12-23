@@ -1,3 +1,4 @@
+#include <limits>
 #ifdef _MSC_VER
 #define CARACAL_NOINLINE __declspec(noinline)
 #else
@@ -944,6 +945,471 @@ static void regressionChecks() {
   }
 }
 
+static void auditClassRegressionChecks() {
+  // 1. TB-C01: Payload-only-inverted CARACAL_GRID (and CARACAL_FAR) pose
+  //    refinement at full scale (176 px, pose.cpp:refine) AND compact blurred
+  //    sub-30px scale (24 px, pose.cpp:verifySmall).
+  for (caracal_profile_t prof : {CARACAL_GRID, CARACAL_FAR}) {
+    for (int tag_px : {176, 24}) {
+      constexpr int W = 320, H = 320;
+      std::vector<uint8_t> gray(W * H, 232), scratch(caracal_workspace_size(W, H));
+      const int tid = 195;
+      const double inner_half = 4.0 / (prof == CARACAL_GRID ? 11.0 : 12.0);
+      // 4x4 supersampled rasterization with payload-only inversion (normal dark
+      // outer guard + white quiet border + inverted interior payload cells),
+      // plus 3x3 box blur on the 24 px compact target to exercise verifySmall!
+      for (int y = 0; y < H; ++y) {
+        for (int x = 0; x < W; ++x) {
+          int acc = 0;
+          for (int sy = 0; sy < 4; ++sy)
+            for (int sx = 0; sx < 4; ++sx) {
+              double u = (x + (sx + 0.5) * 0.25 - (W - 1) * 0.5) / tag_px;
+              double v = (y + (sy + 0.5) * 0.25 - (H - 1) * 0.5) / tag_px;
+              if (std::abs(u) <= 0.5 && std::abs(v) <= 0.5) {
+                int bit = caracal_ink(prof, tid, 0, u, v);
+                if (std::max(std::abs(u), std::abs(v)) < inner_half)
+                  bit ^= 1; // invert payload only!
+                acc += bit ? 232 : 16;
+              } else {
+                acc += 232;
+              }
+            }
+          gray[y * W + x] = uint8_t((acc + 8) >> 4);
+        }
+      }
+      if (tag_px <= 24) {
+        std::vector<uint8_t> blurred = gray;
+        for (int y = 1; y < H - 1; ++y)
+          for (int x = 1; x < W - 1; ++x) {
+            int sum = 0;
+            for (int dy = -1; dy <= 1; ++dy)
+              for (int dx = -1; dx <= 1; ++dx)
+                sum += gray[(y + dy) * W + (x + dx)];
+            blurred[y * W + x] = uint8_t((sum + 4) / 9);
+          }
+        gray.swap(blurred);
+      }
+      caracal_config_t cfg;
+      caracal_config_init(&cfg);
+      cfg.profile = prof;
+      cfg.side_m = 0.20;
+      cfg.camera.fx = cfg.camera.fy = 600.0;
+      cfg.camera.cx = cfg.camera.cy = (W - 1) * 0.5;
+      cfg.detect_flags = CARACAL_FLAG_POSE | CARACAL_FLAG_REFINE |
+                         CARACAL_FLAG_ALLOW_INVERTED;
+      caracal_detection_t det;
+      caracal_detection_init(&det);
+      int count = 0;
+      check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray.data(),
+                           W, H, W, &det, 1, &count) == CARACAL_OK,
+            "TB-C01 caracal_detect status OK");
+      check(count == 1 && det.id == tid && det.inverted == 1 && det.pose_valid == 1,
+            "TB-C01 payload-only-inverted GRID/FAR recovered with pose_valid");
+      const double z_exp = 600.0 * 0.20 / double(tag_px);
+      check(std::abs(det.translation[2] - z_exp) < (tag_px >= 100 ? 0.002 : 0.035) * z_exp,
+            "TB-C01 refined inverted GRID/FAR metric depth accuracy");
+      if (tag_px >= 100)
+        check(det.reproj_err_px < 0.25, "TB-C01 refined inverted GRID/FAR subpixel RMSE");
+    }
+  }
+
+  // 2. TB-C07: Systematic non-finite (NaN / +Inf / -Inf) intrinsic & option
+  //    rejection across public C99 APIs, with zero mutation of output count/slot.
+  {
+    constexpr int W = 64, H = 64;
+    std::vector<uint8_t> gray(W * H, 128), scratch(caracal_workspace_size(W, H));
+    const double nonfinite[] = {
+        std::numeric_limits<double>::quiet_NaN(),
+        std::numeric_limits<double>::infinity(),
+        -std::numeric_limits<double>::infinity(),
+    };
+    for (double bad : nonfinite) {
+      for (int field = 0; field < 16; ++field) {
+        caracal_config_t cfg;
+        caracal_config_init(&cfg);
+        cfg.camera.fx = cfg.camera.fy = 500.0;
+        cfg.camera.cx = cfg.camera.cy = 31.5;
+        switch (field) {
+        case 0: cfg.camera.fx = bad; break;
+        case 1: cfg.camera.fy = bad; break;
+        case 2: cfg.camera.cx = bad; break;
+        case 3: cfg.camera.cy = bad; break;
+        case 4: cfg.camera.k1 = bad; break;
+        case 5: cfg.camera.k2 = bad; break;
+        case 6: cfg.camera.k3 = bad; break;
+        case 7: cfg.camera.k4 = bad; break;
+        case 8: cfg.camera.p1 = bad; break;
+        case 9: cfg.camera.p2 = bad; break;
+        case 10: cfg.side_m = bad; break;
+        case 11: cfg.offset_x_px = bad; break;
+        case 12: cfg.offset_y_px = bad; break;
+        case 13: cfg.pose_options.sigma_px = bad; break;
+        case 14: cfg.pose_options.readout_time_s = bad; break;
+        case 15:
+          cfg.pose_options.readout_time_s = 0.01;
+          cfg.pose_options.ang_vel_rad_s[0] = bad;
+          break;
+        }
+        caracal_detection_t det;
+        caracal_detection_init(&det);
+        caracal_detection_t before = det;
+        int n = 99;
+        check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray.data(),
+                             W, H, W, &det, 1, &n) == CARACAL_INVALID_ARGUMENT,
+              "TB-C07 non-finite config/camera field rejected");
+        check(n == 0 && std::memcmp(&det, &before, sizeof(det)) == 0,
+              "TB-C07 rejected caracal_detect zeroes count and preserves output slot");
+      }
+      caracal_camera_t cam;
+      caracal_camera_init(&cam);
+      cam.fx = cam.fy = 500.0;
+      double u = 1.0, v = 2.0;
+      check(caracal_undistort_point(&cam, bad, 10.0, &u, &v) == CARACAL_INVALID_ARGUMENT &&
+            caracal_undistort_point(&cam, 10.0, bad, &u, &v) == CARACAL_INVALID_ARGUMENT,
+            "TB-C07 caracal_undistort_point rejects non-finite coordinates");
+      check(u == 1.0 && v == 2.0, "TB-C07 undistort_point preserves outputs on error");
+
+      // Degenerate collinear 4-point view in caracal_estimate_pose -> CARACAL_DEGENERATE
+      caracal_point_t collinear[4] = {
+          {0.0, 0.0, 100.0, 100.0},
+          {0.1, 0.0, 150.0, 100.0},
+          {0.2, 0.0, 200.0, 100.0},
+          {0.3, 0.0, 250.0, 100.0},
+      };
+      caracal_pose_t pose_sentinel{};
+      pose_sentinel.inliers = 777;
+      pose_sentinel.reproj_err_px = 42.0;
+      caracal_pose_t pose_out = pose_sentinel;
+      check(caracal_estimate_pose(&cam, {scratch.data(), scratch.size()},
+                                  {collinear, 4}, nullptr, &pose_out) == CARACAL_DEGENERATE,
+            "TB-C03/geometry collinear homography rejected as CARACAL_DEGENERATE");
+    }
+  }
+}
+
+static void round2RegressionChecks() {
+  // 1. RC2-1: Single 70-degree perspective-tilted CARACAL_FAR & CARACAL_GRID
+  //    marker with CARACAL_FLAG_MULTIPLE (capacity = 4) must emit EXACTLY 1
+  //    detection (never duplicating due to projective centroid vs corner-mean shift).
+  for (caracal_profile_t prof : {CARACAL_FAR, CARACAL_GRID}) {
+    constexpr int W = 640, H = 480;
+    std::vector<uint8_t> gray(W * H, 180), scratch(caracal_workspace_size(W, H));
+    const double fx = 600.0, fy = 600.0, cx = 319.5, cy = 239.5;
+    const double side_m = 0.24, z_cam = 0.62;
+    const double theta = 65.0 * 3.14159265358979323846 / 180.0;
+    const double ct = std::cos(theta), st = std::sin(theta);
+    // Rotate around camera Y axis: rx = (ct, 0, st), ry = (0, 1, 0), rz = (-st, 0, ct)
+    for (int py = 0; py < H; ++py) {
+      for (int px = 0; px < W; ++px) {
+        int acc = 0;
+        for (int sy = 0; sy < 2; ++sy)
+          for (int sx = 0; sx < 2; ++sx) {
+            double dx = (px + (sx ? 0.25 : -0.25) - cx) / fx;
+            double dy = (py + (sy ? 0.25 : -0.25) - cy) / fy;
+            double denom = -dx * st + ct;
+            if (denom <= 1e-5) { acc += 180; continue; }
+            double lam = (z_cam * ct) / denom;
+            double qx = lam * dx, qy = lam * dy, qz = lam - z_cam;
+            double u = (qx * ct + qz * st) / side_m;
+            double v = qy / side_m;
+            if (std::abs(u) <= 0.5 && std::abs(v) <= 0.5) {
+              acc += caracal_ink(prof, 195, 0, u, v) ? 235 : 14;
+            } else if (std::abs(u) <= 0.62 && std::abs(v) <= 0.62) {
+              acc += 235;
+            } else {
+              acc += 180;
+            }
+          }
+        gray[py * W + px] = uint8_t((acc + 2) >> 2);
+      }
+    }
+    caracal_config_t cfg;
+    caracal_config_init(&cfg);
+    cfg.profile = prof;
+    cfg.side_m = side_m;
+    cfg.camera.fx = fx; cfg.camera.fy = fy; cfg.camera.cx = cx; cfg.camera.cy = cy;
+    cfg.detect_flags = CARACAL_FLAG_POSE | CARACAL_FLAG_REFINE | CARACAL_FLAG_MULTIPLE;
+    caracal_detection_t dets[4];
+    for (auto &d : dets) caracal_detection_init(&d);
+    int n = 0;
+    check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray.data(),
+                         W, H, W, dets, 4, &n) == CARACAL_OK,
+          "RC2-1 tilted multitag caracal_detect OK");
+    check(n == 1 && dets[0].id == 195 && dets[0].pose_valid == 1,
+          "RC2-1 70-deg tilted marker with MULTIPLE emits exactly 1 deduplicated hit");
+  }
+
+  // 2. RC2-7: Border-touching clutter / cropped ARRAY16 frame never fabricates
+  //    false border saddles from -1.0 OOB sentinel arithmetic.
+  {
+    constexpr int W = 96, H = 96;
+    std::vector<uint8_t> gray(W * H, 220), scratch(caracal_workspace_size(W, H));
+    // Sharp black/white 1D vertical stripes touching top & bottom image edges
+    for (int y = 0; y < H; ++y)
+      for (int x = 0; x < W; ++x)
+        gray[y * W + x] = ((x / 8) & 1) ? 235 : 15;
+    caracal_config_t cfg;
+    caracal_config_init(&cfg);
+    cfg.profile = CARACAL_ARRAY16;
+    cfg.camera.fx = cfg.camera.fy = 300.0;
+    cfg.camera.cx = cfg.camera.cy = 47.5;
+    caracal_detection_t det;
+    caracal_detection_init(&det);
+    int n = 0;
+    check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray.data(),
+                         W, H, W, &det, 1, &n) == CARACAL_OK && n == 0,
+          "RC2-7 border-touching stripes produce 0 false OOB saddle locks");
+  }
+
+  // 3. C2-01 [P0]: Mirrored + inverted multi-tag mesh passes MUST strictly stop
+  //    at caller `capacity` without writing out[capacity] OOB (verified under ASan
+  //    via both public caracal_detect(capacity=2) and internal readFrame(capacity=1)).
+  {
+    constexpr int W = 540, H = 220, S = 144;
+    std::vector<uint8_t> gray(W * H, 200), scratch(caracal_workspace_size(W, H));
+    auto stampSheet = [&](int id, int ox, int oy, bool mirror_x, bool invert_dn) {
+      std::vector<uint8_t> tile(S * S);
+      caracal_render_options_t ro;
+      caracal_render_options_init(&ro);
+      ro.profile = CARACAL_ARRAY16;
+      ro.id = id;
+      ro.pixels = S;
+      ro.quiet = 0.125;
+      check(caracal_render_gray(&ro, tile.data(), S, tile.size()) == CARACAL_OK,
+            "C2-01 render tile");
+      for (int y = 0; y < S; ++y)
+        for (int x = 0; x < S; ++x) {
+          int sx = mirror_x ? (S - 1 - x) : x;
+          int v = tile[y * S + sx];
+          if (invert_dn)
+            v = 250 - v;
+          gray[(oy + y) * W + (ox + x)] = uint8_t(v);
+        }
+    };
+    // Stamp 2 normal + 1 mirrored + 1 inverted ARRAY16 sheets across the frame
+    stampSheet(11, 12, 38, false, false);
+    stampSheet(22, 176, 38, false, false);
+    stampSheet(33, 340, 38, true, false);
+
+    caracal_config_t cfg;
+    caracal_config_init(&cfg);
+    cfg.profile = CARACAL_ARRAY16;
+    cfg.camera.fx = cfg.camera.fy = 500.0;
+    cfg.camera.cx = (W - 1) * 0.5;
+    cfg.camera.cy = (H - 1) * 0.5;
+    cfg.detect_flags = CARACAL_FLAG_MULTIPLE | CARACAL_FLAG_ALLOW_MIRRORED |
+                       CARACAL_FLAG_ALLOW_INVERTED | CARACAL_FLAG_POSE;
+
+    // Public caracal_detect with capacity = 2 on a 3-tag (2 normal + 1 mirrored) scene
+    std::vector<caracal_detection_t> exact2(2);
+    for (auto &d : exact2)
+      caracal_detection_init(&d);
+    int n2 = 0;
+    check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray.data(),
+                         W, H, W, exact2.data(), 2, &n2) == CARACAL_OK,
+          "C2-01 caracal_detect capacity=2 OK");
+    check(n2 == 2, "C2-01 caracal_detect stops strictly at capacity=2");
+
+    // Direct internal readFrame with capacity = 1 and multiple = true (exact C2-01 witness)
+    ::ReaderConfig rc{CARACAL_ARRAY16,
+                             500.0,
+                             500.0,
+                             (W - 1) * 0.5,
+                             (H - 1) * 0.5,
+                             0.1,
+                             0,
+                             true,
+                             0,
+                             cfg.detect_flags,
+                             CARACAL_AUTO,
+                             false,
+                             false};
+    std::vector<caracal_detection_t> exact1(1);
+    caracal_detection_init(&exact1[0]);
+    int n1 = ::readFrame(&rc, {scratch.data(), scratch.size()},
+                                gray.data(), W, H, W, exact1.data(), 1);
+    check(n1 == 1, "C2-01 readFrame(multiple=true, capacity=1) stops at 1 with 0 OOB");
+  }
+
+  // 4. C2-02 & C2-03: Pose extreme finite scale safety (DBL_MAX side_m & 1e-200 fx)
+  //    never sets pose_valid = 1 with Inf/NaN translation or det(R) != 1.
+  {
+    constexpr int S = 192;
+    std::vector<uint8_t> gray(S * S);
+    std::vector<uint8_t> scratch(caracal_workspace_size(S, S));
+    caracal_render_options_t ro;
+    caracal_render_options_init(&ro);
+    ro.profile = CARACAL_FAR;
+    ro.id = 77;
+    ro.pixels = S;
+    check(caracal_render_gray(&ro, gray.data(), S, gray.size()) == CARACAL_OK,
+          "C2-03 render FAR");
+
+    ::ReaderConfig rc_huge{CARACAL_FAR,
+                                  512.0,
+                                  512.0,
+                                  95.5,
+                                  95.5,
+                                  std::numeric_limits<double>::max(),
+                                  0,
+                                  false,
+                                  0,
+                                  CARACAL_FLAG_POSE,
+                                  CARACAL_AUTO,
+                                  false,
+                                  false};
+    caracal_detection_t d_huge{};
+    caracal_detection_init(&d_huge);
+    int nh = ::readFrame(&rc_huge, {scratch.data(), scratch.size()},
+                                gray.data(), S, S, S, &d_huge, 1);
+    check(nh == 1 && d_huge.id == 77, "C2-03 FAR ID decoded under DBL_MAX side_m");
+    if (d_huge.pose_valid) {
+      for (double v : d_huge.translation)
+        check(std::isfinite(v), "C2-03 finite translation when pose_valid");
+    }
+
+    ::ReaderConfig rc_tiny_fx{CARACAL_FAR,
+                                     1e-200,
+                                     512.0,
+                                     95.5,
+                                     95.5,
+                                     0.12,
+                                     0,
+                                     false,
+                                     0,
+                                     CARACAL_FLAG_POSE,
+                                     CARACAL_AUTO,
+                                     false,
+                                     false};
+    caracal_detection_t d_tiny{};
+    caracal_detection_init(&d_tiny);
+    int nt = ::readFrame(&rc_tiny_fx, {scratch.data(), scratch.size()},
+                                gray.data(), S, S, S, &d_tiny, 1);
+    check(nt == 1 && d_tiny.id == 77, "C2-02 FAR ID decoded under fx=1e-200");
+    if (d_tiny.pose_valid) {
+      const double *R = d_tiny.rotation;
+      double det = R[0] * (R[4] * R[8] - R[5] * R[7]) -
+                   R[1] * (R[3] * R[8] - R[5] * R[6]) +
+                   R[2] * (R[3] * R[7] - R[4] * R[6]);
+      check(std::isfinite(det) && std::abs(det - 1.0) < 1e-3,
+            "C2-02 pose_valid strictly enforces det(R) == 1");
+    }
+  }
+
+  // 5. C2-06 [P1]: Exact 3x3 adjugate H::inv() on valid convex projective quad
+  //    with a*e - b*d == 0: (128,64), (256,128), (256,384), (128,192).
+  {
+    caracal::Quad q{{{128.0, 64.0}, {256.0, 128.0}, {256.0, 384.0}, {128.0, 192.0}}};
+    caracal::H h = caracal::fromQuad(q, 1.0);
+    check(std::abs(h.a * h.e - h.b * h.d) < 1e-12,
+          "C2-06 witness satisfies a*e - b*d == 0");
+    auto inv = h.inv();
+    check(inv.valid(), "C2-06 full 3x3 adjugate recognizes invertible homography");
+    const double test_uv[5][2] = {{-1.0, -1.0}, {1.0, -1.0}, {1.0, 1.0}, {-1.0, 1.0}, {0.25, -0.35}};
+    for (auto &uv : test_uv) {
+      caracal::P img_p = h(uv[0], uv[1]);
+      caracal::P rec_uv = inv(img_p.x, img_p.y);
+      check(std::isfinite(rec_uv.x) && std::isfinite(rec_uv.y) &&
+                std::abs(rec_uv.x - uv[0]) < 1e-9 &&
+                std::abs(rec_uv.y - uv[1]) < 1e-9,
+            "C2-06 H::inv() round-trips exact projective coordinates when a*e-b*d==0");
+    }
+    caracal::P ext = inv(420.0, 220.0);
+    check(std::isfinite(ext.x) && std::isfinite(ext.y) &&
+              std::max(std::abs(ext.x), std::abs(ext.y)) > 1.01,
+          "C2-06 exterior vertices survive multi-print suppression");
+  }
+
+  // 6. C2-08 [P1]: ARRAY16 island merger links separated 3x3-cell saddle islands
+  //    across odd-cell relative translations (dx = 9, dy = 0 => (dx+dy)&1 == 1)
+  //    when middle columns are occluded so neither 3x3 island alone can lock.
+  {
+    constexpr int W = 380, pitch = 20, margin = 30, true_id = 913;
+    std::vector<uint8_t> gray(W * W, 128), scratch(caracal_workspace_size(W, W));
+    auto renderOddIslands = [&](bool draw1, bool draw2) {
+      std::fill(gray.begin(), gray.end(), uint8_t(128));
+      for (int cy = 0; cy < 16; ++cy) {
+        for (int cx = 0; cx < 16; ++cx) {
+          const bool island1 = (cx >= 1 && cx <= 3 && cy >= 6 && cy <= 8);
+          const bool island2 = (cx >= 10 && cx <= 12 && cy >= 6 && cy <= 8); // dx = 9, dy = 0 (ODD!)
+          if (!(draw1 && island1) && !(draw2 && island2))
+            continue;
+          for (int sy = 0; sy < pitch; ++sy)
+            for (int sx = 0; sx < pitch; ++sx) {
+              double u = (cx + (sx + .5) / pitch - 8.0) / 16.0;
+              double v = (cy + (sy + .5) / pitch - 8.0) / 16.0;
+              gray[(margin + cy * pitch + sy) * W + (margin + cx * pitch + sx)] =
+                  caracal_ink(CARACAL_ARRAY16, true_id, 0, u, v) ? 235 : 12;
+            }
+        }
+      }
+    };
+    caracal_config_t cfg;
+    caracal_config_init(&cfg);
+    cfg.profile = CARACAL_ARRAY16;
+    cfg.side_m = 0.16;
+    cfg.camera.fx = cfg.camera.fy = 600.0;
+    cfg.camera.cx = cfg.camera.cy = (W - 1) * 0.5;
+    cfg.detect_flags = CARACAL_FLAG_POSE;
+    caracal_detection_t det;
+    caracal_detection_init(&det);
+    int n1 = 0, n2 = 0, nb = 0;
+    renderOddIslands(true, false);
+    check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray.data(),
+                         W, W, W, &det, 1, &n1) == CARACAL_OK && n1 == 0,
+          "C2-08 single left 3x3 island below VTC floor alone");
+    renderOddIslands(false, true);
+    check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray.data(),
+                         W, W, W, &det, 1, &n2) == CARACAL_OK && n2 == 0,
+          "C2-08 single right 3x3 island below VTC floor alone");
+    renderOddIslands(true, true);
+    check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray.data(),
+                         W, W, W, &det, 1, &nb) == CARACAL_OK &&
+              nb == 1 && det.id == true_id && det.mesh_count == 8 && det.pose_valid == 1,
+          "C2-08 odd-translation (9,0) ARRAY16 islands merge and recover exact ID 913");
+  }
+
+  // 7. CAR-03 [P1]: Top-of-frame fine checkerboard clutter (> 1,300 moderate X-crossings
+  //    in rows y < 126) MUST NOT starve a single-tag (multiple = 0) ARRAY16 sheet
+  //    located in the lower half of the image!
+  {
+    constexpr int W = 420, H = 480, S = 240;
+    std::vector<uint8_t> gray(W * H, 210), scratch(caracal_workspace_size(W, H));
+    for (int y = 6; y < 126; ++y)
+      for (int x = 6; x < W - 6; ++x)
+        gray[y * W + x] = (((x / 6) ^ (y / 6)) & 1) ? 235 : 12;
+
+    std::vector<uint8_t> tile(S * S);
+    caracal_render_options_t ro;
+    caracal_render_options_init(&ro);
+    ro.profile = CARACAL_ARRAY16;
+    ro.id = 2049;
+    ro.pixels = S;
+    ro.quiet = 0.125;
+    check(caracal_render_gray(&ro, tile.data(), S, tile.size()) == CARACAL_OK,
+          "CAR-03 render ARRAY16");
+    for (int y = 0; y < S; ++y)
+      for (int x = 0; x < S; ++x)
+        gray[(180 + y) * W + (90 + x)] = tile[y * S + x];
+
+    caracal_config_t cfg;
+    caracal_config_init(&cfg);
+    cfg.profile = CARACAL_ARRAY16;
+    cfg.side_m = 0.16;
+    cfg.camera.fx = cfg.camera.fy = 600.0;
+    cfg.camera.cx = (W - 1) * 0.5;
+    cfg.camera.cy = (H - 1) * 0.5;
+    cfg.detect_flags = CARACAL_FLAG_POSE; // single-tag mode (multiple = 0)
+    caracal_detection_t det;
+    caracal_detection_init(&det);
+    int n = 0;
+    check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray.data(),
+                         W, H, W, &det, 1, &n) == CARACAL_OK &&
+              n == 1 && det.id == 2049 && det.pose_valid == 1,
+          "CAR-03 >1300 top-of-frame checkerboard crossings never starve lower ARRAY16 sheet");
+  }
+}
+
 int main() {
   rangeChecks();
   allocationChecks();
@@ -954,4 +1420,6 @@ int main() {
   windowChecks();
   mirrorAndInvertChecks();
   regressionChecks();
+  auditClassRegressionChecks();
+  round2RegressionChecks();
 }

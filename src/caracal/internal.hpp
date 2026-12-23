@@ -39,6 +39,14 @@ struct P {
   P unit() const { return *this * (1 / max(1e-9, len())); }
 };
 using Quad = array<P, 4>;
+struct HInv {
+  double m00, m01, m02, m10, m11, m12, m20, m21, m22;
+  bool valid() const { return isfinite(m00); }
+  P operator()(double x = 0, double y = 0) const {
+    double z = 1.0 / (m20 * x + m21 * y + m22);
+    return {(m00 * x + m01 * y + m02) * z, (m10 * x + m11 * y + m12) * z};
+  }
+};
 struct H {
   double a, b, c, d, e, f, g = 0, h = 0;
   P operator()(double x = 0, double y = 0) const {
@@ -55,11 +63,14 @@ struct H {
     P p = (*this)(x, y);
     return {a * z, b * z, p.x, d * z, e * z, p.y, g * z, h * z};
   }
-  H inv() const {
-    double z = 1 / (a * e - b * d);
-    return {(e - f * h) * z,     (c * h - b) * z,    (b * f - c * e) * z,
-            (f * g - d) * z,     (a - c * g) * z,    (c * d - a * f) * z,
-            (d * h - e * g) * z, (b * g - a * h) * z};
+  HInv inv() const {
+    double m00 = e - f * h, m01 = c * h - b, m02 = b * f - c * e;
+    double m10 = f * g - d, m11 = a - c * g, m12 = c * d - a * f;
+    double m20 = d * h - e * g, m21 = b * g - a * h, m22 = a * e - b * d;
+    double det = a * m00 + b * m10 + c * m20;
+    if (!(isfinite(det) && abs(det) > 1e-18))
+      return {NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN};
+    return {m00, m01, m02, m10, m11, m12, m20, m21, m22};
   }
   Quad corners(double r) const {
     return {(*this)(-r, -r), (*this)(r, -r), (*this)(r, r), (*this)(-r, r)};
@@ -90,9 +101,10 @@ struct Image {
     int x = int(p.x), y = int(p.y);
     double u = p.x - x, v = p.y - y;
     if (!hflip && !invert) [[likely]] {
-      auto a = data + ptrdiff_t(y) * stride + x;
+      const ptrdiff_t s = stride;
+      auto a = data + ptrdiff_t(y) * s + x;
       return (a[0] + u * (a[1] - a[0])) * (1 - v) +
-             v * (a[stride] + u * (a[stride + 1] - a[stride]));
+             v * (a[s] + u * (a[s + 1] - a[s]));
     }
     double a00 = at(x, y), a10 = at(x + 1, y);
     double a01 = at(x, y + 1), a11 = at(x + 1, y + 1);
@@ -269,12 +281,12 @@ void wasm_segment_4tiles(const uint8_t *r0, const uint8_t *r1,
                          const uint8_t *r2, const uint8_t *r3, bool invert,
                          uint32_t &lo_pack, uint32_t &hi_pack,
                          uint32_t &sat_mask4);
-bool wasm_tile4x4_all_ge(const uint8_t *r0, int stride, uint8_t th);
+bool wasm_tile4x4_all_ge(const uint8_t *r0, ptrdiff_t stride, uint8_t th);
 uint32_t wasm_edges_4x4_mask(const uint8_t *p, ptrdiff_t stride, int th,
                              int pass, int hi);
 int wasm_skip_ge_u8(const uint8_t *row, int x, int w, uint8_t th, bool invert);
 int wasm_skip_lt_u8(const uint8_t *row, int x, int w, uint8_t th, bool invert);
-void wasm_tile_grad_tensor(const uint8_t *r0, int stride, int &a, int &b,
+void wasm_tile_grad_tensor(const uint8_t *r0, ptrdiff_t stride, int &a, int &b,
                            int &c);
 uint32_t wasm_fine_saddle_mask8(const uint8_t *rm1, const uint8_t *r0,
                                 const uint8_t *rp1, int x);

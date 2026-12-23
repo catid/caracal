@@ -79,7 +79,7 @@ P subpixel(Image im, int x, int y, int radius) {
 // At two pixels per microcell a wider stencil reaches the next pip.
 // Fit a quadratic on the 3x3 sample and solve for its stationary point.
 int fine(Image im, Vertex *v, [[maybe_unused]] uint8_t *scratch,
-         bool sharpOnly = false) {
+         bool sharpOnly = false, bool reverseY = false) {
   int n = 0;
   const bool direct = !im.hflip && !im.invert;
   auto process_px = [&](int x, int y) {
@@ -139,7 +139,7 @@ int fine(Image im, Vertex *v, [[maybe_unused]] uint8_t *scratch,
       return;
     int near = n;
     for (int j = n - 1; j >= 0; j--) {
-      if (p.y - v[j].p.y > 5)
+      if (abs(p.y - v[j].p.y) > 5)
         break;
       if ((v[j].p - p).sq() < 5) {
         near = j;
@@ -155,7 +155,8 @@ int fine(Image im, Vertex *v, [[maybe_unused]] uint8_t *scratch,
     v[near] = {p, best};
   };
   // Fix early returns inside process_px lambda above
-  for (int y = 3; y < im.h - 3; y++) {
+  for (int yi = 3; yi < im.h - 3; yi++) {
+    const int y = reverseY ? (im.h - 1 - yi) : yi;
     int x = 3;
 #if defined(__aarch64__)
     if (!im.hflip && !im.invert) {
@@ -451,7 +452,11 @@ int vertices(Image im, Vertex *v, [[maybe_unused]] uint8_t *scratch) {
 double polarity(Image im, P p, P a, P b) {
   a = a * .12;
   b = b * .12;
-  return min(im(p - a - b), im(p + a + b)) - max(im(p - a + b), im(p + a - b));
+  double s0 = im(p - a - b), s1 = im(p + a + b),
+         s2 = im(p - a + b), s3 = im(p + a - b);
+  if (s0 < 0 || s1 < 0 || s2 < 0 || s3 < 0)
+    return -1.0;
+  return min(s0, s1) - max(s2, s3);
 }
 // ---------------------------------------------------------------------------
 // CARACAL_GRID & CARACAL_ARRAY16 Joint 4-Term Pip Walsh Scorer + 5-Axis H0 Gate
@@ -1030,7 +1035,7 @@ struct Grid {
   H h{};
 };
 bool consensus(Image im, const Vertex *v, int n, Grid &g, P a, P b) {
-  H inv = g.h.inv();
+  auto inv = g.h.inv();
   g.n = 0;
   g.score = 0;
   int used[13][13]{};
@@ -1255,13 +1260,12 @@ static Hit linkMesh(Image im, Layout layout, const Vertex *v, int n,
         if (abs(c10.x - ux) > 0.25 || abs(c10.y - uy) > 0.25 ||
             abs(c01.x - vx) > 0.25 || abs(c01.y - vy) > 0.25)
           continue;
-        if (ux * vy - uy * vx != 1 || abs(ux) + abs(uy) != 1 ||
+        if (ux == 0 || ux * vy - uy * vx != 1 || abs(ux) + abs(uy) != 1 ||
             abs(vx) + abs(vy) != 1)
           continue;
 
         P c00 = aff(ok);
         const int cx0 = int(round(c00.x)), cy0 = int(round(c00.y));
-        const int req_parity = (ux == 0) ? 1 : 0;
         double best_err = 0.16;
         int best_rx = 0, best_ry = 0;
         H best_h{};
@@ -1270,8 +1274,6 @@ static Hit linkMesh(Image im, Layout layout, const Vertex *v, int n,
         for (int dy = -1; dy <= 1; ++dy) {
           for (int dx = -1; dx <= 1; ++dx) {
             const int rx0 = cx0 + dx, ry0 = cy0 + dy;
-            if (((rx0 + ry0) & 1) != req_parity)
-              continue;
             if (abs(c00.x - rx0) > 1.15 || abs(c00.y - ry0) > 1.15)
               continue;
             int min_x = vx_u[0], max_x = vx_u[0], min_y = vy_u[0],
@@ -1304,16 +1306,24 @@ static Hit linkMesh(Image im, Layout layout, const Vertex *v, int n,
             H cand_h;
             if (!fitH(eq, cand_h) || abs(cand_h.g) + abs(cand_h.h) >= .085)
               continue;
-            H cand_inv = cand_h.inv();
+            auto cand_inv = cand_h.inv();
             double max_e = 0.0;
             for (int i = 0; i < mv && max_e <= best_err; ++i) {
               P u = cand_inv(v[vid_u[i]].p.x, v[vid_u[i]].p.y);
+              if (!isfinite(u.x) || !isfinite(u.y)) {
+                max_e = 1e9;
+                break;
+              }
               max_e = max({max_e, abs(u.x - vx_u[i]), abs(u.y - vy_u[i])});
             }
             for (int i = 0; i < gk.n && max_e <= best_err; ++i) {
               int tx = rx0 + ux * gk.x[i] + vx * gk.y[i];
               int ty = ry0 + uy * gk.x[i] + vy * gk.y[i];
               P u = cand_inv(v[gk.ids[i]].p.x, v[gk.ids[i]].p.y);
+              if (!isfinite(u.x) || !isfinite(u.y)) {
+                max_e = 1e9;
+                break;
+              }
               max_e = max({max_e, abs(u.x - tx), abs(u.y - ty)});
             }
             if (max_e < best_err) {
@@ -1421,7 +1431,7 @@ Hit mesh(Image im, Layout l, const caracal_detection_t *known, int count) {
       int keep = 0;
       for (int k = 0; k < n; k++) {
         auto x = inv(v[k].p.x, v[k].p.y);
-        if (max(abs(x.x), abs(x.y)) > 1.01)
+        if (!isfinite(x.x) || !isfinite(x.y) || max(abs(x.x), abs(x.y)) > 1.01)
           v[keep++] = v[k];
       }
       n = keep;
@@ -1432,11 +1442,13 @@ Hit mesh(Image im, Layout l, const caracal_detection_t *known, int count) {
   if (hit.id >= 0)
     return hit;
   hit = linkMesh(im, l, v, remaining(vertices(im, v, l.scratch)));
-  if ((known || l.sheet) && hit.id < 0) {
-    // Multiple sharply sampled sheets can fill the bounded candidate
-    // list with weak, off-grid crossings in the first few raster rows.
-    // Give discontinuous crossings a separate pass over the full image.
+  if (hit.id < 0) {
+    // Multiple sharply sampled sheets or top-of-frame texture can fill the
+    // bounded candidate list in the first few raster rows. Retry sharp
+    // crossings first, then scan bottom-up while preserving local contiguity.
     hit = linkMesh(im, l, v, remaining(fine(im, v, l.scratch, true)));
+    if (hit.id < 0)
+      hit = linkMesh(im, l, v, remaining(fine(im, v, l.scratch, false, true)));
   }
   if (l.sheet && hit.id < 0 && !(l.flags & CARACAL_FLAG_FAST)) {
     hit = linkMesh(im, l, v, remaining(fine(im, v, l.scratch)), true);

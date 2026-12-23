@@ -21,6 +21,56 @@ const (
 	M3
 )
 
+const (
+	StatusOK = iota
+	StatusInvalidArgument
+	StatusABIMismatch
+	StatusBufferTooSmall
+	StatusUnsupportedBackend
+	StatusDegenerate
+	StatusNoConvergence
+)
+
+const (
+	BackendAuto = iota
+	BackendScalar
+	BackendAVX2
+	BackendAVX512BW
+	BackendNEON
+	BackendWasmSIMD128
+)
+
+const (
+	FlagNone          = 0
+	FlagAllowMirrored = 1
+	FlagAllowInverted = 2
+	FlagPose          = 4
+	FlagRefine        = 8
+	FlagMultiple      = 16
+	FlagUndistort     = 32
+	FlagFast          = 64
+)
+
+func StatusString(status int) string {
+	return C.GoString(C.caracal_status_string(C.caracal_status_t(status)))
+}
+
+func BackendName(backend int) string {
+	return C.GoString(C.caracal_backend_name(C.int(backend)))
+}
+
+func AvailableBackends() uint32 {
+	return uint32(C.caracal_available_backends())
+}
+
+func ActiveBackend(requested int) int {
+	return int(C.caracal_active_backend(C.int(requested)))
+}
+
+func Available(backend int) bool {
+	return C.caracal_available(C.int(backend)) != 0
+}
+
 type Camera struct {
 	Fx, Fy, Cx, Cy float64
 	Model          uint32
@@ -39,7 +89,8 @@ type Detection struct {
 	Covariance       [36]float64
 	CovarianceValid  bool
 	Points           []Point
-	ID, Tier         int
+	ID, Tier, MeshCount int
+	MeshXY           []float64
 	PoseValid        bool
 	Corners          [8]float64
 	Rotation         [9]float64
@@ -135,6 +186,13 @@ func (r *Detector) DetectWithOptions(gray []byte, stride int, camera Camera, sid
 			}
 		}
 		v.Tier = int(d.tier)
+		v.MeshCount = int(d.mesh_count)
+		if v.MeshCount > 0 && v.MeshCount <= 225 {
+			v.MeshXY = make([]float64, v.MeshCount*2)
+			for j := 0; j < v.MeshCount*2; j++ {
+				v.MeshXY[j] = float64(d.mesh_xy[j])
+			}
+		}
 		v.PoseValid = d.pose_valid != 0
 		v.RMSE = float64(d.reproj_err_px)
 		v.Confidence = float64(d.confidence)

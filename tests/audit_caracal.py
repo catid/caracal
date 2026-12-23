@@ -1,32 +1,29 @@
 """Audit static (.a), shared (.so), and WebAssembly (.o / .wasm) Caracal 1.0 artifacts."""
 import argparse
-import glob
 import os
 import re
 import shutil
-import struct
 import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_CARACAL_EXPORTS = set(re.findall(r"\bcaracal_\w+(?=;)", (ROOT / "src/caracal.map").read_text()))
-assert len(EXPECTED_CARACAL_EXPORTS) == 27
-assert {"_"+s for s in EXPECTED_CARACAL_EXPORTS} == set((ROOT / "src/caracal.exports").read_text().split())
-EXPECTED_WASM_FUNC_EXPORTS = EXPECTED_CARACAL_EXPORTS
 
-def audit_stack(bdir):
-    base = bdir / "CMakeFiles/caracal_obj.dir"
-    frames = []
-    for obj in base.rglob("*.o"):
-        report = obj.with_suffix(".su")
-        assert report.exists(), report
-        for line in report.read_text().splitlines():
-            name, size, kind = line.rsplit("\t", 2)
-            assert kind in {"static", "dynamic,bounded"}, line
-            frames.append((int(size), name))
-    print("Largest stack frame", max(frames))
-    assert max(frames)[0] <= 12288, sorted(frames, reverse=True)[:5]
+def ensure(cond, msg):
+    if not cond:
+        raise RuntimeError(str(msg))
+
+
+ROOT = Path(__file__).resolve().parents[1]
+EXPECTED_CARACAL_EXPORTS = set(
+    re.findall(r"\bcaracal_\w+(?=;)", (ROOT / "src/caracal.map").read_text())
+)
+ensure(len(EXPECTED_CARACAL_EXPORTS) == 27, f"Expected 27 exports, got {len(EXPECTED_CARACAL_EXPORTS)}")
+ensure(
+    {"_" + s for s in EXPECTED_CARACAL_EXPORTS}
+    == set((ROOT / "src/caracal.exports").read_text().split()),
+    "src/caracal.map and src/caracal.exports symbol sets differ",
+)
+EXPECTED_WASM_FUNC_EXPORTS = EXPECTED_CARACAL_EXPORTS
 
 LINKER_MARKER_SYMS = {
     "_edata",
@@ -40,6 +37,10 @@ LINKER_MARKER_SYMS = {
 
 WASM_SIMD_MNEMONIC_RE = re.compile(
     r"\b(?:v128\.|i8x16\.|u8x16\.|i16x8\.|u16x8\.|i32x4\.|u32x4\.|i64x2\.|u64x2\.|f32x4\.|f64x2\.)[a-z0-9_]+\b"
+)
+
+WASM_RELAXED_SIMD_RE = re.compile(
+    r"\b(?:i8x16|i16x8|i32x4|i64x2|f32x4|f64x2)\.relaxed_[a-z0-9_]+\b"
 )
 
 
@@ -60,10 +61,14 @@ def pick_tool(llvm_names, gnu_name):
     return found, False
 
 
-OBJDUMP, IS_LLVM_OBJDUMP = pick_tool(["llvm-objdump-20", "llvm-objdump-19", "llvm-objdump-18", "llvm-objdump"], "objdump")
+OBJDUMP, IS_LLVM_OBJDUMP = pick_tool(
+    ["llvm-objdump-20", "llvm-objdump-19", "llvm-objdump-18", "llvm-objdump"], "objdump"
+)
 NM, _ = pick_tool(["llvm-nm-20", "llvm-nm-19", "llvm-nm-18", "llvm-nm"], "nm")
 SIZE, _ = pick_tool(["llvm-size-20", "llvm-size-19", "llvm-size-18", "llvm-size"], "size")
-READELF, _ = pick_tool(["llvm-readelf-20", "llvm-readelf-19", "llvm-readelf-18", "llvm-readelf"], "readelf")
+READELF, _ = pick_tool(
+    ["llvm-readelf-20", "llvm-readelf-19", "llvm-readelf-18", "llvm-readelf"], "readelf"
+)
 
 
 def run_tool(cmd):
@@ -77,124 +82,224 @@ def objdump_disasm(paths, is_wasm=False):
     return run_tool([*args, *paths])
 
 
-def check_no_banned_symbols(nm_text, label):
-    assert not re.search(
-        r"_GLOBAL__sub_I|__cxx_global_var_init|__cxa_guard|\bDictionary\b",
-        nm_text,
-    ), f"Forbidden static constructor or guard in {label}"
-    assert not re.search(
-        r"\bU (?:malloc|calloc|realloc|aligned_alloc|posix_memalign|operator new|_Znwm|_Znam)\b",
-        nm_text,
-    ), f"Forbidden heap allocator import in {label}"
-    assert not re.search(
-        r"\bU (?:__cxa_throw|__cxa_allocate_exception|__cxa_begin_catch)\b|\b_ZTI",
-        nm_text,
-    ), f"Forbidden C++ exception/RTTI symbol in {label}"
+def discover_objects(target_path: Path, explicit_objects):
+    if explicit_objects:
+        objs = [str(Path(p).resolve()) for p in explicit_objects]
+        for o in objs:
+            ensure(Path(o).is_file(), f"Explicit object file missing: {o}")
+        return sorted(objs)
+    cur = target_path.resolve().parent
+    for _ in range(4):
+        cand = cur / "CMakeFiles/caracal_obj.dir"
+        if cand.is_dir():
+            objs = sorted(map(str, cand.rglob("*.o")))
+            if objs:
+                return objs
+        cur = cur.parent
+    return []
+
+
+def audit_stack(target_path: Path, explicit_objects=None):
+    objs = discover_objects(target_path, explicit_objects)
+    ensure(objs, f"Could not locate object files for stack audit near {target_path}")
+    frames = []
+    for o in objs:
+        report = Path(o).with_suffix(".su")
+        ensure(report.exists(), f"Missing .su stack report: {report}")
+        for line in report.read_text().splitlines():
+            name, size, kind = line.rsplit("\t", 2)
+            ensure(kind in {"static", "dynamic,bounded"}, f"Unbounded stack frame: {line}")
+            frames.append((int(size), name))
+    ensure(frames, f"No stack frames parsed for {target_path}")
+    print("Largest stack frame", max(frames))
+    ensure(max(frames)[0] <= 12288, f"Stack frame > 12288 B: {sorted(frames, reverse=True)[:5]}")
+
+
+def check_no_banned_symbols(nm_raw, nm_demangled, label):
+    ensure(
+        not re.search(
+            r"_GLOBAL__sub_I|__cxx_global_var_init|__cxa_guard|\bDictionary\b",
+            nm_raw,
+        ),
+        f"Forbidden static constructor or guard in {label}",
+    )
+    ensure(
+        not re.search(
+            r"\bU (?:malloc|calloc|realloc|aligned_alloc|posix_memalign|_Znwm|_Znam|_ZdlPv|_ZdaPv)\b",
+            nm_raw,
+        )
+        and not re.search(r"\bU operator new\b", nm_demangled),
+        f"Forbidden heap allocator import in {label}",
+    )
+    ensure(
+        not re.search(
+            r"\bU (?:__cxa_throw|__cxa_allocate_exception|__cxa_begin_catch)\b|\b_ZT[ISV][A-Za-z0-9_]+",
+            nm_raw,
+        )
+        and not re.search(r"\btypeinfo (?:for|name for)\b", nm_demangled),
+        f"Forbidden C++ exception/RTTI symbol in {label}",
+    )
+
+
+def _check_no_wasm_relaxed_simd(dis_text: str, label: str):
+    hits = WASM_RELAXED_SIMD_RE.findall(dis_text)
+    ensure(not hits, f"Forbidden WASM Relaxed-SIMD instructions in {label}: {hits[:8]}")
 
 
 def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
-    nm_out = run_tool([NM, "-C", *unit_paths])
-    check_no_banned_symbols(nm_out, label)
+    nm_raw = run_tool([NM, *unit_paths])
+    nm_demangled = run_tool([NM, "-C", *unit_paths])
+    check_no_banned_symbols(nm_raw, nm_demangled, label)
+    for up in unit_paths:
+        bname = os.path.basename(up)
+        if "avx" in bname and up.endswith(".o"):
+            up_nm = run_tool([NM, up])
+            weak_syms = re.findall(r"^\S*\s+[Ww]\s+(\S+)$", up_nm, re.M)
+            ensure(
+                not weak_syms,
+                f"Forbidden weak/COMDAT symbol in AVX TU {bname} (risk of baseline COMDAT SIGILL): {weak_syms}",
+            )
 
     is_wasm = any(p.endswith(".wasm") for p in unit_paths)
     hdrs = run_tool([OBJDUMP, "-h", *unit_paths])
-    assert not re.search(r"\.init_array|\.ctors\b", hdrs), f"Static init section found in {label}"
+    ensure(
+        not re.search(r"\.init_array|\.ctors\b", hdrs),
+        f"Static init section found in {label}",
+    )
 
     if "file format wasm" not in hdrs.lower():
         sizes = run_tool([SIZE, *unit_paths])
         print(sizes, end="")
         rows = [r for r in sizes.splitlines()[1:] if r.strip()]
-        assert rows, f"No size rows emitted for {label}"
+        ensure(rows, f"No size rows emitted for {label}")
         for row in rows:
             cols = row.split()
-            assert int(cols[2]) == 0, f"Non-zero BSS in {label}: {row}"
+            ensure(int(cols[2]) == 0, f"Non-zero BSS in {label}: {row}")
     else:
         is_wasm = True
-        assert not re.search(r"\.bss\.", hdrs), f"Non-zero .bss section in WASM {label}"
+        ensure(not re.search(r"\.bss\.", hdrs), f"Non-zero .bss section in WASM {label}")
 
     dis = objdump_disasm(unit_paths, is_wasm=is_wasm)
     parts = re.split(r"(?m)^([^\n:]*\.(?:o|obj))\)?:\s+file format\s+([^\s\n]+)", dis)
-    assert len(parts) > 1, f"Failed to parse object disassembly headers for {label}"
+    ensure(len(parts) > 1, f"Failed to parse object disassembly headers for {label}")
 
-    saw_wasm_simd_tu = False
+    wasm_simd_tus = set()
     for i in range(1, len(parts), 3):
-        member = os.path.basename(parts[i].split("(")[-1])
+        raw_path = parts[i].split("(")[-1]
+        member = os.path.basename(raw_path)
         fmt = parts[i + 1].lower()
         asm = parts[i + 2]
 
         if "wasm" in fmt:
+            _check_no_wasm_relaxed_simd(asm, member)
             simd_hits = WASM_SIMD_MNEMONIC_RE.findall(asm)
             if "wasm_simd128" in member:
-                saw_wasm_simd_tu = True
-                assert simd_hits, f"Expected WASM SIMD128 instructions in {member}, found 0"
-                assert any(m.startswith("i16x8.") for m in simd_hits), (
-                    f"Missing i16x8.* FWHT butterflies in {member}"
+                wasm_simd_tus.add(raw_path)
+                ensure(simd_hits, f"Expected WASM SIMD128 instructions in {member}, found 0")
+                ensure(
+                    any(m.startswith("i16x8.") for m in simd_hits),
+                    f"Missing i16x8.* FWHT butterflies in {member}",
                 )
             else:
-                assert not simd_hits, (
-                    f"WASM SIMD128 leak in baseline TU {member}: {simd_hits[:5]}"
+                ensure(
+                    not simd_hits,
+                    f"WASM SIMD128 leak in baseline TU {member}: {simd_hits[:5]}",
                 )
 
-        elif "x86-64" in fmt or "x86_64" in fmt or "i386" in fmt or "elf64-x86-64" in fmt or "elf32-i386" in fmt:
-            assert not re.search(r"\bvpdp\w+", asm), f"Forbidden VNNI instruction in {member}"
+        elif (
+            "x86-64" in fmt
+            or "x86_64" in fmt
+            or "i386" in fmt
+            or "elf64-x86-64" in fmt
+            or "elf32-i386" in fmt
+        ):
+            ensure(not re.search(r"\bvpdp\w+", asm), f"Forbidden VNNI instruction in {member}")
             if "avx512" not in member:
-                assert not re.search(
-                    r"%zmm|%k[0-7]|^\s*[0-9a-f]+:\s+62\s+[0-9a-f]{2}\s", asm, re.M
-                ), f"AVX-512 leak in {member}"
+                ensure(
+                    not re.search(
+                        r"%zmm|%k[0-7]|^\s*[0-9a-f]+:\s+62\s+[0-9a-f]{2}\s", asm, re.M
+                    ),
+                    f"AVX-512 leak in {member}",
+                )
             if "avx" not in member:
-                assert not re.search(
-                    r"%ymm|\bv[a-z0-9]+\s+[^\n]*%[xy]mm", asm
-                ), f"AVX leak in baseline {member}"
+                ensure(
+                    not re.search(
+                        r"%ymm|\bv(?:zeroupper|zeroall)\b|\bv[a-z0-9]+\s+[^\n]*%[xy]mm",
+                        asm,
+                    ),
+                    f"AVX/VEX leak in baseline {member}",
+                )
             elif "avx512" in member:
-                assert re.search(r"vpaddw[^\n]*%zmm", asm) and re.search(
-                    r"vpsubw[^\n]*%zmm", asm
-                ), f"Missing AVX-512BW vpaddw/vpsubw in {member}"
+                ensure(
+                    re.search(r"vpaddw[^\n]*%zmm", asm)
+                    and re.search(r"vpsubw[^\n]*%zmm", asm),
+                    f"Missing AVX-512BW vpaddw/vpsubw in {member}",
+                )
                 spills = re.findall(
                     r"^[^\n]*(?:%[xyz]mm\d+[^\n]*%(?:rsp|rbp)|%(?:rsp|rbp)[^\n]*%[xyz]mm\d+)[^\n]*$",
                     asm,
                     re.M,
                 )
-                assert not spills, f"ZMM stack spill in {member}:\n" + "\n".join(spills[:5])
+                ensure(not spills, f"ZMM stack spill in {member}:\n" + "\n".join(spills[:5]))
             else:
-                assert re.search(r"vpaddw[^\n]*%ymm", asm) and re.search(
-                    r"vpsubw[^\n]*%ymm", asm
-                ), f"Missing AVX2 vpaddw/vpsubw in {member}"
+                ensure(
+                    re.search(r"vpaddw[^\n]*%ymm", asm)
+                    and re.search(r"vpsubw[^\n]*%ymm", asm),
+                    f"Missing AVX2 vpaddw/vpsubw in {member}",
+                )
                 spills = re.findall(
                     r"^[^\n]*(?:%[xy]mm\d+[^\n]*%(?:rsp|rbp)|%(?:rsp|rbp)[^\n]*%[xy]mm\d+)[^\n]*$",
                     asm,
                     re.M,
                 )
-                assert not spills, f"YMM stack spill in {member}:\n" + "\n".join(spills[:5])
+                ensure(not spills, f"YMM stack spill in {member}:\n" + "\n".join(spills[:5]))
 
         elif "aarch64" in fmt or "arm64" in fmt:
             leaks = re.findall(
-                r"^[^\n]*(?:\b(?:[us]dot|usdot|sudot|bfdot|smmla|ummla|eor3|rax1|xar|bcax|pmull2?|aese|aesd|sha1[a-z0-9]*|sha256[a-z0-9]*|sha512[a-z0-9]*)\b|\bz(?:[0-9]|[12][0-9]|3[01])\.[bhsdq])[^\n]*$",
+                r"^[^\n]*(?:\b(?:crc32c?[bhwx]|ldadd[a-z0-9]*|stadd[a-z0-9]*|swp[a-z0-9]*|cas[abhl]*|[us]dot|usdot|sudot|bfdot|smmla|ummla|fmmla|bfmmla|eor3|rax1|xar|bcax|pmull2?|aese|aesd|sha1[a-z0-9]*|sha256[a-z0-9]*|sha512[a-z0-9]*)\b|\bz(?:[0-9]|[12][0-9]|3[01])\.[bhsdq])[^\n]*$",
                 asm,
                 re.M,
             )
-            assert not leaks, f"Non-ARMv8.0-A ISA leak in {member}:\n" + "\n".join(leaks[:5])
+            ensure(
+                not leaks,
+                f"Non-ARMv8.0-A ISA leak in {member}:\n" + "\n".join(leaks[:5]),
+            )
             if "neon" in member:
-                assert re.search(r"\badd\s+v\d+\.8h\b", asm) and re.search(
-                    r"\bsub\s+v\d+\.8h\b", asm
-                ), f"Missing NEON v.8h add/sub in {member}"
+                ensure(
+                    re.search(r"\badd\s+v\d+\.8h\b", asm)
+                    and re.search(r"\bsub\s+v\d+\.8h\b", asm),
+                    f"Missing NEON v.8h add/sub in {member}",
+                )
                 q_spills = re.findall(
                     r"^[^\n]*(?:\b(?:str|ldr|stp|ldp|stur|ldur|stnp|ldnp)\s+q\d+\b[^\n]*\[(?:sp|x29|fp)\b|\b(?:st|ld)[1-4]\b[^\n]*(?:16b|8h|4s|2d|1q)[^\n]*\[(?:sp|x29|fp)\b)[^\n]*$",
                     asm,
                     re.M,
                 )
-                assert not q_spills, f"ARM64 Q-register stack spill in {member}:\n" + "\n".join(q_spills[:5])
+                ensure(
+                    not q_spills,
+                    f"ARM64 Q-register stack spill in {member}:\n" + "\n".join(q_spills[:5]),
+                )
 
         elif "arm" in fmt:
             if "neon" in member:
-                assert re.search(r"\bvadd\.i16\s+q\d+", asm) and re.search(
-                    r"\bvsub\.i16\s+q\d+", asm
-                ), f"Missing ARMv7 NEON vadd.i16/vsub.i16 in {member}"
+                ensure(
+                    re.search(r"\bvadd\.i16\s+q\d+", asm)
+                    and re.search(r"\bvsub\.i16\s+q\d+", asm),
+                    f"Missing ARMv7 NEON vadd.i16/vsub.i16 in {member}",
+                )
 
     if is_wasm and expect_wasm_simd128:
-        assert saw_wasm_simd_tu, f"Expected wasm_simd128 leaf TU in {label}"
+        has_core_simd = any(os.path.basename(p).startswith("fwht_wasm_simd128") for p in wasm_simd_tus)
+        has_nested_simd = any(
+            os.path.basename(p).startswith(("wasm_simd128", "nested_wasm_simd128")) for p in wasm_simd_tus
+        )
+        ensure(
+            has_core_simd and has_nested_simd,
+            f"Expected both core and nested wasm_simd128 leaf TUs in {label}, got {sorted(wasm_simd_tus)}",
+        )
 
 
-def audit_shared_library(so_path: Path):
+def audit_shared_library(so_path: Path, explicit_objects=None):
     expected_exports = EXPECTED_CARACAL_EXPORTS
     expected_ver = "CARACAL_1.0"
     file_hdr = run_tool([READELF, "-h", "-W", str(so_path)])
@@ -210,16 +315,17 @@ def audit_shared_library(so_path: Path):
         s = line.strip()
         if s.startswith("LOAD"):
             loads.append(int(s.split()[-1], 16))
-    assert loads, f"No PT_LOAD segments in {so_path}"
+    ensure(loads, f"No PT_LOAD segments in {so_path}")
     bad = [hex(a) for a in loads if a < min_align or (a & (min_align - 1)) != 0]
-    assert not bad, (
-        f"{so_path} PT_LOAD alignments {[hex(a) for a in loads]} < required {hex(min_align)}"
+    ensure(
+        not bad,
+        f"{so_path} PT_LOAD alignments {[hex(a) for a in loads]} < required {hex(min_align)}",
     )
 
     dyn_syms = run_tool([READELF, "--dyn-syms", "-W", str(so_path)])
     exported = set()
     imported = set()
-    saw_version = False
+    saw_version_node = False
     for line in dyn_syms.splitlines():
         parts = line.split()
         if len(parts) < 8 or not parts[0].endswith(":"):
@@ -227,8 +333,6 @@ def audit_shared_library(so_path: Path):
         bind = parts[4]
         ndx = parts[6]
         raw_name = parts[7]
-        if f"@{expected_ver}" in raw_name:
-            saw_version = True
         sym = raw_name.split("@")[0]
         if not sym:
             continue
@@ -236,30 +340,44 @@ def audit_shared_library(so_path: Path):
             imported.add(sym)
         elif ndx == "ABS":
             if sym == expected_ver:
-                saw_version = True
+                saw_version_node = True
         elif bind in ("GLOBAL", "WEAK") and sym not in LINKER_MARKER_SYMS:
-            assert raw_name.endswith("@@"+expected_ver), raw_name
+            ensure(
+                raw_name.endswith("@@" + expected_ver),
+                f"Exported symbol missing default version @@{expected_ver}: {raw_name}",
+            )
             exported.add(sym)
 
-    assert saw_version, f"Missing {expected_ver} symbol version in {so_path}"
-    assert exported == expected_exports, (
+    ensure(saw_version_node or exported, f"Missing {expected_ver} symbol version in {so_path}")
+    ensure(
+        exported == expected_exports,
         f"Exported dynamic symbols mismatch in {so_path}:\n"
         f"  got:      {sorted(exported)}\n"
-        f"  expected: {sorted(expected_exports)}"
+        f"  expected: {sorted(expected_exports)}",
     )
     banned_imports = {
         s
         for s in imported
-        if s in {"malloc", "calloc", "realloc", "aligned_alloc", "posix_memalign", "_Znwm", "_Znam"}
+        if s
+        in {
+            "malloc",
+            "calloc",
+            "realloc",
+            "aligned_alloc",
+            "posix_memalign",
+            "_Znwm",
+            "_Znam",
+            "_ZdlPv",
+            "_ZdaPv",
+        }
         or s.startswith("__cxa_throw")
         or s.startswith("__cxa_allocate_exception")
         or s.startswith(("_Z", "__gxx", "_Unwind"))
     }
-    assert not banned_imports, f"Forbidden dynamic imports in {so_path}: {sorted(banned_imports)}"
+    ensure(not banned_imports, f"Forbidden dynamic imports in {so_path}: {sorted(banned_imports)}")
 
-    bdir = so_path.resolve().parent
-    objs = sorted(map(str,(bdir / "CMakeFiles/caracal_obj.dir").rglob("*.o")))
-    assert objs, f"Could not find per-TU .o files under {bdir}/CMakeFiles/ to audit {so_path}"
+    objs = discover_objects(so_path, explicit_objects)
+    ensure(objs, f"Could not find per-TU .o files to audit {so_path}")
     audit_object_units(objs, f"{so_path.name} object TUs")
     print(
         f"Verified shared library {so_path.name}: PT_LOAD={[hex(a) for a in loads]} (>= {hex(min_align)}), "
@@ -301,7 +419,7 @@ def _wasm_linking_init_funcs(raw: bytes) -> int:
                     p += 1
                     sub_len, p = _read_uleb128(raw, p)
                     sub_end = p + sub_len
-                    if sub_id == 6:
+                    if sub_id == 6:  # WASM_INIT_FUNCS
                         cnt, _ = _read_uleb128(raw, p)
                         init_cnt += cnt
                     p = sub_end
@@ -309,22 +427,9 @@ def _wasm_linking_init_funcs(raw: bytes) -> int:
     return init_cnt
 
 
-def _check_no_wasm_relaxed_simd(dis_text: str, label: str):
-    for ln in dis_text.splitlines():
-        m = re.match(r"^\s*[0-9a-fA-F]+:\s+([0-9a-fA-F]{2}(?:\s+[0-9a-fA-F]{2})*)\s+([A-Za-z0-9_.]+)", ln)
-        if not m:
-            continue
-        raw_hex, mnem = m.group(1), m.group(2)
-        assert "relaxed" not in mnem, f"Unexpected Relaxed-SIMD {mnem!r} in {label}"
-        bs = [int(x, 16) for x in raw_hex.split()]
-        if bs and bs[0] == 0xFD and len(bs) > 1:
-            subop, _ = _read_uleb128(bytes(bs[1:]), 0)
-            assert not (0x100 <= subop <= 0x11F), f"Unexpected Relaxed-SIMD opcode {raw_hex!r} in {label}"
-
-
 def parse_wasm_imports_exports(wasm_path: Path):
     raw = wasm_path.read_bytes()
-    assert raw[:8] == b"\x00asm\x01\x00\x00\x00", f"Invalid WASM header in {wasm_path}"
+    ensure(raw[:8] == b"\x00asm\x01\x00\x00\x00", f"Invalid WASM header in {wasm_path}")
     pos = 8
     imports = []
     func_exports = set()
@@ -348,7 +453,7 @@ def parse_wasm_imports_exports(wasm_path: Path):
                 if kind == 0:
                     _, p = _read_uleb128(raw, p)
                 else:
-                    raise AssertionError(f"Unexpected non-func import {mod}.{fld} (kind={kind})")
+                    raise RuntimeError(f"Unexpected non-func import {mod}.{fld} (kind={kind})")
                 imports.append(f"{mod}.{fld}")
         elif sec_id == 7:  # Export section
             cnt, p = _read_uleb128(raw, pos)
@@ -368,33 +473,44 @@ def parse_wasm_imports_exports(wasm_path: Path):
 
 
 def audit_wasm_build(bdir: Path, wasm_path: Path, expect_simd128: bool):
-    objs = sorted(map(str,bdir.rglob("*.o")))
-    assert objs, f"No WASM object files found under {bdir}/CMakeFiles/"
+    objs = sorted(map(str, bdir.rglob("*.o")))
+    ensure(objs, f"No WASM object files found under {bdir}/CMakeFiles/")
     for op in objs:
         n_init = _wasm_linking_init_funcs(Path(op).read_bytes())
-        assert n_init == 0, f"Forbidden WASM_INIT_FUNCS ({n_init}) in {op}"
-    audit_object_units(objs, f"WASM object TUs ({bdir.name})", expect_wasm_simd128=expect_simd128)
+        ensure(n_init == 0, f"Forbidden WASM_INIT_FUNCS ({n_init}) in {op}")
+    audit_object_units(
+        objs, f"WASM object TUs ({bdir.name})", expect_wasm_simd128=expect_simd128
+    )
 
     imports, func_exports, other_exports = parse_wasm_imports_exports(wasm_path)
-    assert imports == [], f"Expected 0 host imports in freestanding {wasm_path.name}, got {imports}"
-    assert "memory" in other_exports, f"Missing exported linear memory in {wasm_path.name}"
+    ensure(
+        imports == [],
+        f"Expected 0 host imports in freestanding {wasm_path.name}, got {imports}",
+    )
+    ensure(
+        other_exports.get("memory") == 2,
+        f"Expected exported linear memory (kind=2) in {wasm_path.name}, got {other_exports}",
+    )
     allowed_extra = {"_initialize", "__wasm_call_ctors"}
     unexpected = func_exports - EXPECTED_WASM_FUNC_EXPORTS - allowed_extra
     missing = EXPECTED_WASM_FUNC_EXPORTS - func_exports
-    assert not missing and not unexpected, (
-        f"WASM exports mismatch in {wasm_path.name}: missing={sorted(missing)}, unexpected={sorted(unexpected)}"
+    ensure(
+        not missing and not unexpected,
+        f"WASM exports mismatch in {wasm_path.name}: missing={sorted(missing)}, unexpected={sorted(unexpected)}",
     )
 
     dis = objdump_disasm([str(wasm_path)], is_wasm=True)
     _check_no_wasm_relaxed_simd(dis, wasm_path.name)
     simd_hits = WASM_SIMD_MNEMONIC_RE.findall(dis)
     if expect_simd128:
-        assert len(simd_hits) >= 200, (
-            f"Expected >= 200 WASM SIMD128 instructions in {wasm_path.name}, got {len(simd_hits)}"
+        ensure(
+            len(simd_hits) >= 200,
+            f"Expected >= 200 WASM SIMD128 instructions in {wasm_path.name}, got {len(simd_hits)}",
         )
     else:
-        assert len(simd_hits) == 0, (
-            f"Forbidden WASM SIMD128 instructions in scalar {wasm_path.name}: {simd_hits[:10]}"
+        ensure(
+            len(simd_hits) == 0,
+            f"Forbidden WASM SIMD128 instructions in scalar {wasm_path.name}: {simd_hits[:10]}",
         )
     print(
         f"PASS: WASM audit clean ({wasm_path.name}, {wasm_path.stat().st_size} B): "
@@ -404,27 +520,38 @@ def audit_wasm_build(bdir: Path, wasm_path: Path, expect_simd128: bool):
 
 
 def main():
-    if len(sys.argv) == 2 and not sys.argv[1].startswith("-"):
-        target = Path(sys.argv[1])
-        assert target.is_file(), f"Target does not exist: {target}"
-        audit_stack(target.resolve().parent)
+    ap = argparse.ArgumentParser()
+    ap.add_argument("target", nargs="?", type=Path)
+    ap.add_argument("--objects", nargs="*", default=None)
+    ap.add_argument("--wasm-build-dir", type=Path)
+    ap.add_argument("--wasm-module", type=Path)
+    grp = ap.add_mutually_exclusive_group()
+    grp.add_argument("--expect-simd128", action="store_true")
+    grp.add_argument("--forbid-simd128", action="store_true")
+    args = ap.parse_args()
+
+    if args.target is not None:
+        target = args.target
+        ensure(target.is_file(), f"Target does not exist: {target}")
+        audit_stack(target, args.objects)
         if target.name.endswith(".a"):
             audit_object_units([str(target)], target.name)
         elif ".so" in target.name:
-            audit_shared_library(target)
+            audit_shared_library(target, args.objects)
         else:
             raise ValueError(f"Unsupported artifact extension: {target}")
         print("Verified constructor, allocation, BSS, spill, and ISA isolation checks")
         return
 
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--wasm-build-dir", required=True, type=Path)
-    ap.add_argument("--wasm-module", required=True, type=Path)
-    grp = ap.add_mutually_exclusive_group(required=True)
-    grp.add_argument("--expect-simd128", action="store_true")
-    grp.add_argument("--forbid-simd128", action="store_true")
-    args = ap.parse_args()
-    audit_wasm_build(args.wasm_build_dir, args.wasm_module, expect_simd128=args.expect_simd128)
+    ensure(
+        args.wasm_build_dir is not None
+        and args.wasm_module is not None
+        and (args.expect_simd128 or args.forbid_simd128),
+        "Specify either <target> [--objects ...] or --wasm-build-dir/--wasm-module/--expect-simd128|--forbid-simd128",
+    )
+    audit_wasm_build(
+        args.wasm_build_dir, args.wasm_module, expect_simd128=args.expect_simd128
+    )
 
 
 if __name__ == "__main__":

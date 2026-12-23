@@ -7,13 +7,13 @@
 #include <cmath>
 #include <cstdint>
 namespace ms {
-inline int ms_lut_lookup(int idx) {
+[[maybe_unused]] static inline int ms_lut_lookup(int idx) {
   uint16_t v = kMsLut[idx];
   return v == 0xFFFFu ? -1 : int(v);
 }
 using U = uint64_t;
 constexpr int ids = 3664;
-inline U hash(U n) {
+[[maybe_unused]] static inline U hash(U n) {
   n += 0x9e3779b97f4a7c15ULL;
   n = (n ^ (n >> 30)) * 0xbf58476d1ce4e5b9ULL;
   n = (n ^ (n >> 27)) * 0x94d049bb133111ebULL;
@@ -33,7 +33,7 @@ constexpr XY act(int x, int y, int size, int g) {
   return {x, y};
 }
 constexpr int inverse(int g) { return g & 4 ? g & 7 : (-g) & 3; }
-inline U action(U w, int g) {
+[[maybe_unused]] static inline U action(U w, int g) {
   U a = 0;
   for (int i = 0; i < 64; i++) {
     auto [x, y] = act(i % 8, i / 8, 8, g);
@@ -42,15 +42,15 @@ inline U action(U w, int g) {
   return g & 8 ? ~a : a;
 }
 // Orbit tables live in constexpr .rodata (ms_tables.hpp)
-inline int side(cms_print d) { return d.design == CMS_M3 ? 66 : 88; }
-inline int coarseSide(cms_print) { return 11; }
-inline bool valid(cms_print d) {
+[[maybe_unused]] static inline int side(cms_print d) { return d.design == CMS_M3 ? 66 : 88; }
+[[maybe_unused]] static inline int coarseSide(cms_print) { return 11; }
+[[maybe_unused]] static inline bool valid(cms_print d) {
   return (d.design == CMS_M1 || d.design == CMS_M3) &&
          (!d.fill || (d.design == CMS_M1 && d.fill == 80));
 }
-inline int width(int n) { return n == 66 ? 3 : 4; }
+[[maybe_unused]] static inline int width(int n) { return n == 66 ? 3 : 4; }
 
-inline int sync(int n, int x, int y) {
+[[maybe_unused]] static inline int sync(int n, int x, int y) {
   // Greedy repairs to remove all 3x3 sync pairs at distance below two symbols.
   if (n == 66)
     switch (x + 66 * y) {
@@ -151,14 +151,14 @@ inline int sync(int n, int x, int y) {
     }
   return hash(n * 100000 + x + 128 * y) & 7;
 }
-inline int bias(int n, int x, int y) {
+[[maybe_unused]] static inline int bias(int n, int x, int y) {
   return (hash(n * 100000 + x + 128 * y) >> 8) & ((1 << 3) - 1);
 }
-inline int column(int n, int x, int y, int bit) {
+[[maybe_unused]] static inline int column(int n, int x, int y, int bit) {
   int w = width(n);
   return 1 + hash((x % w + w * (y % w)) * 3 + bit + 5000 * n) % 4095;
 }
-inline int payload(int n, int id, int x, int y) {
+[[maybe_unused]] static inline int payload(int n, int id, int x, int y) {
   int p = bias(n, x, y);
   for (int b = 0; b < 3; b++)
     p ^= (std::popcount(unsigned(column(n, x, y, b) & id)) & 1) << b;
@@ -169,14 +169,14 @@ inline int payload(int n, int id, int x, int y) {
 // . . . . . .     One sync dot and one payload dot flip the DC fill.
 // X . . . . X
 constexpr XY slot(bool data, int v) { return act(data ? 2 : 1, 0, 6, v); }
-inline bool dot(int x, int y, bool fill, int s, int p) {
+[[maybe_unused]] static inline bool dot(int x, int y, bool fill, int s, int p) {
   constexpr int a = 5;
   if ((x == 0 || x == a) && (y == 0 || y == a))
     return x == y;
   XY u = slot(false, s), v = slot(true, p);
   return fill ^ ((x == u.x && y == u.y) || (x == v.x && y == v.y));
 }
-inline bool base(cms_print d, int id, int x, int y) {
+[[maybe_unused]] static inline bool base(cms_print d, int id, int x, int y) {
   int n = side(d), q = n / coarseSide(d);
   int i = x - (n / 2 - 4 * q), j = y - (n / 2 - 4 * q);
   bool white;
@@ -190,7 +190,7 @@ struct Axis {
   int dot;
   bool center;
 };
-inline Axis coordinate(cms_print d, double v, bool vertical) {
+[[maybe_unused]] static inline Axis coordinate(cms_print d, double v, bool vertical) {
   double c = .25;
   int a = v < c        ? 0
           : v >= 1 - c ? 5
@@ -213,5 +213,5 @@ Coset coset128_wasm(const int16_t *pixels, int16_t *work, int q);
 void broadcast128_wasm(const int8_t *y, int16_t *pixels);
 using Kernel = void (*)(int16_t *, int);
 Kernel kernel(cms_backend b = CARACAL_AUTO);
-bool verifyMsRowWrapAndAdditiveBound();
+bool verifyMsRowWrapAndAdditiveBound(uint8_t *scratch);
 } // namespace ms

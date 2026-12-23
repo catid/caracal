@@ -1,18 +1,130 @@
-export const Profile: Readonly<{FAR:0;GRID:1;ARRAY16:2;M1:3;M3:4}>;
-export const Model: Readonly<{PINHOLE:0;BROWN_CONRADY:1;KANNALA_BRANDT:2}>;
-export interface Camera { fx:number;fy:number;cx:number;cy:number;model?:number;
-  k1?:number;k2?:number;k3?:number;k4?:number;p1?:number;p2?:number }
-export interface Point {obj_x:number; obj_y:number; img_x:number; img_y:number}
-export interface Options {points?:boolean; prior?:Detection; readout_time_s?:number;
-  ang_vel_rad_s?:number[];lin_vel_m_s?:number[];sigma_px?:number;offset_x_px?:number;offset_y_px?:number;
-  profile?:number;side_m?:number;camera?:Camera;capacity?:number;
-  backend?:number;flags?:number;stride?:number}
-export interface Detection {profile:number;points?:Point[];pose_ambiguity:number;pose_cov:number[];covariance_valid:boolean;
-  id:number;pose_valid:boolean;mirrored:boolean;inverted:boolean;
-  tier:number;corners:number[];rotation:number[];translation:number[];reproj_err_px:number;confidence:number}
-export interface Caracal {
-  readonly backend:number;
-  render(profile:number,id:number,pixels?:number,quiet?:number):Uint8Array;
-  detect(gray:Uint8Array,width:number,height:number,options?:Options):Detection[];
+export const Status: Readonly<{
+  OK: 0;
+  INVALID_ARGUMENT: 1;
+  ABI_MISMATCH: 2;
+  BUFFER_TOO_SMALL: 3;
+  UNSUPPORTED_BACKEND: 4;
+  DEGENERATE: 5;
+  NO_CONVERGENCE: 6;
+}>;
+export const Profile: Readonly<{FAR: 0; GRID: 1; ARRAY16: 2; M1: 3; M3: 4}>;
+export const Backend: Readonly<{
+  AUTO: 0;
+  SCALAR: 1;
+  AVX2: 2;
+  AVX512BW: 3;
+  NEON: 4;
+  WASM_SIMD128: 5;
+}>;
+export const Model: Readonly<{PINHOLE: 0; BROWN_CONRADY: 1; KANNALA_BRANDT: 2}>;
+export const Flag: Readonly<{
+  NONE: 0;
+  ALLOW_MIRRORED: 1;
+  ALLOW_INVERTED: 2;
+  POSE: 4;
+  REFINE: 8;
+  MULTIPLE: 16;
+  UNDISTORT: 32;
+  FAST: 64;
+}>;
+export const Logo: Readonly<{NONE: 0; RECT: 1; CIRCLE: 2}>;
+export const HandMode: Readonly<{EYE_IN_HAND: 0; EYE_TO_HAND: 1}>;
+
+export interface Camera {
+  fx: number;
+  fy: number;
+  cx: number;
+  cy: number;
+  model?: number;
+  k1?: number;
+  k2?: number;
+  k3?: number;
+  k4?: number;
+  p1?: number;
+  p2?: number;
 }
-export function createCaracal(binary:BufferSource):Promise<Caracal>;
+export interface Point {
+  obj_x: number;
+  obj_y: number;
+  img_x: number;
+  img_y: number;
+}
+export interface Options {
+  points?: boolean;
+  prior?: {rotation: number[]; translation: number[]};
+  readout_time_s?: number;
+  ang_vel_rad_s?: number[];
+  lin_vel_m_s?: number[];
+  sigma_px?: number;
+  offset_x_px?: number;
+  offset_y_px?: number;
+  profile?: number;
+  side_m?: number;
+  erasure_mask?: bigint | number;
+  erasureMask?: bigint | number;
+  camera?: Camera;
+  capacity?: number;
+  backend?: number;
+  flags?: number;
+  stride?: number;
+}
+export interface Score {
+  id: number;
+  best: number;
+  next: number;
+  rot: number;
+  mirrored: boolean;
+  inverted: boolean;
+}
+export interface Detection {
+  profile: number;
+  points?: Point[];
+  pose_ambiguity: number;
+  pose_cov: number[];
+  covariance_valid: boolean;
+  id: number;
+  pose_valid: boolean;
+  mirrored: boolean;
+  inverted: boolean;
+  tier: number;
+  mesh_count: number;
+  mesh_xy: number[];
+  meshXy: number[];
+  vtc_bits: number;
+  margin: number;
+  board_h: number[];
+  corners: number[];
+  rotation: number[];
+  translation: number[];
+  reproj_err_px: number;
+  confidence: number;
+}
+export interface AlignedAllocation {
+  readonly ptr: number;
+  readonly bytes: number;
+  view(): Uint8Array;
+  free(): void;
+}
+export interface Caracal {
+  readonly backend: number;
+  readonly version: string;
+  readonly abiVersion: number;
+  readonly availableBackends: number;
+  activeBackend(requested?: number): number;
+  backendName(backend: number): string;
+  available(backend: number): boolean;
+  statusString(status: number): string;
+  printWidth(profile: number): number;
+  ink(profile: number, id: number, width: number, u: number, v: number): number;
+  score(samples: Int8Array, backend?: number): Score;
+  undistortPoint(camera: Camera, x: number, y: number): {u: number; v: number};
+  logoMask(options: {profile: number; id?: number; logo?: number; logo_width?: number; logo_height?: number}): bigint;
+  render(profile: number, id: number, pixels?: number, quiet?: number): Uint8Array;
+  renderSvg(profile: number, id: number, side_mm?: number, quiet?: number): string;
+  detect(gray: Uint8Array, width: number, height: number, options?: Options): Detection[];
+  allocAligned(bytes: number, align?: number): AlignedAllocation;
+  destroy(): void;
+  free(): void;
+}
+export function createCaracal(binary: BufferSource | string | URL): Promise<Caracal>;
+export function loadCaracalWasm(source: BufferSource | string | URL): Promise<Caracal>;
