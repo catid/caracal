@@ -1,4 +1,4 @@
-"""Audit static (.a), shared (.so), and WebAssembly (.o / .wasm) Caracal & Caracal-MS artifacts."""
+"""Audit static (.a), shared (.so), and WebAssembly (.o / .wasm) Caracal 1.0 artifacts."""
 import argparse
 import glob
 import os
@@ -9,26 +9,24 @@ import subprocess
 import sys
 from pathlib import Path
 
-EXPECTED_CARACAL_EXPORTS = {
-    "caracal_available",
-    "caracal_detect",
-    "caracal_ink",
-    "caracal_print_width",
-    "caracal_score",
-    "caracal_workspace_size",
-}
+ROOT = Path(__file__).resolve().parents[1]
+EXPECTED_CARACAL_EXPORTS = set(re.findall(r"\bcaracal_\w+(?=;)", (ROOT / "src/caracal.map").read_text()))
+assert len(EXPECTED_CARACAL_EXPORTS) == 20
+assert {"_"+s for s in EXPECTED_CARACAL_EXPORTS} == set((ROOT / "src/caracal.exports").read_text().split())
+EXPECTED_WASM_FUNC_EXPORTS = EXPECTED_CARACAL_EXPORTS
 
-EXPECTED_CARACAL_MS_EXPORTS = {
-    "cms_available",
-    "cms_coarse",
-    "cms_detect",
-    "cms_ink",
-    "cms_workspace_size",
-}
-
-EXPECTED_WASM_FUNC_EXPORTS = (
-    EXPECTED_CARACAL_EXPORTS | EXPECTED_CARACAL_MS_EXPORTS | {"malloc", "free"}
-)
+def audit_stack(bdir):
+    base = bdir / "CMakeFiles/caracal_obj.dir"
+    frames = []
+    for obj in base.rglob("*.o"):
+        report = obj.with_suffix(".su")
+        assert report.exists(), report
+        for line in report.read_text().splitlines():
+            name, size, kind = line.rsplit("\t", 2)
+            assert kind in {"static", "dynamic,bounded"}, line
+            frames.append((int(size), name))
+    print("Largest stack frame", max(frames))
+    assert max(frames)[0] <= 12288, sorted(frames, reverse=True)[:5]
 
 LINKER_MARKER_SYMS = {
     "_edata",
@@ -152,7 +150,7 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
                     r"vpsubw[^\n]*%zmm", asm
                 ), f"Missing AVX-512BW vpaddw/vpsubw in {member}"
                 spills = re.findall(
-                    r"^[^\n]*(?:%zmm\d+[^\n]*%(?:rsp|rbp)|%(?:rsp|rbp)[^\n]*%zmm\d+)[^\n]*$",
+                    r"^[^\n]*(?:%[xyz]mm\d+[^\n]*%(?:rsp|rbp)|%(?:rsp|rbp)[^\n]*%[xyz]mm\d+)[^\n]*$",
                     asm,
                     re.M,
                 )
@@ -162,7 +160,7 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
                     r"vpsubw[^\n]*%ymm", asm
                 ), f"Missing AVX2 vpaddw/vpsubw in {member}"
                 spills = re.findall(
-                    r"^[^\n]*(?:%ymm\d+[^\n]*%(?:rsp|rbp)|%(?:rsp|rbp)[^\n]*%ymm\d+)[^\n]*$",
+                    r"^[^\n]*(?:%[xy]mm\d+[^\n]*%(?:rsp|rbp)|%(?:rsp|rbp)[^\n]*%[xy]mm\d+)[^\n]*$",
                     asm,
                     re.M,
                 )
@@ -197,10 +195,8 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
 
 
 def audit_shared_library(so_path: Path):
-    is_ms = "caracal_ms" in so_path.name
-    expected_exports = EXPECTED_CARACAL_MS_EXPORTS if is_ms else EXPECTED_CARACAL_EXPORTS
-    expected_ver = "CARACAL_MS_0.1" if is_ms else "CARACAL_0.1"
-
+    expected_exports = EXPECTED_CARACAL_EXPORTS
+    expected_ver = "CARACAL_1.0"
     file_hdr = run_tool([READELF, "-h", "-W", str(so_path)])
     sec_hdr = run_tool([READELF, "-S", "-W", str(so_path)])
     prog_hdr = run_tool([READELF, "-l", "-W", str(so_path)])
@@ -242,6 +238,7 @@ def audit_shared_library(so_path: Path):
             if sym == expected_ver:
                 saw_version = True
         elif bind in ("GLOBAL", "WEAK") and sym not in LINKER_MARKER_SYMS:
+            assert raw_name.endswith("@@"+expected_ver), raw_name
             exported.add(sym)
 
     assert saw_version, f"Missing {expected_ver} symbol version in {so_path}"
@@ -256,18 +253,12 @@ def audit_shared_library(so_path: Path):
         if s in {"malloc", "calloc", "realloc", "aligned_alloc", "posix_memalign", "_Znwm", "_Znam"}
         or s.startswith("__cxa_throw")
         or s.startswith("__cxa_allocate_exception")
-        or s.startswith("_ZTI")
+        or s.startswith(("_Z", "__gxx", "_Unwind"))
     }
     assert not banned_imports, f"Forbidden dynamic imports in {so_path}: {sorted(banned_imports)}"
 
     bdir = so_path.resolve().parent
-    obj_sub = "caracal_ms" if is_ms else "caracal"
-    obj_tgt = "caracal_ms_obj.dir" if is_ms else "caracal_obj.dir"
-    lib_tgt = "caracal_ms.dir" if is_ms else "caracal.dir"
-    objs = sorted(
-        glob.glob(str(bdir / "CMakeFiles" / obj_tgt / "src" / obj_sub / "*.o"))
-        or glob.glob(str(bdir / "CMakeFiles" / lib_tgt / "src" / obj_sub / "*.o"))
-    )
+    objs = sorted(map(str,(bdir / "CMakeFiles/caracal_obj.dir").rglob("*.o")))
     assert objs, f"Could not find per-TU .o files under {bdir}/CMakeFiles/ to audit {so_path}"
     audit_object_units(objs, f"{so_path.name} object TUs")
     print(
@@ -377,10 +368,7 @@ def parse_wasm_imports_exports(wasm_path: Path):
 
 
 def audit_wasm_build(bdir: Path, wasm_path: Path, expect_simd128: bool):
-    objs = sorted(p for p in (
-        glob.glob(str(bdir / "CMakeFiles" / "caracal_obj.dir" / "src" / "caracal" / "*.o*"))
-        + glob.glob(str(bdir / "CMakeFiles" / "caracal_ms_obj.dir" / "src" / "caracal_ms" / "*.o*"))
-    ) if p.endswith((".o", ".obj")))
+    objs = sorted(map(str,bdir.rglob("*.o")))
     assert objs, f"No WASM object files found under {bdir}/CMakeFiles/"
     for op in objs:
         n_init = _wasm_linking_init_funcs(Path(op).read_bytes())
@@ -410,7 +398,7 @@ def audit_wasm_build(bdir: Path, wasm_path: Path, expect_simd128: bool):
         )
     print(
         f"PASS: WASM audit clean ({wasm_path.name}, {wasm_path.stat().st_size} B): "
-        f"0 imports, {len(EXPECTED_WASM_FUNC_EXPORTS)}/13 C99+alloc exports, "
+        f"0 imports, {len(EXPECTED_WASM_FUNC_EXPORTS)} C99 exports, "
         f"TUs={len(objs)}, simd128_insns={len(simd_hits)}"
     )
 
@@ -419,6 +407,7 @@ def main():
     if len(sys.argv) == 2 and not sys.argv[1].startswith("-"):
         target = Path(sys.argv[1])
         assert target.is_file(), f"Target does not exist: {target}"
+        audit_stack(target.resolve().parent)
         if target.name.endswith(".a"):
             audit_object_units([str(target)], target.name)
         elif ".so" in target.name:

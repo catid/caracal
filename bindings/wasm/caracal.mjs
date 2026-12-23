@@ -1,376 +1,71 @@
-// Freestanding zero-copy WebAssembly ESM wrapper for Caracal (FAR/GRID/ARRAY16)
-// and Caracal-MS (single-code multi-scale M1/M3 fiducial detector).
+export const Profile = Object.freeze({FAR:0, GRID:1, ARRAY16:2, M1:3, M3:4});
+export const Model = Object.freeze({PINHOLE:0, BROWN_CONRADY:1, KANNALA_BRANDT:2});
 
-export const CaracalProfile = Object.freeze({
-  FAR: 0,
-  GRID: 1,
-  ARRAY16: 2,
-});
-
-export const CaracalBackend = Object.freeze({
-  AUTO: 0,
-  SCALAR: 1,
-  AVX2: 2,
-  AVX512BW: 3,
-  NEON: 4,
-  WASM_SIMD128: 5,
-});
-
-export const CaracalFlags = Object.freeze({
-  NONE: 0,
-  ALLOW_MIRRORED: 1 << 0,
-  ALLOW_INVERTED: 1 << 1,
-});
-
-export const CmsDesign = Object.freeze({
-  M1: 0,
-  M2: 1,
-  M3: 2,
-  M2_10: 3,
-  RS8: 4,
-  RS6: 5,
-  CSHC64: 6,
-  CSHC12: 7,
-});
-
-export const CmsBackend = Object.freeze({
-  AUTO: 0,
-  SCALAR: 1,
-  AVX2: 2,
-  AVX512BW: 3,
-  NEON: 4,
-  WASM_SIMD128: 5,
-});
-
-const CARACAL_CFG_BYTES = 80;
-const CARACAL_WS_DESC_BYTES = 8;
-const CARACAL_DET_BYTES = 3800;
-const CARACAL_SCORE_BYTES = 20;
-
-const CMS_PRINT_BYTES = 8;
-const CMS_CFG_BYTES = 48;
-const CMS_DET_BYTES = 184;
-const CMS_SCORE_BYTES = 12;
-
-export async function loadCaracalWasm(wasmSource) {
-  let bytes;
-  if (wasmSource instanceof Uint8Array || wasmSource instanceof ArrayBuffer) {
-    bytes = wasmSource;
-  } else if (typeof wasmSource === "string" || wasmSource instanceof URL) {
-    if (typeof process !== "undefined" && process.versions?.node) {
-      const { readFile } = await import("node:fs/promises");
-      bytes = await readFile(wasmSource);
-    } else {
-      const resp = await fetch(wasmSource);
-      bytes = await resp.arrayBuffer();
-    }
-  } else {
-    throw new TypeError("wasmSource must be a path/URL, ArrayBuffer, or Uint8Array");
+// Each instance owns one growable arena. No malloc, imports or JS callbacks.
+export async function createCaracal(binary) {
+  const {instance} = await WebAssembly.instantiate(binary, {});
+  const e = instance.exports;
+  if (e.caracal_abi_version() !== 1) throw Error('incompatible Caracal ABI');
+  const config = Number(e.__heap_base.value), ws = config + 136;
+  const count = ws + 8, out = count + 8, resultSize = 3824;
+  function memory(end) {
+    const pages = Math.ceil((end - e.memory.buffer.byteLength) / 65536);
+    if (pages > 0) e.memory.grow(pages);
+    return new DataView(e.memory.buffer);
   }
-
-  const { instance } = await WebAssembly.instantiate(bytes, {});
-  const exp = instance.exports;
-  if (typeof exp._initialize === "function") {
-    exp._initialize();
+  function integer(n, min, max) {
+    if (!Number.isInteger(n) || n < min || n > max) throw RangeError('invalid size or selector');
+    return n;
   }
-  return new CaracalWasmModule(instance);
-}
-
-export class CaracalWasmModule {
-  constructor(instance) {
-    this.instance = instance;
-    this.exports = instance.exports;
-    this.memory = this.exports.memory;
-    this._scratchPtr = this.exports.malloc(256);
-    if (!this._scratchPtr) {
-      throw new Error("Failed to allocate Caracal WASM descriptor scratch");
-    }
+  function check(status) {
+    if (status) throw RangeError('Caracal status ' + status);
   }
-
-  destroy() {
-    if (this._scratchPtr) {
-      this.exports.free(this._scratchPtr);
-      this._scratchPtr = 0;
-    }
-  }
-
-  _dv() {
-    return new DataView(this.memory.buffer);
-  }
-
-  available(backend = CaracalBackend.AUTO) {
-    return this.exports.caracal_available(backend) !== 0;
-  }
-
-  cmsAvailable(backend = CmsBackend.AUTO) {
-    return this.exports.cms_available(backend) !== 0;
-  }
-
-  printWidth(profile) {
-    return this.exports.caracal_print_width(profile);
-  }
-
-  ink(profile, id, width, u, v) {
-    return this.exports.caracal_ink(profile, id, width, u, v);
-  }
-
-  cmsInk(design, fill, id, u, v) {
-    const dv = this._dv();
-    dv.setInt32(this._scratchPtr + 0, design, true);
-    dv.setInt32(this._scratchPtr + 4, fill, true);
-    return this.exports.cms_ink(this._scratchPtr, id, u, v);
-  }
-
-  score(samples64, backend = CaracalBackend.AUTO) {
-    if (samples64.length !== 64) {
-      throw new RangeError("samples64 must have length 64");
-    }
-    const inPtr = this._scratchPtr;
-    const outPtr = this._scratchPtr + 64;
-    new Int8Array(this.memory.buffer, inPtr, 64).set(samples64);
-    const rc = this.exports.caracal_score(inPtr, backend, outPtr);
-    if (rc !== 0) {
-      return null;
-    }
-    const dv = this._dv();
-    return {
-      id: dv.getInt32(outPtr + 0, true),
-      best: dv.getInt32(outPtr + 4, true),
-      next: dv.getInt32(outPtr + 8, true),
-      rot: dv.getInt32(outPtr + 12, true),
-      mirrored: dv.getUint8(outPtr + 16),
-      inverted: dv.getUint8(outPtr + 17),
-    };
-  }
-
-  cmsCoarse(samples64, backend = CmsBackend.AUTO) {
-    if (samples64.length !== 64) {
-      throw new RangeError("samples64 must have length 64");
-    }
-    const inPtr = this._scratchPtr;
-    const outPtr = this._scratchPtr + 64;
-    new Int8Array(this.memory.buffer, inPtr, 64).set(samples64);
-    const rc = this.exports.cms_coarse(inPtr, backend, outPtr);
-    if (rc !== 0) {
-      return null;
-    }
-    const dv = this._dv();
-    return {
-      state: dv.getInt32(outPtr + 0, true),
-      best: dv.getInt32(outPtr + 4, true),
-      next: dv.getInt32(outPtr + 8, true),
-    };
-  }
-
-  createDetector(width, height, stride = width, capacity = 8) {
-    return new CaracalDetector(this, width, height, stride, capacity);
-  }
-
-  createMultiscaleDetector(width, height, stride = width) {
-    return new CaracalMultiscaleDetector(this, width, height, stride);
-  }
-}
-
-export class CaracalDetector {
-  constructor(mod, width, height, stride = width, capacity = 8) {
-    this.mod = mod;
-    this.width = width;
-    this.height = height;
-    this.stride = stride;
-    this.capacity = capacity;
-
-    const exp = mod.exports;
-    this.wsBytes = exp.caracal_workspace_size(width, height) >>> 0;
-    if (!this.wsBytes || stride < width || capacity < 1) {
-      throw new RangeError("Invalid CaracalDetector dimensions or capacity");
-    }
-    this.imgBytes = stride * height;
-    this.wsPtr = exp.malloc(this.wsBytes);
-    this.imgPtr = exp.malloc(this.imgBytes);
-    this.cfgPtr = exp.malloc(CARACAL_CFG_BYTES + CARACAL_WS_DESC_BYTES);
-    this.wsDescPtr = this.cfgPtr + CARACAL_CFG_BYTES;
-    this.outPtr = exp.malloc(capacity * CARACAL_DET_BYTES);
-    if (!this.wsPtr || !this.imgPtr || !this.cfgPtr || !this.outPtr) {
-      this.destroy();
-      throw new Error("Out of WASM linear memory allocating CaracalDetector");
-    }
-    const dv = new DataView(mod.memory.buffer);
-    dv.setUint32(this.wsDescPtr + 0, this.wsPtr, true);
-    dv.setUint32(this.wsDescPtr + 4, this.wsBytes, true);
-  }
-
-  /** Zero-copy Uint8Array view directly into WASM linear memory for grayscale frames. */
-  frameView() {
-    return new Uint8Array(this.mod.memory.buffer, this.imgPtr, this.imgBytes);
-  }
-
-  detect(config = {}) {
-    const {
-      profile = CaracalProfile.FAR,
-      fx = this.width,
-      fy = this.width,
-      cx = (this.width - 1) * 0.5,
-      cy = (this.height - 1) * 0.5,
-      sideM = 0.5,
-      printWidth = 0.0,
-      multiple = 0,
-      erasureMask = 0n,
-      detectFlags = CaracalFlags.NONE,
-    } = config;
-
-    const buf = this.mod.memory.buffer;
-    const dv = new DataView(buf);
-    dv.setInt32(this.cfgPtr + 0, profile, true);
-    dv.setFloat64(this.cfgPtr + 8, fx, true);
-    dv.setFloat64(this.cfgPtr + 16, fy, true);
-    dv.setFloat64(this.cfgPtr + 24, cx, true);
-    dv.setFloat64(this.cfgPtr + 32, cy, true);
-    dv.setFloat64(this.cfgPtr + 40, sideM, true);
-    dv.setFloat64(this.cfgPtr + 48, printWidth, true);
-    dv.setInt32(this.cfgPtr + 56, multiple ? 1 : 0, true);
-    dv.setBigUint64(this.cfgPtr + 64, BigInt(erasureMask), true);
-    dv.setUint32(this.cfgPtr + 72, detectFlags >>> 0, true);
-
-    const count = this.mod.exports.caracal_detect(
-      this.cfgPtr,
-      this.wsDescPtr,
-      this.imgPtr,
-      this.width,
-      this.height,
-      this.stride,
-      this.outPtr,
-      this.capacity
-    );
-    if (count < 0) {
-      throw new Error(`caracal_detect returned error ${count}`);
-    }
-
-    const dvOut = new DataView(this.mod.memory.buffer);
-    const results = [];
-    for (let i = 0; i < count; ++i) {
-      const base = this.outPtr + i * CARACAL_DET_BYTES;
-      const corners = new Float64Array(8);
-      for (let k = 0; k < 8; ++k) corners[k] = dvOut.getFloat64(base + 8 + 8 * k, true);
-      const rotation = new Float64Array(9);
-      for (let k = 0; k < 9; ++k) rotation[k] = dvOut.getFloat64(base + 72 + 8 * k, true);
-      const translation = new Float64Array(3);
-      for (let k = 0; k < 3; ++k) translation[k] = dvOut.getFloat64(base + 144 + 8 * k, true);
-      const meshCount = dvOut.getInt32(base + 184, true);
-      results.push({
-        id: dvOut.getInt32(base + 0, true),
-        poseValid: dvOut.getInt32(base + 4, true) !== 0,
-        corners,
-        rotation,
-        translation,
-        vtcBits: dvOut.getFloat64(base + 168, true),
-        margin: dvOut.getFloat64(base + 176, true),
-        meshCount,
-        mirrored: dvOut.getUint8(base + 3792),
-        inverted: dvOut.getUint8(base + 3793),
+  return {
+    backend: e.caracal_active_backend(0),
+    render(profile, id, pixels=512, quiet=0.125) {
+      integer(pixels,16,16384);
+      const length = pixels*pixels;
+      const v = memory(out+length);
+      e.caracal_render_options_init(config);
+      v.setUint32(config+8,integer(profile,0,4),true);
+      v.setUint32(config+12,integer(id,0,4095),true);
+      v.setUint32(config+16,pixels,true);
+      v.setFloat64(config+40,quiet,true);
+      check(e.caracal_render_gray(config,out,pixels,length));
+      return new Uint8Array(v.buffer,out,length).slice();
+    },
+    detect(gray, width, height, options={}) {
+      integer(width,32,16384); integer(height,32,16384);
+      const {profile=0, side_m=0.1, camera={}, capacity=1, backend=0,
+             flags=44|(capacity>1?16:0),stride=width} = options;
+      integer(stride,width,2147483647); integer(capacity,1,65536);
+      const length = (height-1)*stride+width;
+      const bytes = e.caracal_workspace_size(width,height);
+      if (!(gray instanceof Uint8Array) || gray.length < length || length>2147483647 || bytes<=0)
+        throw RangeError('invalid frame');
+      const src=out+capacity*resultSize, scratch=src+length;
+      const v=memory(scratch+bytes);
+      e.caracal_config_init(config);
+      v.setUint32(config+8,integer(profile,0,4),true);
+      v.setUint32(config+12,integer(backend,0,5),true);
+      v.setUint32(config+16,integer(flags,0,127),true);
+      v.setFloat64(config+24,side_m,true);
+      v.setUint32(config+48,integer(camera.model??0,0,2),true);
+      ['fx','fy','cx','cy','k1','k2','k3','k4','p1','p2'].forEach((key,i)=>{
+        if (camera[key] !== undefined) v.setFloat64(config+56+i*8,camera[key],true);
+      });
+      for(let i=0;i<capacity;i++) e.caracal_detection_init(out+i*resultSize);
+      v.setUint32(ws,scratch,true);v.setUint32(ws+4,bytes,true);
+      new Uint8Array(v.buffer,src,length).set(gray.subarray(0,length));
+      check(e.caracal_detect(config,ws,src,width,height,stride,out,capacity,count));
+      return Array.from({length:v.getInt32(count,true)},(_,i)=>{
+        const p=out+i*resultSize;
+        const field=k=>v.getInt32(p+k,true);
+        const values=(k,n)=>Array.from({length:n},(_,j)=>v.getFloat64(p+k+j*8,true));
+        return {id:field(8),pose_valid:!!field(12),mirrored:!!field(16),inverted:!!field(20),
+                tier:field(24),corners:values(32,8),rotation:values(96,9),translation:values(168,3),
+                reproj_err_px:v.getFloat64(p+192,true),confidence:v.getFloat64(p+200,true)};
       });
     }
-    return results;
-  }
-
-  destroy() {
-    const exp = this.mod.exports;
-    if (this.wsPtr) { exp.free(this.wsPtr); this.wsPtr = 0; }
-    if (this.imgPtr) { exp.free(this.imgPtr); this.imgPtr = 0; }
-    if (this.cfgPtr) { exp.free(this.cfgPtr); this.cfgPtr = 0; }
-    if (this.outPtr) { exp.free(this.outPtr); this.outPtr = 0; }
-  }
-}
-
-export class CaracalMultiscaleDetector {
-  constructor(mod, width, height, stride = width) {
-    this.mod = mod;
-    this.width = width;
-    this.height = height;
-    this.stride = stride;
-
-    const exp = mod.exports;
-    this.wsBytes = exp.cms_workspace_size(width, height) >>> 0;
-    if (!this.wsBytes || stride < width) {
-      throw new RangeError("Invalid CaracalMultiscaleDetector dimensions");
-    }
-    this.imgBytes = stride * height;
-    this.wsPtr = exp.malloc(this.wsBytes);
-    this.imgPtr = exp.malloc(this.imgBytes);
-    this.cfgPtr = exp.malloc(CMS_CFG_BYTES);
-    this.outPtr = exp.malloc(CMS_DET_BYTES);
-    if (!this.wsPtr || !this.imgPtr || !this.cfgPtr || !this.outPtr) {
-      this.destroy();
-      throw new Error("Out of WASM linear memory allocating CaracalMultiscaleDetector");
-    }
-  }
-
-  /** Zero-copy Uint8Array view directly into WASM linear memory for grayscale frames. */
-  frameView() {
-    return new Uint8Array(this.mod.memory.buffer, this.imgPtr, this.imgBytes);
-  }
-
-  detect(config = {}) {
-    const {
-      design = CmsDesign.M1,
-      fill = 0,
-      fx = this.width,
-      fy = this.width,
-      cx = (this.width - 1) * 0.5,
-      cy = (this.height - 1) * 0.5,
-      gamma = 1.0,
-    } = config;
-
-    const dv = new DataView(this.mod.memory.buffer);
-    dv.setInt32(this.cfgPtr + 0, design, true);
-    dv.setInt32(this.cfgPtr + 4, fill, true);
-    dv.setFloat64(this.cfgPtr + 8, fx, true);
-    dv.setFloat64(this.cfgPtr + 16, fy, true);
-    dv.setFloat64(this.cfgPtr + 24, cx, true);
-    dv.setFloat64(this.cfgPtr + 32, cy, true);
-    dv.setFloat64(this.cfgPtr + 40, gamma, true);
-
-    const rc = this.mod.exports.cms_detect(
-      this.cfgPtr,
-      this.wsPtr,
-      this.wsBytes,
-      this.imgPtr,
-      this.width,
-      this.height,
-      this.stride,
-      this.outPtr
-    );
-    if (rc < 0) {
-      throw new Error(`cms_detect returned error ${rc}`);
-    }
-    if (rc === 0) {
-      return null;
-    }
-
-    const dvOut = new DataView(this.mod.memory.buffer);
-    const base = this.outPtr;
-    const rotation = new Float64Array(9);
-    for (let k = 0; k < 9; ++k) rotation[k] = dvOut.getFloat64(base + 16 + 8 * k, true);
-    const translation = new Float64Array(3);
-    for (let k = 0; k < 3; ++k) translation[k] = dvOut.getFloat64(base + 88 + 8 * k, true);
-    const corners = new Float64Array(8);
-    for (let k = 0; k < 8; ++k) corners[k] = dvOut.getFloat64(base + 112 + 8 * k, true);
-    return {
-      id: dvOut.getInt32(base + 0, true),
-      band: dvOut.getInt32(base + 4, true),
-      mirrored: dvOut.getInt32(base + 8, true),
-      inverted: dvOut.getInt32(base + 12, true),
-      rotation,
-      translation,
-      corners,
-      confidence: dvOut.getFloat64(base + 176, true),
-    };
-  }
-
-  destroy() {
-    const exp = this.mod.exports;
-    if (this.wsPtr) { exp.free(this.wsPtr); this.wsPtr = 0; }
-    if (this.imgPtr) { exp.free(this.imgPtr); this.imgPtr = 0; }
-    if (this.cfgPtr) { exp.free(this.cfgPtr); this.cfgPtr = 0; }
-    if (this.outPtr) { exp.free(this.outPtr); this.outPtr = 0; }
-  }
+  };
 }

@@ -1,11 +1,24 @@
-CARACAL_0.1 {
+CARACAL_1.0 {
   global:
+    caracal_abi_version;
+    caracal_active_backend;
     caracal_available;
+    caracal_available_backends;
+    caracal_backend_name;
+    caracal_camera_init;
+    caracal_config_init;
     caracal_detect;
+    caracal_detection_init;
     caracal_ink;
+    caracal_logo_mask;
     caracal_print_width;
+    caracal_render_gray;
+    caracal_render_options_init;
+    caracal_render_svg;
     caracal_score;
+    caracal_status_string;
+    caracal_undistort_point;
+    caracal_version_string;
     caracal_workspace_size;
-  local:
-    *;
+  local: *;
 };

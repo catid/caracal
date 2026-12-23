@@ -28,11 +28,11 @@ Levels measure(Image im, Layout l, H h) {
   }
   if (!n)
     return {0, 255, 255};
-  sort(tile, tile + n);
+  sort(tile, tile + n, [](double a, double b) { return a < b; });
   double lo = tile[n / 20], hi = tile[n - 1 - n / 20];
   if (k) {
-    sort(dark, dark + k);
-    sort(light, light + k);
+    sort(dark, dark + k, [](double a, double b) { return a < b; });
+    sort(light, light + k, [](double a, double b) { return a < b; });
     lo = .7 * lo + .3 * dark[k / 2];
     hi = .7 * hi + .3 * light[k / 2];
   }
@@ -100,7 +100,8 @@ struct Scene {
             uint8x8_t mx2 = vpmax_u8(vget_low_u8(mx), vget_high_u8(mx));
             uint8x8_t mx4 = vpmax_u8(mx2, mx2);
 
-            uint8x16_t s = vsubq_u8(vsubq_u8(vz, vcgeq_u8(v0, v246)), vcgeq_u8(v1, v246));
+            uint8x16_t s =
+                vsubq_u8(vsubq_u8(vz, vcgeq_u8(v0, v246)), vcgeq_u8(v1, v246));
             s = vsubq_u8(vsubq_u8(s, vcgeq_u8(v2, v246)), vcgeq_u8(v3, v246));
             uint32x4_t sat4 = vpaddlq_u16(vpaddlq_u8(s));
 
@@ -125,9 +126,10 @@ struct Scene {
           const uint8_t *r1 = r0 + im.stride;
           const uint8_t *r2 = r1 + im.stride;
           const uint8_t *r3 = r2 + im.stride;
-          uint8_t lo_row[8192], hi_row[8192];
-          int8_t en_row[8192];
-          x = wasm_segment_row(r0, r1, r2, r3, nx, im.invert, lo_row, hi_row, en_row);
+          auto lo_row = l.scratch, hi_row = lo_row + 8192;
+          auto en_row = reinterpret_cast<int8_t *>(lo_row + 16384);
+          x = wasm_segment_row(r0, r1, r2, r3, nx, im.invert, lo_row, hi_row,
+                               en_row);
           for (int k = 0; k < x; ++k) {
             auto &a = t[y * nx + k];
             a.low = lo_row[k];
@@ -214,7 +216,8 @@ struct Scene {
                : pass == 1 ? 116
                            : (pass == 2 ? 92 : (hi >= 170 ? 48 : 14));
 #if defined(__aarch64__)
-      if (!im.hflip && !im.invert && x >= 2 && x + 6 <= im.w && y >= 2 && y + 6 <= im.h) {
+      if (!im.hflip && !im.invert && x >= 2 && x + 6 <= im.w && y >= 2 &&
+          y + 6 <= im.h) {
         const uint8_t *r0 = im.data + ptrdiff_t(y) * im.stride + x;
         uint32x4_t rows4 = vdupq_n_u32(0);
         uint32_t w0, w1, w2, w3;
@@ -230,7 +233,8 @@ struct Scene {
           continue;
       }
 #elif defined(CARACAL_WASM_SIMD128_ENABLED)
-      if (!im.hflip && !im.invert && x >= 2 && x + 6 <= im.w && y >= 2 && y + 6 <= im.h) {
+      if (!im.hflip && !im.invert && x >= 2 && x + 6 <= im.w && y >= 2 &&
+          y + 6 <= im.h) {
         uint32_t mask = wasm_edges_4x4_mask(
             im.data + ptrdiff_t(y) * im.stride + x, im.stride, th, pass, hi);
         for (; mask; mask &= mask - 1u) {
@@ -473,7 +477,7 @@ Hit decode(Image im, Layout l, H h, double bs, bool raw = false, int small = 0,
     }
     if (n < 24)
       return {};
-    sort(sample, sample + n);
+    sort(sample, sample + n, [](double a, double b) { return a < b; });
     levels.black = sample[n / 6];
     levels.white = sample[5 * n / 6];
     if (levels.white - levels.black < 28)
@@ -590,20 +594,22 @@ Hit decode(Image im, Layout l, H h, double bs, bool raw = false, int small = 0,
   int best = -20000, next = -20000, id = -1, rot = 0;
   uint8_t hit_mir = 0, raw_inv = 0;
 
-  if (!l.mask || (rotMask8(l.mask) == l.mask && mirrorMask8(l.mask) == l.mask)) {
+  if (!l.mask ||
+      (rotMask8(l.mask) == l.mask && mirrorMask8(l.mask) == l.mask)) {
     caracal_score_t r{};
     int8_t observed[64];
     if (l.mask) {
       for (int k = 0; k < 64; ++k)
         observed[k] = (l.mask >> k & 1) ? 0 : y[k];
     }
-    caracal_score(l.mask ? observed : y, CARACAL_AUTO, &r);
+    caracal_score(l.mask ? observed : y, l.backend, &r);
     if (r.id < 0)
       return {};
     if (r.mirrored && !allow_mir)
       return {};
     if (im.invert) {
-      // In inverted-border pass, payload must also be inverted in the original image (so r.inverted == 0 in im)
+      // In inverted-border pass, payload must also be inverted in the original
+      // image (so r.inverted == 0 in im)
       if (r.inverted)
         return {};
     } else {
@@ -617,14 +623,17 @@ Hit decode(Image im, Layout l, H h, double bs, bool raw = false, int small = 0,
     hit_mir = r.mirrored;
     raw_inv = r.inverted;
   } else {
-    // Asymmetric erasure_mask: score all 8 dihedral orientations x 3,664 canonical
-    // codewords via the workspace-unpacked 16x4 nibble LUT (+0 B .rodata / .wasm):
+    // Asymmetric erasure_mask: score all 8 dihedral orientations x 3,664
+    // canonical codewords via the workspace-unpacked 16x4 nibble LUT (+0 B
+    // .rodata / .wasm):
     //
-    //   kD4Words[id] (64 bits) -> 16 nibble groups g=0..15 in caracal_workspace_t
-    //   y_orient[o][4g..4g+3]  -> 16-entry int16 group sum split into (lut_lo, lut_hi)
-    //   SIMD byte shuffle      -> exact 16-bit correlation in [-8192, +8192] (0 spills)
+    //   kD4Words[id] (64 bits) -> 16 nibble groups g=0..15 in
+    //   caracal_workspace_t y_orient[o][4g..4g+3]  -> 16-entry int16 group sum
+    //   split into (lut_lo, lut_hi) SIMD byte shuffle      -> exact 16-bit
+    //   correlation in [-8192, +8192] (0 spills)
     //
-    // All 8 orientations compete for (best, next) before post-winner flag rejection.
+    // All 8 orientations compete for (best, next) before post-winner flag
+    // rejection.
     alignas(16) int8_t y_orient[8][64];
     int8_t cur[64];
     memcpy(cur, y, 64);
@@ -646,7 +655,7 @@ Hit decode(Image im, Layout l, H h, double bs, bool raw = false, int small = 0,
         tmp[k] = cur[k % 8 * 8 + 7 - k / 8];
       memcpy(cur, tmp, 64);
     }
-    caracal_score_t r = scoreAsymD4(l.asym_lut, y_orient);
+    caracal_score_t r = scoreAsymD4(l.asym_lut, y_orient, l.backend);
     id = r.id;
     best = r.best;
     next = r.next;
@@ -801,7 +810,8 @@ bool contours(Image im, Run *runs, int capacity, P *points, int threshold,
         while (prev < first && runs[prev].end < a + (threshold > 100))
           ++prev;
         int r = n++;
-        for (int j = prev; j < first && runs[j].x <= x - (threshold > 100); j++) {
+        for (int j = prev; j < first && runs[j].x <= x - (threshold > 100);
+             j++) {
           int k = root(j);
           if (k == r)
             continue;
@@ -829,7 +839,8 @@ bool contours(Image im, Run *runs, int capacity, P *points, int threshold,
         while (prev < first && runs[prev].end < a + (threshold > 100))
           ++prev;
         int r = n++;
-        for (int j = prev; j < first && runs[j].x <= x - (threshold > 100); j++) {
+        for (int j = prev; j < first && runs[j].x <= x - (threshold > 100);
+             j++) {
           int k = root(j);
           if (k == r)
             continue;
@@ -848,9 +859,11 @@ bool contours(Image im, Run *runs, int capacity, P *points, int threshold,
       const __m128i vthm1 = _mm_set1_epi8(char(uint8_t(threshold - 1)));
       for (int x = 0; x < im.w;) {
         while (x + 16 <= im.w) {
-          __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i *>(row + x));
+          __m128i v =
+              _mm_loadu_si128(reinterpret_cast<const __m128i *>(row + x));
           // Unsigned v >= threshold  <=>  min_epu8(v, threshold) == threshold
-          if (_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_min_epu8(v, vth), vth)) != 0xFFFF)
+          if (_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_min_epu8(v, vth), vth)) !=
+              0xFFFF)
             break;
           x += 16;
         }
@@ -860,9 +873,12 @@ bool contours(Image im, Run *runs, int capacity, P *points, int threshold,
           break;
         int a = x++;
         while (x + 16 <= im.w) {
-          __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i *>(row + x));
-          // Unsigned v <= threshold-1  <=>  max_epu8(v, threshold-1) == threshold-1
-          if (_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_max_epu8(v, vthm1), vthm1)) != 0xFFFF)
+          __m128i v =
+              _mm_loadu_si128(reinterpret_cast<const __m128i *>(row + x));
+          // Unsigned v <= threshold-1  <=>  max_epu8(v, threshold-1) ==
+          // threshold-1
+          if (_mm_movemask_epi8(
+                  _mm_cmpeq_epi8(_mm_max_epu8(v, vthm1), vthm1)) != 0xFFFF)
             break;
           x += 16;
         }
@@ -874,7 +890,8 @@ bool contours(Image im, Run *runs, int capacity, P *points, int threshold,
         while (prev < first && runs[prev].end < a + (threshold > 100))
           ++prev;
         int r = n++;
-        for (int j = prev; j < first && runs[j].x <= x - (threshold > 100); j++) {
+        for (int j = prev; j < first && runs[j].x <= x - (threshold > 100);
+             j++) {
           int k = root(j);
           if (k == r)
             continue;
@@ -977,8 +994,10 @@ int peaks(Image im, Tile *t, int nx, int ny, Peak *peaks) {
           const uint8_t *r0 = im.data + ptrdiff_t(j) * im.stride + x * 4;
           const uint8_t *rm = r0 - im.stride;
           const uint8_t *rp = r0 + im.stride;
-          int16x4_t u4 = vget_low_s16(vreinterpretq_s16_u16(vsubl_u8(vld1_u8(r0 + 1), vld1_u8(r0 - 1))));
-          int16x4_t v4 = vget_low_s16(vreinterpretq_s16_u16(vsubl_u8(vld1_u8(rp), vld1_u8(rm))));
+          int16x4_t u4 = vget_low_s16(vreinterpretq_s16_u16(
+              vsubl_u8(vld1_u8(r0 + 1), vld1_u8(r0 - 1))));
+          int16x4_t v4 = vget_low_s16(
+              vreinterpretq_s16_u16(vsubl_u8(vld1_u8(rp), vld1_u8(rm))));
           va = vmlal_s16(va, u4, u4);
           vb = vmlal_s16(vb, v4, v4);
           vc = vmlal_s16(vc, u4, v4);
@@ -993,14 +1012,14 @@ int peaks(Image im, Tile *t, int nx, int ny, Peak *peaks) {
                               im.stride, a, b, c);
       } else
 #endif
-      for (int j = y * 4; j < y * 4 + 4; j++)
-        for (int i = x * 4; i < x * 4 + 4; i++) {
-          int u = im.at(i + 1, j) - im.at(i - 1, j),
-              v = im.at(i, j + 1) - im.at(i, j - 1);
-          a += u * u;
-          b += v * v;
-          c += u * v;
-        }
+        for (int j = y * 4; j < y * 4 + 4; j++)
+          for (int i = x * 4; i < x * 4 + 4; i++) {
+            int u = im.at(i + 1, j) - im.at(i - 1, j),
+                v = im.at(i, j + 1) - im.at(i, j - 1);
+            a += u * u;
+            b += v * v;
+            c += u * v;
+          }
       z.energy = int(double(double(a) * b - double(c) * c) / (a + b + 1));
     }
   for (int y = 2; y < ny - 2; y++)
@@ -1039,20 +1058,23 @@ int peaks(Image im, Tile *t, int nx, int ny, Peak *peaks) {
 }
 } // namespace
 } // namespace caracal
-CARACAL_EXPORT size_t caracal_workspace_size(int w, int h) {
+size_t frameBytes(int w, int h) {
   using namespace caracal;
   if (w < 16 || h < 16 || w > 32768 || h > 32768)
     return 0;
   const uint64_t tiles = uint64_t(w / 4) * uint64_t(h / 4);
-  const uint64_t bytes = 64 + uint64_t(kAsymD4Bytes) + 24576 * uint64_t(sizeof(P)) +
-                         tiles * uint64_t(sizeof(Tile) + sizeof(Component) + sizeof(Run));
+  const uint64_t bytes =
+      64 + 131072 + uint64_t(kAsymD4Bytes) + 24576 * uint64_t(sizeof(P)) +
+      tiles * uint64_t(sizeof(Tile) + sizeof(Component) + sizeof(Run));
   return bytes > uint64_t(PTRDIFF_MAX) ? 0 : size_t(bytes);
 }
-static int detectImpl(const caracal_config_t *cfg, caracal_workspace_t ws,
+// Gray frame -> connected guard or local saddle grid -> soft D4 scores
+//            -> evidence and support gates -> refinement -> metric pose
+static int detectImpl(const ReaderConfig *cfg, caracal_workspace_t ws,
                       const uint8_t *data, int w, int h, int stride,
                       caracal_detection_t *out, int capacity, bool linear) {
   using namespace caracal;
-  auto need = caracal_workspace_size(w, h);
+  auto need = frameBytes(w, h);
   if (!need || ws.bytes < need || !cfg || !data || !ws.data || !out ||
       capacity < 1 || stride < w || !caracal_print_width(cfg->profile) ||
       uint64_t(stride) * uint64_t(h) > uint64_t(PTRDIFF_MAX))
@@ -1071,11 +1093,14 @@ static int detectImpl(const caracal_config_t *cfg, caracal_workspace_t ws,
   const uintptr_t aligned_base =
       (reinterpret_cast<uintptr_t>(ws.data) + 63u) & ~uintptr_t(63u);
   auto *asym_buf = reinterpret_cast<uint8_t *>(aligned_base);
-  if (l.mask && !(rotMask8(l.mask) == l.mask && mirrorMask8(l.mask) == l.mask)) {
+  if (l.mask &&
+      !(rotMask8(l.mask) == l.mask && mirrorMask8(l.mask) == l.mask)) {
     initAsymD4Lut(asym_buf);
     l.asym_lut = asym_buf;
   }
-  auto mem = reinterpret_cast<void *>(aligned_base + kAsymD4Bytes);
+  l.backend = cfg->backend;
+  l.scratch = asym_buf + kAsymD4Bytes;
+  auto mem = l.scratch + 131072;
   P *pts = new (mem) P[24576];
   auto t = new (pts + 24576) Tile[nx * ny];
   auto comps = new (t + nx * ny) Component[nx * ny];
@@ -1083,14 +1108,19 @@ static int detectImpl(const caracal_config_t *cfg, caracal_workspace_t ws,
   auto unflip_hit = [&](Hit &hit) {
     H h0 = hit.h;
     double wm1 = w - 1.0;
-    hit.h = {wm1 * h0.g - h0.a, wm1 * h0.h - h0.b, wm1 - h0.c,
-             h0.d,              h0.e,              h0.f,
-             h0.g,              h0.h};
+    hit.h = {wm1 * h0.g - h0.a,
+             wm1 * h0.h - h0.b,
+             wm1 - h0.c,
+             h0.d,
+             h0.e,
+             h0.f,
+             h0.g,
+             h0.h};
     for (int i = 0; i < hit.count; ++i)
       hit.mesh[i].x = wm1 - hit.mesh[i].x;
     hit.mirrored = 1;
   };
-  auto commit_on = [&](Hit hit, Image active_im) {
+  auto commit_on = [&](Hit &&hit, Image active_im) {
     if (hit.id < 0)
       return false;
     for (int j = 0; j < found; j++) {
@@ -1100,7 +1130,8 @@ static int detectImpl(const caracal_config_t *cfg, caracal_workspace_t ws,
       if ((p - hit.h()).len() < max(5., (hit.h(3, 0) - hit.h()).len()))
         return false;
     }
-    refine(active_im, l, hit);
+    if (cfg->refine)
+      refine(active_im, l, hit);
     pose(*cfg, l, hit, out[found++]);
     return !cfg->multiple || found == capacity;
   };
@@ -1118,7 +1149,8 @@ static int detectImpl(const caracal_config_t *cfg, caracal_workspace_t ws,
           unflip_hit(mh);
         if (inv_mode)
           mh.inverted = 1;
-        if (commit_on(mh, Image{data, w, h, stride, false, inv_mode}) ||
+        if (commit_on(std::move(mh),
+                      Image{data, w, h, stride, false, inv_mode}) ||
             before == found)
           break;
       } while (cfg->multiple && found < capacity);
@@ -1135,185 +1167,187 @@ static int detectImpl(const caracal_config_t *cfg, caracal_workspace_t ws,
   auto run_outer_pass = [&](bool inv_mode) -> bool {
     Image im{data, w, h, stride, false, inv_mode};
     caracal::Scene sc{im, l, t, nx, ny};
-    auto commit = [&](Hit hit) { return commit_on(hit, im); };
-  for (int pass = 0; pass < 4; pass++) {
-    int n = sc.segment(comps, pass == 0 ? 0 : 4 - pass);
-    struct Spot {
-      P p;
-      double d;
-    };
-    Spot spots[32];
-    int ns = 0;
-    for (int i = 0; i < n; i++) {
-      if ((pass == 1 || pass == 2) && i >= 5)
-        break;
-      int k = sc.points(comps[i].root, pts, pass == 0 ? 0 : 4 - pass);
-      if (k < 8)
-        continue;
-      P *hp = pts + 8192;
-      int m = hull(pts, k, hp);
-      double x0 = w, x1 = 0, y0 = h, y1 = 0;
-      for (int a = 0; a < m; a++)
-        x0 = min(x0, hp[a].x), x1 = max(x1, hp[a].x), y0 = min(y0, hp[a].y),
-        y1 = max(y1, hp[a].y);
-      double span = max(x1 - x0, y1 - y0);
-      if (pass == 3 && span <= 32 && min(x1 - x0, y1 - y0) >= .52 * span &&
-          span >= 4)
-        spots[ns++] = {{(x1 + x0) * .5, (y1 + y0) * .5}, span};
-      if (span < 15 || (pass == 1 && span < 38))
-        continue;
-      Quad q;
-      if (!caracal::quad(hp, m, q) || !align(im, q))
-        continue;
-      H a = fromQuad(q, l.edge);
-      if (!((abs(a.g) + abs(a.h)) * l.edge < .85))
-        continue;
-      double bs = border(im, l, a);
-      if (bs < .069)
-        continue;
-      auto hit = decode(im, l, a, bs);
-      if (hit.id < 0)
-        hit = decode(im, l, a, bs, true);
-      if (hit.id < 0 && bs > .13)
-        hit = decode(im, l, a, bs, false, 0, false, Lighting::Clusters);
-      if (hit.id < 0 && bs > .09 && (a(1, 0) - a()).sq() > 12 &&
-          (a(0, 1) - a()).sq() > 12)
-        hit = decode(im, l, a, bs, false, 0, false, Lighting::DeepShadow);
-      if (hit.id < 0 && bs > .15)
-        hit = decode(im, l, a, bs, true, 0, true);
-      if (commit(hit))
-        return true;
-    }
-    for (int i = 0; i < min(ns, 3); i++)
-      if (commit(tiny(im, l, spots[i].p, spots[i].d)))
-        return true;
-  }
-  auto runs = new (comps + nx * ny) Run[nx * ny];
-  auto trace = [&](Quad q) {
-    // Try both the gradient-aligned outline and the raw support expanded
-    // half a pixel along each normal when very short sides lack votes.
-    Quad saved = q;
-    for (int j = 0; j < 2; j++) {
-      if (!j && !align(im, q))
-        continue;
-      if (j) {
-        for (int k = 0; k < 4; k++) {
-          auto a = (saved[k] - saved[(k + 3) % 4]).unit().perp();
-          auto b = (saved[(k + 1) % 4] - saved[k]).unit().perp();
-          q[k] = saved[k] - (a + b) * (.6 / max(.2, 1 + a.dot(b)));
-        }
+    auto commit = [&](Hit &&hit) { return commit_on(std::move(hit), im); };
+    for (int pass = 0; pass < 4; pass++) {
+      int n = sc.segment(comps, pass == 0 ? 0 : 4 - pass);
+      struct Spot {
+        P p;
+        double d;
+      };
+      Spot spots[32];
+      int ns = 0;
+      for (int i = 0; i < n; i++) {
+        if ((pass == 1 || pass == 2) && i >= 5)
+          break;
+        int k = sc.points(comps[i].root, pts, pass == 0 ? 0 : 4 - pass);
+        if (k < 8)
+          continue;
+        P *hp = pts + 8192;
+        int m = hull(pts, k, hp);
+        double x0 = w, x1 = 0, y0 = h, y1 = 0;
+        for (int a = 0; a < m; a++)
+          x0 = min(x0, hp[a].x), x1 = max(x1, hp[a].x), y0 = min(y0, hp[a].y),
+          y1 = max(y1, hp[a].y);
+        double span = max(x1 - x0, y1 - y0);
+        if (ns < 32 && pass == 3 && span <= 32 &&
+            min(x1 - x0, y1 - y0) >= .52 * span && span >= 4)
+          spots[ns++] = {{(x1 + x0) * .5, (y1 + y0) * .5}, span};
+        if (span < 15 || (pass == 1 && span < 38))
+          continue;
+        Quad q;
+        if (!caracal::quad(hp, m, q) || !align(im, q))
+          continue;
+        H a = fromQuad(q, l.edge);
+        if (!((abs(a.g) + abs(a.h)) * l.edge < .85))
+          continue;
+        double bs = border(im, l, a);
+        if (bs < .069)
+          continue;
+        auto hit = decode(im, l, a, bs);
+        if (hit.id < 0)
+          hit = decode(im, l, a, bs, true);
+        if (hit.id < 0 && bs > .13)
+          hit = decode(im, l, a, bs, false, 0, false, Lighting::Clusters);
+        if (hit.id < 0 && bs > .09 && (a(1, 0) - a()).sq() > 12 &&
+            (a(0, 1) - a()).sq() > 12)
+          hit = decode(im, l, a, bs, false, 0, false, Lighting::DeepShadow);
+        if (hit.id < 0 && bs > .15)
+          hit = decode(im, l, a, bs, true, 0, true);
+        if (commit(std::move(hit)))
+          return true;
       }
-      H a = fromQuad(q, l.edge);
-      if (!((abs(a.g) + abs(a.h)) * l.edge < .78))
-        continue;
-      double bs = border(im, l, a);
-      if (bs < .09)
-        continue;
-      auto hit = decode(im, l, a, bs, true);
-      if (hit.id < 0 && bs > .14)
-        hit = decode(im, l, a, bs);
-      if (hit.id < 0 && bs > .15)
-        hit = decode(im, l, a, bs, false, 0, false, Lighting::Clusters);
-      if (hit.id < 0 && bs > .09 && (a(1, 0) - a()).sq() > 12 &&
-          (a(0, 1) - a()).sq() > 12)
-        hit = decode(im, l, a, bs, false, 0, false, Lighting::DeepShadow);
-      if (hit.id < 0 && bs > .16)
-        hit = decode(im, l, a, bs, true, 0, true);
-      if (hit.id >= 0)
-        return commit(hit);
-      // At grazing incidence a subpixel edge error can move the
-      // entire thin dimension by half a cell. Recheck the border too.
-      if (bs > .17 && !j) {
-        auto u = a(1, 0) - a(), v = a(0, 1) - a();
-        if (min(u.sq(), v.sq()) < .15 * max(u.sq(), v.sq())) {
-          for (double f : {-.35, .35, -.7, .7}) {
-            H b = a.shift(u.sq() < v.sq() ? f : 0, u.sq() < v.sq() ? 0 : f);
-            auto z = decode(im, l, b, border(im, l, b), true);
-            if (z.id >= 0)
-              return commit(z);
+      for (int i = 0; i < min(ns, 3); i++)
+        if (commit(tiny(im, l, spots[i].p, spots[i].d)))
+          return true;
+    }
+    if (l.flags & CARACAL_FLAG_FAST)
+      return false;
+    auto runs = new (comps + nx * ny) Run[nx * ny];
+    auto trace = [&](Quad q) {
+      // Try both the gradient-aligned outline and the raw support expanded
+      // half a pixel along each normal when very short sides lack votes.
+      Quad saved = q;
+      for (int j = 0; j < 2; j++) {
+        if (!j && !align(im, q))
+          continue;
+        if (j) {
+          for (int k = 0; k < 4; k++) {
+            auto a = (saved[k] - saved[(k + 3) % 4]).unit().perp();
+            auto b = (saved[(k + 1) % 4] - saved[k]).unit().perp();
+            q[k] = saved[k] - (a + b) * (.6 / max(.2, 1 + a.dot(b)));
           }
         }
+        H a = fromQuad(q, l.edge);
+        if (!((abs(a.g) + abs(a.h)) * l.edge < .78))
+          continue;
+        double bs = border(im, l, a);
+        if (bs < .09)
+          continue;
+        auto hit = decode(im, l, a, bs, true);
+        if (hit.id < 0 && bs > .14)
+          hit = decode(im, l, a, bs);
+        if (hit.id < 0 && bs > .15)
+          hit = decode(im, l, a, bs, false, 0, false, Lighting::Clusters);
+        if (hit.id < 0 && bs > .09 && (a(1, 0) - a()).sq() > 12 &&
+            (a(0, 1) - a()).sq() > 12)
+          hit = decode(im, l, a, bs, false, 0, false, Lighting::DeepShadow);
+        if (hit.id < 0 && bs > .16)
+          hit = decode(im, l, a, bs, true, 0, true);
+        if (hit.id >= 0)
+          return commit(std::move(hit));
+        // At grazing incidence a subpixel edge error can move the
+        // entire thin dimension by half a cell. Recheck the border too.
+        if (bs > .17 && !j) {
+          auto u = a(1, 0) - a(), v = a(0, 1) - a();
+          if (min(u.sq(), v.sq()) < .15 * max(u.sq(), v.sq())) {
+            for (double f : {-.35, .35, -.7, .7}) {
+              H b = a.shift(u.sq() < v.sq() ? f : 0, u.sq() < v.sq() ? 0 : f);
+              auto z = decode(im, l, b, border(im, l, b), true);
+              if (z.id >= 0)
+                return commit(std::move(z));
+            }
+          }
+        }
+        // Blurred compact candidates may have little remaining guard
+        // contrast. Defer the decision to a fitted, decoded PSF template.
+        if (j && bs > .06 && (a(1, 0) - a()).sq() < 6.25 &&
+            (a(0, 1) - a()).sq() < 6.25) {
+          auto small = decode(im, l, a, bs, true, 3);
+          if (small.id >= 0 && verifySmall(im, l, small))
+            return commit(std::move(small));
+        }
       }
-      // Blurred compact candidates may have little remaining guard
-      // contrast. Defer the decision to a fitted, decoded PSF template.
-      if (j && bs > .06 && (a(1, 0) - a()).sq() < 6.25 &&
-          (a(0, 1) - a()).sq() < 6.25) {
-        auto small = decode(im, l, a, bs, true, 3);
-        if (small.id >= 0 && verifySmall(im, l, small))
-          return commit(small);
+      return false;
+    };
+    for (int threshold : {64, 96, 124, 148, 82, 110})
+      if (contours(im, runs, nx * ny, pts, threshold, trace))
+        return true;
+    int saturated = 0;
+    for (int i = 0; i < nx * ny; i++)
+      saturated += t[i].low >= 240;
+    // Connect separated pieces of the frame through the halo of a
+    // localized highlight. The scratch map is reused by peaks() below.
+    // Skip dilation on generally overexposed images.
+    if (saturated >= 3 && saturated <= nx * ny / 10) {
+      for (int radius : {1, 2}) {
+        for (int i = 0; i < nx * ny; ++i)
+          t[i].energy = 0;
+        for (int y = radius; y < ny - radius; ++y)
+          for (int x = radius; x < nx - radius; ++x) {
+            int u = y * nx + x;
+            if (t[u].low >= 236 && t[u].high >= 246)
+              for (int b = -radius; b <= radius; ++b)
+                for (int a = -radius; a <= radius; ++a)
+                  if (abs(a) + abs(b) <= radius)
+                    t[u + b * nx + a].energy = -1;
+          }
+        for (int th : {64, 98, 130, 80, 110, 150})
+          if (contours(im, runs, nx * ny, pts, th, trace, t))
+            return true;
+      }
+    }
+    Peak ps[8]{};
+    int np = peaks(im, t, nx, ny, ps);
+    for (int j = 0; j < min(np, 4); j++) {
+      if (commit(tiny(im, l, ps[j].p, 0)))
+        return true;
+      if (j < 2 && ps[j].weight > 40000) {
+        P center = ps[j].p;
+        double best = -1e9;
+        P q = center;
+        double size = 0;
+        P ring[16];
+        for (int a = 0; a < 16; a++) {
+          double ang = a * pi / 8;
+          ring[a] = {cos(ang), sin(ang)};
+        }
+        // Optimize contrast of a dark square against the surrounding field.
+        for (int y = -4; y <= 4; y++)
+          for (int x = -4; x <= 4; x++)
+            for (int r = 4; r <= 12; r++) {
+              P p = center + P{double(x), double(y)};
+              double dark = 0, bright = 0;
+              for (int a = 0; a < 16; a++) {
+                P d = ring[a];
+                dark += im(p + d * (r - .5));
+                bright += im(p + d * (r + 1.5));
+              }
+              double s = bright - dark;
+              if (s > best)
+                best = s, q = p, size = 2 * r + 1;
+            }
+        if (best > 250 && commit(tiny(im, l, q, size)))
+          return true;
+        if (best > 510 && size <= 23) {
+          // Two displaced ring centers can produce the same circular average.
+          for (int u : {-1, 1})
+            for (int v : {-1, 1})
+              if (commit(tiny(im, l, center + P{1.75 * u, 1.75 * v}, size)))
+                return true;
+        }
       }
     }
     return false;
-  };
-  for (int threshold : {64, 96, 124, 148, 82, 110})
-    if (contours(im, runs, nx * ny, pts, threshold, trace))
-      return true;
-  int saturated = 0;
-  for (int i = 0; i < nx * ny; i++)
-    saturated += t[i].low >= 240;
-  // Connect separated pieces of the frame through the halo of a
-  // localized highlight. The scratch map is reused by peaks() below.
-  // Skip dilation on generally overexposed images.
-  if (saturated >= 3 && saturated <= nx * ny / 10) {
-    for (int radius : {1, 2}) {
-      for (int i = 0; i < nx * ny; ++i)
-        t[i].energy = 0;
-      for (int y = radius; y < ny - radius; ++y)
-        for (int x = radius; x < nx - radius; ++x) {
-          int u = y * nx + x;
-          if (t[u].low >= 236 && t[u].high >= 246)
-            for (int b = -radius; b <= radius; ++b)
-              for (int a = -radius; a <= radius; ++a)
-                if (abs(a) + abs(b) <= radius)
-                  t[u + b * nx + a].energy = -1;
-        }
-      for (int th : {64, 98, 130, 80, 110, 150})
-        if (contours(im, runs, nx * ny, pts, th, trace, t))
-          return true;
-    }
-  }
-  Peak ps[8]{};
-  int np = peaks(im, t, nx, ny, ps);
-  for (int j = 0; j < min(np, 4); j++) {
-    if (commit(tiny(im, l, ps[j].p, 0)))
-      return true;
-    if (j < 2 && ps[j].weight > 40000) {
-      P center = ps[j].p;
-      double best = -1e9;
-      P q = center;
-      double size = 0;
-      P ring[16];
-      for (int a = 0; a < 16; a++) {
-        double ang = a * pi / 8;
-        ring[a] = {cos(ang), sin(ang)};
-      }
-      // Optimize contrast of a dark square against the surrounding field.
-      for (int y = -4; y <= 4; y++)
-        for (int x = -4; x <= 4; x++)
-          for (int r = 4; r <= 12; r++) {
-            P p = center + P{double(x), double(y)};
-            double dark = 0, bright = 0;
-            for (int a = 0; a < 16; a++) {
-              P d = ring[a];
-              dark += im(p + d * (r - .5));
-              bright += im(p + d * (r + 1.5));
-            }
-            double s = bright - dark;
-            if (s > best)
-              best = s, q = p, size = 2 * r + 1;
-          }
-      if (best > 250 && commit(tiny(im, l, q, size)))
-        return true;
-      if (best > 510 && size <= 23) {
-        // Two displaced ring centers can produce the same circular average.
-        for (int u : {-1, 1})
-          for (int v : {-1, 1})
-            if (commit(tiny(im, l, center + P{1.75 * u, 1.75 * v}, size)))
-              return true;
-      }
-    }
-  }
-  return false;
   };
   for (int pass_inv = 0; pass_inv < (allow_inv ? 2 : 1); ++pass_inv) {
     if (found && (!cfg->multiple || found == capacity))
@@ -1441,14 +1475,8 @@ Hit tiny(Image im, Layout l, P center, double size) {
 } // namespace
 } // namespace caracal
 
-CARACAL_EXPORT int caracal_detect(const caracal_config_t *cfg,
-                              caracal_workspace_t ws, const uint8_t *data,
-                              int w, int h, int stride,
-                              caracal_detection_t *out, int capacity) {
+int readFrame(const ReaderConfig *cfg, caracal_workspace_t ws,
+              const uint8_t *data, int w, int h, int stride,
+              caracal_detection_t *out, int capacity) {
   return detectImpl(cfg, ws, data, w, h, stride, out, capacity, false);
-}
-
-int caracal::linearDetect(const caracal_config_t *cfg, caracal_workspace_t ws,
-                          Image im, caracal_detection_t *out) {
-  return detectImpl(cfg, ws, im.data, im.w, im.h, im.stride, out, 1, true);
 }

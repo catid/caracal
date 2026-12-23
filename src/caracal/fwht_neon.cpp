@@ -232,6 +232,8 @@ __attribute__((noinline)) void run_asym_orient_neon(
     uint16x8_t acc_lo_od = vdupq_n_u16(0);
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC unroll 2
+#elif defined(__clang__)
+#pragma clang loop unroll_count(2)
 #endif
     for (int g = 0; g < 16; ++g) {
       uint8x16_t nib = vld1q_u8(asym_ws + size_t(g) * kAsymD4Stride + i);

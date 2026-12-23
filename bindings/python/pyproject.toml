@@ -1,0 +1,9 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "caracal"
+version = "1.0.0"
+requires-python = ">=3.9"
+description = "Caracal fiducial marker detection"

@@ -1,3 +1,8 @@
+#ifdef _MSC_VER
+#define CARACAL_NOINLINE __declspec(noinline)
+#else
+#define CARACAL_NOINLINE __attribute__((noinline))
+#endif
 #include "caracal/fwht.hpp"
 #include "caracal/internal.hpp"
 #include <atomic>
@@ -7,22 +12,21 @@
 #include <random>
 #include <vector>
 using namespace caracal;
-extern "C" int caracal_abi_probe(void);
 static bool watching = false;
 static int allocations = 0;
 static void countCall() {
   if (watching)
     ++allocations;
 }
-__attribute__((noinline)) void *operator new(size_t n) {
+CARACAL_NOINLINE void *operator new(size_t n) {
   countCall();
   if (auto p = std::malloc(n ? n : 1))
     return p;
   std::abort();
 }
 void *operator new[](size_t n) { return ::operator new(n); }
-__attribute__((noinline)) void operator delete(void *p) noexcept { std::free(p); }
-__attribute__((noinline)) void operator delete(void *p, size_t) noexcept { std::free(p); }
+CARACAL_NOINLINE void operator delete(void *p) noexcept { std::free(p); }
+CARACAL_NOINLINE void operator delete(void *p, size_t) noexcept { std::free(p); }
 void operator delete[](void *p) noexcept { std::free(p); }
 void operator delete[](void *p, size_t) noexcept { std::free(p); }
 #ifdef CARACAL_WRAP
@@ -247,7 +251,7 @@ static void printChecks() {
 
 static void allocationChecks() {
   constexpr int w = 640, h = 480, stride = 713; // non-contiguous mobile Y-plane stride
-  std::vector<uint8_t> buffer(caracal_workspace_size(w, h) + 1);
+  std::vector<uint8_t> buffer(frameBytes(w, h) + 1);
   caracal_workspace_t ws{buffer.data() + 1, buffer.size() - 1};
   std::vector<uint8_t> gray(stride * h);
   caracal_detection_t out[8];
@@ -262,9 +266,9 @@ static void allocationChecks() {
             if (v >= 0)
               gray[y * stride + x] = v ? 235 : 12;
           }
-      caracal_config_t c{profile, 600, 600, 320, 240, .5, 0, 0};
+      ReaderConfig c{profile, 600, 600, 320, 240, .5, 0, 0};
       watching = true;
-      int count = caracal_detect(&c, ws, gray.data(), w, h, stride, out, 8);
+      int count = readFrame(&c, ws, gray.data(), w, h, stride, out, 8);
       watching = false;
       if (side == 120)
         check(count == 1 && out[0].id == 93 && out[0].pose_valid &&
@@ -278,7 +282,7 @@ static void allocationChecks() {
               gray[y * stride + x] = 255;
         c.multiple = 1;
         watching = true;
-        int n = caracal_detect(&c, ws, gray.data(), w, h, stride, out, 8);
+        int n = readFrame(&c, ws, gray.data(), w, h, stride, out, 8);
         watching = false;
         check(n == 1 && out[0].id == 93 && out[0].pose_valid,
               "glare full scan");
@@ -287,7 +291,7 @@ static void allocationChecks() {
         check(!count, "flat rejection");
       check(!allocations, "hot-path heap");
     }
-  caracal_config_t c{CARACAL_GRID, 600, 600, 320, 240, .5, 0, 1};
+  ReaderConfig c{CARACAL_GRID, 600, 600, 320, 240, .5, 0, 1};
   for (auto profile : {CARACAL_FAR, CARACAL_GRID, CARACAL_ARRAY16}) {
     c.profile = profile;
     double d = profile == CARACAL_ARRAY16 ? 192. : 132.;
@@ -300,7 +304,7 @@ static void allocationChecks() {
           gray[y * stride + x] = v ? 235 : 12;
       }
     watching = true;
-    int n = caracal_detect(&c, ws, gray.data(), w, h, stride, out, 8);
+    int n = readFrame(&c, ws, gray.data(), w, h, stride, out, 8);
     watching = false;
     std::printf("multi profile %d count %d first %d second %d\n", profile, n,
                 n ? out[0].id : -1, n > 1 ? out[1].id : -1);
@@ -310,16 +314,16 @@ static void allocationChecks() {
     check(!allocations, "multi-tag heap");
   }
   ws.bytes--;
-  check(caracal_detect(&c, ws, gray.data(), w, h, stride, out, 8) == -1,
+  check(readFrame(&c, ws, gray.data(), w, h, stride, out, 8) == -1,
         "short workspace");
   std::printf("hot path allocations %d\n", allocations);
 }
 
 static void patchChecks() {
   constexpr int w = 160, pitch = 20;
-  std::vector<uint8_t> buffer(caracal_workspace_size(w, w)), gray(w * w);
+  std::vector<uint8_t> buffer(frameBytes(w, w)), gray(w * w);
   caracal_workspace_t ws{buffer.data(), buffer.size()};
-  caracal_config_t cfg{CARACAL_GRID, 600, 600, 80, 80, .5, 0, 0};
+  ReaderConfig cfg{CARACAL_GRID, 600, 600, 80, 80, .5, 0, 0};
   for (int shape : {0, 1, 2}) {
     std::fill(gray.begin(), gray.end(), 128);
     for (int y = 0; y < 6 * pitch; y++)
@@ -336,7 +340,7 @@ static void patchChecks() {
       }
     caracal_detection_t out{};
     watching = true;
-    int n = caracal_detect(&cfg, ws, gray.data(), w, w, w, &out, 1);
+    int n = readFrame(&cfg, ws, gray.data(), w, w, w, &out, 1);
     watching = false;
     std::printf("patch %d n=%d mesh=%d id=%d\n", shape, n, out.mesh_count,
                 out.id);
@@ -348,13 +352,13 @@ static void patchChecks() {
 static void windowChecks() {
   constexpr int pitch = 20, w = 104;
   std::vector<uint8_t> gray(w * w, 127),
-      workspace(caracal_workspace_size(w, w));
+      workspace(frameBytes(w, w));
   caracal_workspace_t ws{workspace.data(), workspace.size()};
   for (auto profile : {CARACAL_GRID, CARACAL_ARRAY16}) {
     int side = profile == CARACAL_GRID ? 8 : 16;
     int max_id = maxIdCount(profile) - 1;
     double width = caracal_print_width(profile);
-    caracal_config_t cfg{profile, 600, 600, 51.5, 51.5, .5, 0, 0};
+    ReaderConfig cfg{profile, 600, 600, 51.5, 51.5, .5, 0, 0};
     for (int y = 0; y <= side - 4; y++)
       for (int x = 0; x <= side - 4; x++)
         for (int r : {0, 1}) {
@@ -368,7 +372,7 @@ static void windowChecks() {
                   caracal_ink(profile, id, 0, u, v) ? 235 : 12;
             }
           caracal_detection_t out{};
-          int n = caracal_detect(&cfg, ws, gray.data(), w, w, w, &out, 1);
+          int n = readFrame(&cfg, ws, gray.data(), w, w, w, &out, 1);
           check(n == 1 && out.id == id && out.pose_valid, "blind 4x4 window");
         }
   }
@@ -376,7 +380,7 @@ static void windowChecks() {
 
 static void erasureChecks() {
   constexpr int w = 180;
-  std::vector<uint8_t> gray(w * w), buf(caracal_workspace_size(w, w));
+  std::vector<uint8_t> gray(w * w), buf(frameBytes(w, w));
   caracal_workspace_t ws{buf.data(), buf.size()};
   // Test symmetric 2x2 (4 bits), symmetric 4x4 (16 bits), and asymmetric 4x4 corner (16 bits)
   for (auto p : {CARACAL_FAR, CARACAL_GRID})
@@ -404,31 +408,31 @@ static void erasureChecks() {
               gray[((w - n) / 2 + j) * w + (w - n) / 2 + i] =
                   (ink ^ erase) ? 235 : 12;
             }
-          caracal_config_t cfg{p, 600, 600, 89.5, 89.5, .5, 0, 0, mask,
+          ReaderConfig cfg{p, 600, 600, 89.5, 89.5, .5, 0, 0, mask,
                                mir ? uint32_t(CARACAL_FLAG_ALLOW_MIRRORED) : 0u};
           caracal_detection_t hit{};
-          int rc = caracal_detect(&cfg, ws, gray.data(), w, w, w, &hit, 1);
+          int rc = readFrame(&cfg, ws, gray.data(), w, w, w, &hit, 1);
           check(rc == 1 && hit.id == 601 && hit.pose_valid &&
                     hit.mirrored == mir && hit.inverted == 0,
                 "rotated/mirrored caller mask");
           if (mir) {
             cfg.detect_flags = CARACAL_FLAG_NONE;
-            check(caracal_detect(&cfg, ws, gray.data(), w, w, w, &hit, 1) == 0,
+            check(readFrame(&cfg, ws, gray.data(), w, w, w, &hit, 1) == 0,
                   "mirrored mask rejected when ALLOW_MIRRORED=0");
           }
         }
   // Enforce popcount(erasure_mask) <= 16 and no mask on ARRAY16
-  caracal_config_t bad{CARACAL_FAR, 600, 600, 89.5, 89.5, .5, 0, 0,
+  ReaderConfig bad{CARACAL_FAR, 600, 600, 89.5, 89.5, .5, 0, 0,
                        0x000000010f0f0f0fULL, 0}; // 17 bits!
   caracal_detection_t hit{};
-  check(caracal_detect(&bad, ws, gray.data(), w, w, w, &hit, 1) == -1,
+  check(readFrame(&bad, ws, gray.data(), w, w, w, &hit, 1) == -1,
         "17-bit erasure mask rejected");
   bad.erasure_mask = ~uint64_t(0);
-  check(caracal_detect(&bad, ws, gray.data(), w, w, w, &hit, 1) == -1,
+  check(readFrame(&bad, ws, gray.data(), w, w, w, &hit, 1) == -1,
         "64-bit erasure mask rejected");
   bad.erasure_mask = 0x0000001818000000ULL;
   bad.profile = CARACAL_ARRAY16;
-  check(caracal_detect(&bad, ws, gray.data(), w, w, w, &hit, 1) == -1,
+  check(readFrame(&bad, ws, gray.data(), w, w, w, &hit, 1) == -1,
         "sheet mask unsupported");
 }
 
@@ -437,10 +441,10 @@ static void mirrorAndInvertChecks() {
   //    - Clean rejection (0 wrong IDs) when detect_flags == 0 on mirrored / inverted prints
   //    - 100% recovery + exact det.mirrored / det.inverted + right-handed det(R) == +1 + corner reprojection when flags enabled!
   constexpr int w = 320, h = 260, stride = 368;
-  std::vector<uint8_t> gray(stride * h), buf(caracal_workspace_size(w, h));
+  std::vector<uint8_t> gray(stride * h), buf(frameBytes(w, h));
   caracal_workspace_t ws{buf.data(), buf.size()};
 
-  auto check_reprojection = [](const caracal_config_t &cfg,
+  auto check_reprojection = [](const ReaderConfig &cfg,
                                const caracal_detection_t &d) {
     check(d.pose_valid == 1, "pose_valid");
     double detR = det3x3(d.rotation);
@@ -484,13 +488,13 @@ static void mirrorAndInvertChecks() {
                 }
               }
             }
-            caracal_config_t cfg{prof, 500, 500, (w - 1) * 0.5 + 7.0,
+            ReaderConfig cfg{prof, 500, 500, (w - 1) * 0.5 + 7.0,
                                  (h - 1) * 0.5 - 5.0, 0.30, 0, 0, 0,
                                  CARACAL_FLAG_NONE};
             caracal_detection_t det{};
             // 1) Default detect_flags == 0 MUST reject any mirrored or inverted tag with 0 false commits!
             watching = true;
-            int n0 = caracal_detect(&cfg, ws, gray.data(), w, h, stride, &det, 1);
+            int n0 = readFrame(&cfg, ws, gray.data(), w, h, stride, &det, 1);
             watching = false;
             check(!allocations, "zero alloc in flags=0 check");
             if (mir == 0 && inv == 0) {
@@ -507,7 +511,7 @@ static void mirrorAndInvertChecks() {
                 (mir ? uint32_t(CARACAL_FLAG_ALLOW_MIRRORED) : 0u) |
                 (inv ? uint32_t(CARACAL_FLAG_ALLOW_INVERTED) : 0u);
             watching = true;
-            int n1 = caracal_detect(&cfg, ws, gray.data(), w, h, stride, &det, 1);
+            int n1 = readFrame(&cfg, ws, gray.data(), w, h, stride, &det, 1);
             watching = false;
             check(!allocations, "zero alloc in mir/inv detect");
             check(n1 == 1 && det.id == id && det.mirrored == mir &&
@@ -518,7 +522,8 @@ static void mirrorAndInvertChecks() {
             // 3) Enabling BOTH flags simultaneously also recovers exact state!
             cfg.detect_flags =
                 CARACAL_FLAG_ALLOW_MIRRORED | CARACAL_FLAG_ALLOW_INVERTED;
-            int n2 = caracal_detect(&cfg, ws, gray.data(), w, h, stride, &det, 1);
+            int n2 = readFrame(&cfg, ws, gray.data(), w, h, stride, &det, 1);
+            if (n2!=1||det.id!=id||det.mirrored!=mir||det.inverted!=inv) fprintf(stderr,"profile %d window %d expected %d %d %d got %d %d %d %d mesh %d\n",int(prof),int(zero_corner),id,mir,inv,n2,det.id,det.mirrored,det.inverted,det.mesh_count);
             check(n2 == 1 && det.id == id && det.mirrored == mir &&
                       det.inverted == inv,
                   "combined ALLOW_MIRRORED | ALLOW_INVERTED");
@@ -549,13 +554,13 @@ static void mirrorAndInvertChecks() {
           }
         }
       }
-    caracal_config_t cfg{CARACAL_FAR, 500, 500, (w - 1) * 0.5, (h - 1) * 0.5,
+    ReaderConfig cfg{CARACAL_FAR, 500, 500, (w - 1) * 0.5, (h - 1) * 0.5,
                          0.30, 0, 0, 0, CARACAL_FLAG_NONE};
     caracal_detection_t det{};
-    check(caracal_detect(&cfg, ws, gray.data(), w, h, stride, &det, 1) == 0,
+    check(readFrame(&cfg, ws, gray.data(), w, h, stride, &det, 1) == 0,
           "0-DN / payload-only inverted rejected at flags=0");
     cfg.detect_flags = CARACAL_FLAG_ALLOW_INVERTED;
-    int n = caracal_detect(&cfg, ws, gray.data(), w, h, stride, &det, 1);
+    int n = readFrame(&cfg, ws, gray.data(), w, h, stride, &det, 1);
     check(n == 1 && det.id == 512 && det.inverted == 1 && det.mirrored == 0,
           "0-DN / payload-only inverted recovered with ALLOW_INVERTED");
     check_reprojection(cfg, det);
@@ -602,7 +607,8 @@ static void rangeChecks() {
 }
 
 
-static void wave6RegressionChecks() {
+static void regressionChecks() {
+ alignas(64) static uint8_t scratch[131072];
   // 1. Workspace-unpacked 16x4 scoreAsymD4 oracle parity across all SIMD backends
   //    (including saturated -128 group sums, all-zero 29,312-way ties, and random masks).
   alignas(64) uint8_t asym_ws[kAsymD4Bytes];
@@ -666,7 +672,7 @@ static void wave6RegressionChecks() {
   {
     constexpr int w = 180, n = 120;
     constexpr U asym_mask = 0x000000000f0f0f0fULL;
-    std::vector<uint8_t> gray(w * w, 110), buf(caracal_workspace_size(w, w));
+    std::vector<uint8_t> gray(w * w, 110), buf(frameBytes(w, w));
     caracal_workspace_t ws{buf.data(), buf.size()};
     for (int j = 0; j < n; ++j)
       for (int i = 0; i < n; ++i) {
@@ -678,14 +684,14 @@ static void wave6RegressionChecks() {
         uint8_t val = (ink ^ erase) ? 235 : 15;
         gray[((w - n) / 2 + j) * w + (w - n) / 2 + i] = uint8_t(250 - val);
       }
-    caracal_config_t cfg{CARACAL_FAR, 600, 600, 89.5, 89.5, .5, 0, 0, asym_mask,
+    ReaderConfig cfg{CARACAL_FAR, 600, 600, 89.5, 89.5, .5, 0, 0, asym_mask,
                          CARACAL_FLAG_NONE};
     caracal_detection_t det{};
-    check(caracal_detect(&cfg, ws, gray.data(), w, w, w, &det, 1) == 0,
+    check(readFrame(&cfg, ws, gray.data(), w, w, w, &det, 1) == 0,
           "inverted asymmetric-mask tag rejected when ALLOW_INVERTED=0");
     cfg.detect_flags = CARACAL_FLAG_ALLOW_INVERTED;
     watching = true;
-    int rc = caracal_detect(&cfg, ws, gray.data(), w, w, w, &det, 1);
+    int rc = readFrame(&cfg, ws, gray.data(), w, w, w, &det, 1);
     watching = false;
     check(rc == 1 && det.id == 601 && det.inverted == 1 && det.mirrored == 0 &&
               !allocations,
@@ -706,10 +712,10 @@ static void wave6RegressionChecks() {
       }
     Image im{gray.data(), w, w, w};
     H hw{double(pitch), 0, 12.0, 0, double(pitch), 12.0};
-    Hit h0 = scoreWindow(im, hw, CARACAL_FLAG_NONE);
-    Hit hm = scoreWindow(im, hw, CARACAL_FLAG_ALLOW_MIRRORED);
-    Hit hi = scoreWindow(im, hw, CARACAL_FLAG_ALLOW_INVERTED);
-    Hit hmi = scoreWindow(im, hw,
+    Hit h0 = scoreWindow(im, hw,scratch, CARACAL_FLAG_NONE);
+    Hit hm = scoreWindow(im, hw,scratch, CARACAL_FLAG_ALLOW_MIRRORED);
+    Hit hi = scoreWindow(im, hw,scratch, CARACAL_FLAG_ALLOW_INVERTED);
+    Hit hmi = scoreWindow(im, hw,scratch,
                           CARACAL_FLAG_ALLOW_MIRRORED | CARACAL_FLAG_ALLOW_INVERTED);
     check(h0.id == 93 && hm.id == 93 && hi.id == 93 && hmi.id == 93,
           "scoreWindow MIR|INV id==93");
@@ -725,100 +731,128 @@ static void wave6RegressionChecks() {
     std::vector<uint8_t> buf(W * W), ws_mem(caracal_workspace_size(W, W));
     caracal_workspace_t ws{ws_mem.data(), ws_mem.size()};
     H hw4{4.0, 0.0, 15.5, 0.0, 4.0, 15.5};
-    std::mt19937_64 hrng(0x517CC1B727220A95ULL);
-    std::normal_distribution<double> nd(0.0, 1.0);
-    std::uniform_real_distribution<double> uni(0.0, 1.0);
-    for (int fam = 0; fam < 8; ++fam) {
-      for (int t = 0; t < 32; ++t) {
-        if (fam == 0) {
-          // Gaussian white noise
-          for (auto &px : buf)
-            px = uint8_t(std::clamp(std::round(128.0 + 35.0 * nd(hrng)), 0.0, 255.0));
-        } else if (fam == 1) {
-          // Faint 2..12 DN low-contrast shadow checkerboard
-          double amp = 1.0 + 5.0 * uni(hrng);
-          for (int y = 0; y < W; ++y)
-            for (int x = 0; x < W; ++x)
-              buf[y * W + x] = uint8_t(std::clamp(
-                  std::round(120.0 + (((x / 4) ^ (y / 4)) & 1 ? amp : -amp) + 1.5 * nd(hrng)),
-                  0.0, 255.0));
-        } else if (fam == 2 || fam == 3) {
-          // High-contrast pip-less binary 8x8 QR grid (fam 3 adds fake X-saddle corners!)
-          int b[8][8];
-          for (int r = 0; r < 8; ++r)
-            for (int c = 0; c < 8; ++c)
-              b[r][c] = int(hrng() & 1);
-          for (int y = 0; y < W; ++y)
-            for (int x = 0; x < W; ++x) {
-              int cx = std::clamp((x - 16) / 8, 0, 7), cy = std::clamp((y - 16) / 8, 0, 7);
-              int sx = (x - 16 + 64) & 7, sy = (y - 16 + 64) & 7;
-              int bit = b[cy][cx];
-              if (fam == 3 && (sx < 2 || sx >= 6) && (sy < 2 || sy >= 6))
-                bit = ((sx < 2) == (sy < 2)) ? 1 : 0;
-              buf[y * W + x] = uint8_t(std::clamp(
-                  std::round((bit ? 225.0 : 28.0) + 8.0 * nd(hrng)), 0.0, 255.0));
+    caracal_config_t cfg;
+    caracal_config_init(&cfg);
+    cfg.camera.fx = cfg.camera.fy = 500;
+    cfg.camera.cx = cfg.camera.cy = 47.5;
+    cfg.side_m = 0.5;
+    cfg.detect_flags |= CARACAL_FLAG_ALLOW_MIRRORED | CARACAL_FLAG_ALLOW_INVERTED;
+    for (auto seed : {0x517CC1B727220A95ULL, 20035ULL}) {
+      std::mt19937_64 hrng(seed);
+      std::normal_distribution<double> nd(0.0, 1.0);
+      std::uniform_real_distribution<double> uni(0.0, 1.0);
+      for (int fam = 0; fam < 8; ++fam) {
+        for (int t = 0; t < 32; ++t) {
+          if (fam == 0) {
+            // Gaussian white noise
+            for (auto &px : buf)
+              px = uint8_t(std::clamp(std::round(128.0 + 35.0 * nd(hrng)), 0.0, 255.0));
+          } else if (fam == 1) {
+            // Faint 2..12 DN low-contrast shadow checkerboard
+            double amp = 1.0 + 5.0 * uni(hrng);
+            for (int y = 0; y < W; ++y)
+              for (int x = 0; x < W; ++x)
+                buf[y * W + x] = uint8_t(std::clamp(
+                    std::round(120.0 + (((x / 4) ^ (y / 4)) & 1 ? amp : -amp) + 1.5 * nd(hrng)),
+                    0.0, 255.0));
+          } else if (fam == 2 || fam == 3) {
+            // High-contrast pip-less binary 8x8 QR grid (fam 3 adds fake X-saddle corners!)
+            int b[8][8];
+            for (int r = 0; r < 8; ++r)
+              for (int c = 0; c < 8; ++c)
+                b[r][c] = int(hrng() & 1);
+            for (int y = 0; y < W; ++y)
+              for (int x = 0; x < W; ++x) {
+                int cx = std::clamp((x - 16) / 8, 0, 7), cy = std::clamp((y - 16) / 8, 0, 7);
+                int sx = (x - 16 + 64) & 7, sy = (y - 16 + 64) & 7;
+                int bit = b[cy][cx];
+                if (fam == 3 && (sx < 2 || sx >= 6) && (sy < 2 || sy >= 6))
+                  bit = ((sx < 2) == (sy < 2)) ? 1 : 0;
+                buf[y * W + x] = uint8_t(std::clamp(
+                    std::round((bit ? 225.0 : 28.0) + 8.0 * nd(hrng)), 0.0, 255.0));
+              }
+          } else if (fam == 4) {
+            // 1D barcode / grille with X-saddle corner artifacts
+            int bar[32];
+            for (int i = 0; i < 32; ++i)
+              bar[i] = (hrng() & 1) ? 225 : 25;
+            for (int y = 0; y < W; ++y)
+              for (int x = 0; x < W; ++x) {
+                int v = bar[(x / 4) & 31];
+                int sx = x & 3, sy = y & 3;
+                if ((sx == 0 || sx == 3) && (sy == 0 || sy == 3))
+                  v = (sx == sy) ? 230 : 20;
+                buf[y * W + x] = uint8_t(std::clamp(std::round(v + 6.0 * nd(hrng)), 0.0, 255.0));
+              }
+          } else if (fam == 5) {
+            // Fine 2px checkerboard
+            for (int y = 0; y < W; ++y)
+              for (int x = 0; x < W; ++x)
+                buf[y * W + x] = uint8_t(std::clamp(
+                    std::round((((x / 2) ^ (y / 2)) & 1 ? 220.0 : 30.0) + 6.0 * nd(hrng)),
+                    0.0, 255.0));
+          } else if (fam == 6) {
+            // Specular radial glare + high-contrast step edge
+            double cx = 32.0 + 32.0 * uni(hrng), cy = 32.0 + 32.0 * uni(hrng);
+            for (int y = 0; y < W; ++y)
+              for (int x = 0; x < W; ++x) {
+                double d = std::hypot(x - cx, y - cy);
+                double v = (d < 14.0) ? 255.0 : ((x > cx) ? 200.0 : 22.0);
+                buf[y * W + x] = uint8_t(std::clamp(std::round(v + 6.0 * nd(hrng)), 0.0, 255.0));
+              }
+          } else {
+            // Random anisotropic micro-stroke texture
+            std::fill(buf.begin(), buf.end(), 128);
+            for (int s = 0; s < 40; ++s) {
+              int rx = int(hrng() % (W - 8)), ry = int(hrng() % (W - 8));
+              int rw = 2 + int(hrng() % 14), rh = 2 + int(hrng() % 14);
+              uint8_t v = (hrng() & 1) ? 225 : 22;
+              for (int yy = ry; yy < std::min(W, ry + rh); ++yy)
+                for (int xx = rx; xx < std::min(W, rx + rw); ++xx)
+                  buf[yy * W + xx] = v;
             }
-        } else if (fam == 4) {
-          // 1D barcode / grille with X-saddle corner artifacts
-          int bar[32];
-          for (int i = 0; i < 32; ++i)
-            bar[i] = (hrng() & 1) ? 225 : 25;
-          for (int y = 0; y < W; ++y)
-            for (int x = 0; x < W; ++x) {
-              int v = bar[(x / 4) & 31];
-              int sx = x & 3, sy = y & 3;
-              if ((sx == 0 || sx == 3) && (sy == 0 || sy == 3))
-                v = (sx == sy) ? 230 : 20;
-              buf[y * W + x] = uint8_t(std::clamp(std::round(v + 6.0 * nd(hrng)), 0.0, 255.0));
-            }
-        } else if (fam == 5) {
-          // Fine 2px checkerboard
-          for (int y = 0; y < W; ++y)
-            for (int x = 0; x < W; ++x)
-              buf[y * W + x] = uint8_t(std::clamp(
-                  std::round((((x / 2) ^ (y / 2)) & 1 ? 220.0 : 30.0) + 6.0 * nd(hrng)),
-                  0.0, 255.0));
-        } else if (fam == 6) {
-          // Specular radial glare + high-contrast step edge
-          double cx = 32.0 + 32.0 * uni(hrng), cy = 32.0 + 32.0 * uni(hrng);
-          for (int y = 0; y < W; ++y)
-            for (int x = 0; x < W; ++x) {
-              double d = std::hypot(x - cx, y - cy);
-              double v = (d < 14.0) ? 255.0 : ((x > cx) ? 200.0 : 22.0);
-              buf[y * W + x] = uint8_t(std::clamp(std::round(v + 6.0 * nd(hrng)), 0.0, 255.0));
-            }
-        } else {
-          // Random anisotropic micro-stroke texture
-          std::fill(buf.begin(), buf.end(), 128);
-          for (int s = 0; s < 40; ++s) {
-            int rx = int(hrng() % (W - 8)), ry = int(hrng() % (W - 8));
-            int rw = 2 + int(hrng() % 14), rh = 2 + int(hrng() % 14);
-            uint8_t v = (hrng() & 1) ? 225 : 22;
-            for (int yy = ry; yy < std::min(W, ry + rh); ++yy)
-              for (int xx = rx; xx < std::min(W, rx + rw); ++xx)
-                buf[yy * W + xx] = v;
           }
-        }
-        for (int m = 0; m < 4; ++m) {
-          bool mir = (m & 1) != 0, inv = (m & 2) != 0;
-          uint32_t fl = (mir ? uint32_t(CARACAL_FLAG_ALLOW_MIRRORED) : 0u) |
-                        (inv ? uint32_t(CARACAL_FLAG_ALLOW_INVERTED) : 0u);
-          Image im{buf.data(), W, W, W, mir, inv};
-          check(scoreWindow(im, hw4, fl).id < 0, "8-family H0 scoreWindow 0 false locks");
-        }
-        if (t < 8) {
-          caracal_config_t cfg{CARACAL_GRID, 500, 500, 47.5, 47.5, .3, 0, 1, 0,
+          // A second stream reproduces a false GRID read at trial 15.
+          if (seed == 20035 && fam != 3)
+            continue;
+          for (int m = 0; m < 4; ++m) {
+            bool mir = (m & 1) != 0, inv = (m & 2) != 0;
+            uint32_t fl = (mir ? uint32_t(CARACAL_FLAG_ALLOW_MIRRORED) : 0u) |
+                          (inv ? uint32_t(CARACAL_FLAG_ALLOW_INVERTED) : 0u);
+            Image im{buf.data(), W, W, W, mir, inv};
+            check(scoreWindow(im, hw4,scratch, fl).id < 0, "8-family H0 scoreWindow 0 false locks");
+          }
+          if (t < 8) {
+            ReaderConfig multi{CARACAL_GRID, 500, 500, 47.5, 47.5, .3, 0, 1, 0,
                                CARACAL_FLAG_ALLOW_MIRRORED | CARACAL_FLAG_ALLOW_INVERTED};
-          caracal_detection_t dets[4]{};
-          watching = true;
-          int nf = caracal_detect(&cfg, ws, buf.data(), W, W, W, dets, 4);
-          watching = false;
-          check(nf == 0 && !allocations, "8-family H0 caracal_detect 0 false locks");
+            caracal_detection_t dets[4]{};
+            watching = true;
+            int nf = readFrame(&multi, ws, buf.data(), W, W, W, dets, 4);
+            watching = false;
+            check(nf == 0 && !allocations, "8-family GRID H0 multiple mode");
+          }
+          // Run each reader on exactly the same pixels. Synthetic saddles in
+          // family 3 can form a persuasive but spurious ARRAY16 sublattice.
+          for (int p = CARACAL_FAR; p <= CARACAL_M3; ++p) {
+            cfg.profile = p;
+            caracal_detection_t det;
+            caracal_detection_init(&det);
+            int nf = -1;
+            watching = true;
+            auto status = caracal_detect(&cfg, ws, buf.data(), W, W, W, &det, 1, &nf);
+            watching = false;
+            if (status || nf || allocations)
+              std::fprintf(stderr, "H0 profile %d family %d trial %d id %d\n",
+                           p, fam, t, det.id);
+            check(status == CARACAL_OK && nf == 0 && !allocations,
+                  "8-family H0 caracal_detect 0 false locks");
+          }
         }
       }
     }
   }
 
+  std::puts("H0 clutter 0/288 per profile (1440 public calls)");
   // 4. Realistic 2x2 noisy-glare (246..255 DN) 4x4 zero-corner recovery at 4px/cell
   {
     constexpr int W = 96;
@@ -854,7 +888,7 @@ static void wave6RegressionChecks() {
                   uint8_t(std::clamp(std::round(252.0 + gnd(grng)), 244.0, 255.0));
       Image im{buf.data(), W, W, W};
       H hw{4.0, 0.0, 15.5 + ox * 4.0, 0.0, 4.0, 15.5 + oy * 4.0};
-      Hit h = scoreWindow(im, hw);
+      Hit h = scoreWindow(im, hw,scratch);
       check(h.id < 0 || h.id == tid, "0 wrong IDs under 2x2 noisy glare");
       if (h.id == tid)
         ++hits;
@@ -870,7 +904,7 @@ static void wave6RegressionChecks() {
   //    while their C4-aligned deduplicated 18-cell union locks cleanly with 8 saddles.
   {
     constexpr int pitch = 20, W = 380, margin = 30;
-    std::vector<uint8_t> gray(W * W, 128), buf(caracal_workspace_size(W, W));
+    std::vector<uint8_t> gray(W * W, 128), buf(frameBytes(W, W));
     caracal_workspace_t ws{buf.data(), buf.size()};
     const int true_id = 2718;
     auto renderIslands = [&](bool draw1, bool draw2) {
@@ -891,17 +925,17 @@ static void wave6RegressionChecks() {
         }
       }
     };
-    caracal_config_t cfg{CARACAL_ARRAY16, 600, 600, 189.5, 189.5, .5, 0, 0};
+    ReaderConfig cfg{CARACAL_ARRAY16, 600, 600, 189.5, 189.5, .5, 0, 0};
     caracal_detection_t det{};
     renderIslands(true, false);
-    check(caracal_detect(&cfg, ws, gray.data(), W, W, W, &det, 1) == 0,
+    check(readFrame(&cfg, ws, gray.data(), W, W, W, &det, 1) == 0,
           "ARRAY16 single 3x3 island below VTC floor alone");
     renderIslands(false, true);
-    check(caracal_detect(&cfg, ws, gray.data(), W, W, W, &det, 1) == 0,
+    check(readFrame(&cfg, ws, gray.data(), W, W, W, &det, 1) == 0,
           "ARRAY16 second 3x3 island below VTC floor alone");
     renderIslands(true, true);
     watching = true;
-    int n = caracal_detect(&cfg, ws, gray.data(), W, W, W, &det, 1);
+    int n = readFrame(&cfg, ws, gray.data(), W, W, W, &det, 1);
     watching = false;
     std::printf("ARRAY16 split-island union: n=%d id=%d mesh=%d vtc=%.2f\n",
                 n, det.id, det.mesh_count, det.vtc_bits);
@@ -912,7 +946,6 @@ static void wave6RegressionChecks() {
 
 int main() {
   rangeChecks();
-  check(caracal_abi_probe(), "C99");
   allocationChecks();
   codeChecks();
   printChecks();
@@ -920,5 +953,5 @@ int main() {
   patchChecks();
   windowChecks();
   mirrorAndInvertChecks();
-  wave6RegressionChecks();
+  regressionChecks();
 }

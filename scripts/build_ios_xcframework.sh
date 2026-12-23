@@ -33,6 +33,7 @@ build_slice() {
         -DDEPLOYMENT_TARGET="${DEPLOYMENT_TARGET}" \
         -DCMAKE_BUILD_TYPE=Release \
         -DBUILD_SHARED_LIBS=OFF \
+        -DCARACAL_BUILD_TOOLS=OFF \
         -DCARACAL_BUILD_TESTS=OFF \
         -DCARACAL_WERROR=ON
     cmake --build "${bdir}" --config Release -j "${JOBS}"

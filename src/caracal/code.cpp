@@ -1,6 +1,7 @@
 #include "fwht.hpp"
 #include "internal.hpp"
-#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__)
+#include "nested/types.hpp"
+#if defined(__x86_64__) || defined(__i386__)
 #include <cpuid.h>
 #endif
 namespace caracal {
@@ -8,8 +9,8 @@ constexpr array<array<uint16_t, 64>, 3> columns = {
     frequencies(0), frequencies(1), frequencies(2)};
 constexpr array<array<uint16_t, 64>, 2> gridFineColumns = {
     gridFineFrequencies(0), gridFineFrequencies(1)};
-constexpr array<array<U, 8>, 2> gridFineCosetWords = {
-    gridFineCosets(0), gridFineCosets(1)};
+constexpr array<array<U, 8>, 2> gridFineCosetWords = {gridFineCosets(0),
+                                                      gridFineCosets(1)};
 
 U word(int id, int plane) {
   if (unsigned(id) >= kD4OrbitCount)
@@ -23,6 +24,11 @@ U word(int id, int plane) {
   return v;
 }
 
+// GRID and ARRAY16 use four alternating corners plus one rim pip.
+//   + 0 1 -
+//   7 b b 2    b = coarse fill, rim index encodes two data bits and
+//   6 b b 3    one sync bit. Only the selected pip inverts the fill.
+//   - 5 4 +
 int micro(int id, int x, int y, bool sheet) {
   int i = x / 4 + (sheet ? 16 : 8) * (y / 4);
   x %= 4;
@@ -38,7 +44,7 @@ int micro(int id, int x, int y, bool sheet) {
 
 using Kernel = caracal_score_t (*)(int16_t *, const int8_t *);
 
-#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__)
+#if defined(__x86_64__) || defined(__i386__)
 namespace {
 [[maybe_unused]] inline uint64_t xgetbv0() {
   uint32_t eax = 0, edx = 0;
@@ -47,7 +53,7 @@ namespace {
 }
 inline int x86_simd_level() {
 #if defined(__GLIBC__) && (defined(__GNUC__) || defined(__clang__))
-#if defined(__x86_64__) || defined(_M_X64)
+#if defined(__x86_64__)
   if (__builtin_cpu_supports("avx512bw") && __builtin_cpu_supports("avx512vl"))
     return 2;
 #endif
@@ -65,8 +71,9 @@ inline int x86_simd_level() {
   if (!__get_cpuid_count(7, 0, &eax, &ebx, &ecx, &edx))
     return 0;
   bool has_avx2 = (ebx & (1u << 5)) != 0;
-#if defined(__x86_64__) || defined(_M_X64)
-  // XCR0 ZMM state bits (5|6|7 = 0xE0) + AVX512F(16) + AVX512BW(30) + AVX512VL(31)
+#if defined(__x86_64__)
+  // XCR0 ZMM state bits (5|6|7 = 0xE0) + AVX512F(16) + AVX512BW(30) +
+  // AVX512VL(31)
   constexpr unsigned kAvx512Mask = (1u << 16) | (1u << 30) | (1u << 31);
   if ((xcr0 & 0xE6ULL) == 0xE6ULL && (ebx & kAvx512Mask) == kAvx512Mask)
     return 2;
@@ -78,7 +85,7 @@ inline int x86_simd_level() {
 #endif
 
 static Kernel dispatch(caracal_backend_t b) {
-#if defined(__x86_64__) || defined(_M_X64)
+#if defined(__x86_64__)
   int lvl = (b == CARACAL_SCALAR) ? 0 : x86_simd_level();
   if ((b == CARACAL_AUTO || b == CARACAL_AVX512BW) && lvl >= 2)
     return fwht_avx512;
@@ -112,7 +119,7 @@ void transformRaw(int16_t *t, caracal_backend_t b) {
 using AsymKernel = caracal_score_t (*)(uint8_t *, const int8_t[8][64]);
 
 static AsymKernel dispatchAsym(caracal_backend_t b) {
-#if defined(__x86_64__) || defined(_M_X64)
+#if defined(__x86_64__)
   int lvl = (b == CARACAL_SCALAR) ? 0 : x86_simd_level();
   if ((b == CARACAL_AUTO || b == CARACAL_AVX512BW) && lvl >= 2)
     return fwht_asym_avx512;
@@ -134,7 +141,8 @@ static AsymKernel dispatchAsym(caracal_backend_t b) {
 
 void initAsymD4Lut(uint8_t *asym_lut) {
 #if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
-  static_assert(kD4OrbitCount % 8 == 0, "SWAR 8x8 transpose assumes multiple of 8");
+  static_assert(kD4OrbitCount % 8 == 0,
+                "SWAR 8x8 transpose assumes multiple of 8");
   auto transposeHalf = [&](int base_g, int half_shift) {
     uint8_t *d0 = asym_lut + size_t(base_g + 0) * kAsymD4Stride;
     uint8_t *d1 = asym_lut + size_t(base_g + 1) * kAsymD4Stride;
@@ -147,7 +155,8 @@ void initAsymD4Lut(uint8_t *asym_lut) {
 
     auto spread8 = [&](uint64_t w) -> uint64_t {
       uint32_t u = uint32_t(w >> half_shift);
-      return uint64_t(u & 0x0F0F0F0Fu) | (uint64_t((u >> 4) & 0x0F0F0F0Fu) << 32);
+      return uint64_t(u & 0x0F0F0F0Fu) |
+             (uint64_t((u >> 4) & 0x0F0F0F0Fu) << 32);
     };
     constexpr uint64_t m1 = 0x00FF00FF00FF00FFULL;
     constexpr uint64_t m2 = 0x0000FFFF0000FFFFULL;
@@ -158,20 +167,32 @@ void initAsymD4Lut(uint8_t *asym_lut) {
       uint64_t x4 = spread8(kD4Words[id + 4]), x5 = spread8(kD4Words[id + 5]);
       uint64_t x6 = spread8(kD4Words[id + 6]), x7 = spread8(kD4Words[id + 7]);
 
-      uint64_t t0 = (x0 & m1) | ((x1 & m1) << 8), t1 = ((x0 >> 8) & m1) | (x1 & ~m1);
-      uint64_t t2 = (x2 & m1) | ((x3 & m1) << 8), t3 = ((x2 >> 8) & m1) | (x3 & ~m1);
-      uint64_t t4 = (x4 & m1) | ((x5 & m1) << 8), t5 = ((x4 >> 8) & m1) | (x5 & ~m1);
-      uint64_t t6 = (x6 & m1) | ((x7 & m1) << 8), t7 = ((x6 >> 8) & m1) | (x7 & ~m1);
+      uint64_t t0 = (x0 & m1) | ((x1 & m1) << 8),
+               t1 = ((x0 >> 8) & m1) | (x1 & ~m1);
+      uint64_t t2 = (x2 & m1) | ((x3 & m1) << 8),
+               t3 = ((x2 >> 8) & m1) | (x3 & ~m1);
+      uint64_t t4 = (x4 & m1) | ((x5 & m1) << 8),
+               t5 = ((x4 >> 8) & m1) | (x5 & ~m1);
+      uint64_t t6 = (x6 & m1) | ((x7 & m1) << 8),
+               t7 = ((x6 >> 8) & m1) | (x7 & ~m1);
 
-      uint64_t u0 = (t0 & m2) | ((t2 & m2) << 16), u2 = ((t0 >> 16) & m2) | (t2 & ~m2);
-      uint64_t u1 = (t1 & m2) | ((t3 & m2) << 16), u3 = ((t1 >> 16) & m2) | (t3 & ~m2);
-      uint64_t u4 = (t4 & m2) | ((t6 & m2) << 16), u6 = ((t4 >> 16) & m2) | (t6 & ~m2);
-      uint64_t u5 = (t5 & m2) | ((t7 & m2) << 16), u7 = ((t5 >> 16) & m2) | (t7 & ~m2);
+      uint64_t u0 = (t0 & m2) | ((t2 & m2) << 16),
+               u2 = ((t0 >> 16) & m2) | (t2 & ~m2);
+      uint64_t u1 = (t1 & m2) | ((t3 & m2) << 16),
+               u3 = ((t1 >> 16) & m2) | (t3 & ~m2);
+      uint64_t u4 = (t4 & m2) | ((t6 & m2) << 16),
+               u6 = ((t4 >> 16) & m2) | (t6 & ~m2);
+      uint64_t u5 = (t5 & m2) | ((t7 & m2) << 16),
+               u7 = ((t5 >> 16) & m2) | (t7 & ~m2);
 
-      uint64_t y0 = (u0 & 0xFFFFFFFFULL) | (u4 << 32), y4 = (u0 >> 32) | (u4 & ~0xFFFFFFFFULL);
-      uint64_t y1 = (u1 & 0xFFFFFFFFULL) | (u5 << 32), y5 = (u1 >> 32) | (u5 & ~0xFFFFFFFFULL);
-      uint64_t y2 = (u2 & 0xFFFFFFFFULL) | (u6 << 32), y6 = (u2 >> 32) | (u6 & ~0xFFFFFFFFULL);
-      uint64_t y3 = (u3 & 0xFFFFFFFFULL) | (u7 << 32), y7 = (u3 >> 32) | (u7 & ~0xFFFFFFFFULL);
+      uint64_t y0 = (u0 & 0xFFFFFFFFULL) | (u4 << 32),
+               y4 = (u0 >> 32) | (u4 & ~0xFFFFFFFFULL);
+      uint64_t y1 = (u1 & 0xFFFFFFFFULL) | (u5 << 32),
+               y5 = (u1 >> 32) | (u5 & ~0xFFFFFFFFULL);
+      uint64_t y2 = (u2 & 0xFFFFFFFFULL) | (u6 << 32),
+               y6 = (u2 >> 32) | (u6 & ~0xFFFFFFFFULL);
+      uint64_t y3 = (u3 & 0xFFFFFFFFULL) | (u7 << 32),
+               y7 = (u3 >> 32) | (u7 & ~0xFFFFFFFFULL);
 
       // Byte lanes 0..7 map to groups {0, 2, 4, 6, 1, 3, 5, 7}
       __builtin_memcpy(d0 + id, &y0, 8);
@@ -200,22 +221,24 @@ void initAsymD4Lut(uint8_t *asym_lut) {
 #endif
 }
 
-caracal_score_t scoreAsymD4(uint8_t *asym_ws,
-                            const int8_t y_orient[8][64],
+caracal_score_t scoreAsymD4(uint8_t *asym_ws, const int8_t y_orient[8][64],
                             caracal_backend_t b) {
   auto fn = dispatchAsym(b);
   return (fn && asym_ws) ? fn(asym_ws, y_orient)
-                          : caracal_score_t{-1, -20000, -20000, 0, 0, 0};
+                         : caracal_score_t{-1, -20000, -20000, 0, 0, 0};
 }
 } // namespace caracal
 
-CARACAL_EXPORT int caracal_available(caracal_backend_t b) {
-  return caracal::dispatch(b) != nullptr;
+CARACAL_EXPORT int caracal_available(int b) {
+  if (unsigned(b) > CARACAL_WASM_SIMD128)
+    return 0;
+  return caracal::dispatch(caracal_backend_t(b)) != nullptr;
 }
 
-CARACAL_EXPORT int caracal_score(const int8_t *y, caracal_backend_t b,
-                             caracal_score_t *out) {
-  auto fn = caracal::dispatch(b);
+CARACAL_EXPORT int caracal_score(const int8_t *y, int b, caracal_score_t *out) {
+  if (unsigned(b) > CARACAL_WASM_SIMD128)
+    return -1;
+  auto fn = caracal::dispatch(caracal_backend_t(b));
   if (!fn || !out || !y)
     return -1;
   alignas(64) int16_t t[4096];
@@ -223,18 +246,26 @@ CARACAL_EXPORT int caracal_score(const int8_t *y, caracal_backend_t b,
   return 0;
 }
 
-CARACAL_EXPORT double caracal_print_width(caracal_profile_t p) {
+CARACAL_EXPORT double caracal_print_width(int p) {
+  if (p == CARACAL_M1 || p == CARACAL_M3)
+    return 11;
   return p == CARACAL_GRID      ? 11
          : p == CARACAL_ARRAY16 ? 16
          : p == CARACAL_FAR     ? 12
                                 : 0;
 }
 
-CARACAL_EXPORT int caracal_ink(caracal_profile_t p, int id, double w, double u,
-                           double v) {
+CARACAL_EXPORT int caracal_ink(int p, int id, double w, double u, double v) {
   using namespace caracal;
-  auto l = layout(p, w);
-  if (!caracal_print_width(p) || id < 0 || id >= maxIdCount(p) ||
+  if (p == CARACAL_M1 || p == CARACAL_M3)
+    return w == 0 || w == 11
+               ? cms_ink({p == CARACAL_M1 ? CMS_M1 : CMS_M3, 0}, id, u, v)
+               : -1;
+  if (unsigned(p) > CARACAL_ARRAY16)
+    return -1;
+  auto l = layout(caracal_profile_t(p), w);
+  if (!caracal_print_width(p) || id < 0 ||
+      id >= maxIdCount(caracal_profile_t(p)) ||
       !(l.valid() && abs(u) <= .5 && abs(v) <= .5))
     return -1;
   u *= l.width;
@@ -247,5 +278,5 @@ CARACAL_EXPORT int caracal_ink(caracal_profile_t p, int id, double w, double u,
     return sign(word(id), min(7, int(4 + u)) + 8 * min(7, int(4 + v))) > 0;
   int last = 8 * half - 1;
   return caracal::micro(id, min(last, int(4 * (half + u))),
-               min(last, int(4 * (half + v))), l.sheet);
+                        min(last, int(4 * (half + v))), l.sheet);
 }

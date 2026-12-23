@@ -1,0 +1,63 @@
+name: Caracal
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        include:
+          - {cc: gcc, cxx: g++}
+          - {cc: clang, cxx: clang++}
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -G Ninja -DBUILD_SHARED_LIBS=ON
+      - run: cmake --build build -j4
+      - run: ctest --test-dir build --output-on-failure
+      - run: tests/consumer.sh build
+      - run: |
+          export LD_LIBRARY_PATH="$PWD/build" CARACAL_LIB_DIR="$PWD/build" CARACAL_LIBRARY="$PWD/build/libcaracal.so"
+          PYTHONPATH=bindings/python python3 -m unittest discover -s bindings/python/tests
+          cargo test --offline --manifest-path bindings/rust/Cargo.toml
+          export CGO_LDFLAGS="-L$PWD/build"
+          cd bindings/go && go test ./...
+  native:
+    strategy:
+      matrix:
+        os: [macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DBUILD_SHARED_LIBS=ON
+      - run: cmake --build build --config Release --parallel 4
+      - run: ctest --test-dir build -C Release --output-on-failure
+      - if: runner.os == 'macOS'
+        run: swift build -c release
+  wasm:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-20 llvm-20 lld-20 libc++-18-dev-wasm32 wasi-libc
+          scripts/build_wasm.sh
+          node bindings/wasm/test_node.mjs
+  sanitize:
+    runs-on: ubuntu-24.04
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cmake -G Ninja -B build -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all" -DCMAKE_C_FLAGS="-fsanitize=address,undefined"
+          cmake --build build -j4
+          ctest --test-dir build --output-on-failure
+      - run: |
+          cmake -G Ninja -B build/fuzz -DCARACAL_FUZZ=ON -DCARACAL_BUILD_TOOLS=OFF -DCARACAL_BUILD_TESTS=OFF
+          cmake --build build/fuzz -j4
+          for t in api detect generate; do build/fuzz/fuzz_"$t" -max_total_time=15; done

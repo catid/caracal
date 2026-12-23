@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(caracal VERSION 0.1.0 LANGUAGES C CXX)
+project(caracal VERSION 1.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -19,23 +19,7 @@ option(BUILD_SHARED_LIBS "Build caracal as a shared library" OFF)
 option(CARACAL_BUILD_TESTS "Build Caracal tests" ${_caracal_top_level})
 option(BUILD_TESTING "Build Caracal test suite" ${_caracal_top_level})
 option(CARACAL_WERROR "Treat compiler warnings as errors" ${_caracal_top_level})
-if(DEFINED CARACAL_WASM_SIMD128 AND NOT DEFINED CARACAL_ENABLE_WASM_SIMD128)
-    set(CARACAL_ENABLE_WASM_SIMD128 "${CARACAL_WASM_SIMD128}" CACHE BOOL "Enable WebAssembly SIMD128 leaf kernels on wasm32" FORCE)
-elseif(DEFINED CARACAL_WASM_SIMD AND NOT DEFINED CARACAL_ENABLE_WASM_SIMD128)
-    set(CARACAL_ENABLE_WASM_SIMD128 "${CARACAL_WASM_SIMD}" CACHE BOOL "Enable WebAssembly SIMD128 leaf kernels on wasm32" FORCE)
-endif()
-option(CARACAL_ENABLE_MULTISCALE "Build experimental single-code multi-scale M1/M3 library (caracal_ms)" OFF)
-option(CARACAL_ENABLE_WASM_SIMD128 "Enable WebAssembly SIMD128 leaf kernels on wasm32" ON)
-option(CARACAL_WASM_RELAXED_SIMD "Enable opt-in WebAssembly Relaxed SIMD (-mrelaxed-simd) in SIMD128 leaf TUs" OFF)
-if(ANDROID)
-    set(_caracal_default_16k ON)
-else()
-    set(_caracal_default_16k OFF)
-endif()
-option(CARACAL_ANDROID_16K_PAGES
-    "Align non-ARM64-Linux ELF PT_LOAD segments to >= 16 KiB for Android 15+ compatibility"
-    ${_caracal_default_16k})
-
+option(CARACAL_ENABLE_WASM_SIMD128 "Enable WebAssembly SIMD128 leaves" ON)
 if(CARACAL_BUILD_TESTS AND BUILD_TESTING)
     include(CTest)
 endif()
@@ -123,278 +107,126 @@ if(ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
     endif()
 endif()
 
-set(_CARACAL_BASELINE_SRCS
-    src/caracal/code.cpp
-    src/caracal/detect.cpp
-    src/caracal/mesh.cpp
-    src/caracal/pose.cpp
-    src/caracal/fwht_scalar.cpp
-)
-add_library(caracal_obj OBJECT ${_CARACAL_BASELINE_SRCS})
-set_target_properties(caracal_obj PROPERTIES
-    POSITION_INDEPENDENT_CODE $<NOT:$<BOOL:${_caracal_target_wasm32}>>
-    C_VISIBILITY_PRESET hidden
-    CXX_VISIBILITY_PRESET hidden
-    VISIBILITY_INLINES_HIDDEN ON
-)
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+option(CARACAL_FUZZ "Build Clang sanitizer fuzzers" OFF)
+option(CARACAL_BUILD_TOOLS "Build printable marker CLI" ${_caracal_top_level})
+set(core src/caracal)
+set(ms ${core}/nested)
+set(base ${core}/api.cpp ${core}/render.cpp ${core}/code.cpp ${core}/detect.cpp
+    ${core}/mesh.cpp ${core}/pose.cpp ${core}/fwht_scalar.cpp
+    ${ms}/code.cpp ${ms}/coarse.cpp ${ms}/mesh.cpp ${ms}/quad.cpp ${ms}/reader.cpp ${ms}/fwht.cpp)
+add_library(caracal_obj OBJECT ${base})
+set_target_properties(caracal_obj PROPERTIES POSITION_INDEPENDENT_CODE ON
+    CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON INTERPROCEDURAL_OPTIMIZATION OFF)
 target_include_directories(caracal_obj PUBLIC include)
-target_compile_options(caracal_obj PRIVATE
-    -Wall -Wextra -Wpedantic
-    $<$<BOOL:${CARACAL_WERROR}>:-Werror>
-    $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions;-fno-rtti>
-)
-
-if(CARACAL_ENABLE_MULTISCALE)
-    set(_CARACAL_MS_BASELINE_SRCS
-        src/caracal_ms/code.cpp
-        src/caracal_ms/fwht.cpp
-        src/caracal_ms/reader.cpp
-        src/caracal_ms/mesh.cpp
-        src/caracal_ms/coarse.cpp
-        src/caracal_ms/quad.cpp
-    )
-    add_library(caracal_ms_obj OBJECT ${_CARACAL_MS_BASELINE_SRCS})
-    set_target_properties(caracal_ms_obj PROPERTIES
-        POSITION_INDEPENDENT_CODE $<NOT:$<BOOL:${_caracal_target_wasm32}>>
-        C_VISIBILITY_PRESET hidden
-        CXX_VISIBILITY_PRESET hidden
-        VISIBILITY_INLINES_HIDDEN ON
-    )
-    target_include_directories(caracal_ms_obj PUBLIC include PRIVATE src/caracal_ms)
-    target_compile_options(caracal_ms_obj PRIVATE
-        -Wall -Wextra -Wpedantic
-        $<$<BOOL:${CARACAL_WERROR}>:-Werror>
-        $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions;-fno-rtti>
-    )
+if(MSVC)
+    target_compile_options(caracal_obj PRIVATE /GR- /EHs-c- /GL- /Zc:__cplusplus /constexpr:steps10000000)
+else()
+    target_compile_options(caracal_obj PRIVATE -Wall -Wextra -Wpedantic
+        $<$<BOOL:${CARACAL_WERROR}>:-Werror> -fno-exceptions -fno-rtti -fno-lto -fno-math-errno -fstack-usage)
 endif()
-
-if(_caracal_apple_universal)
-    target_sources(caracal_obj PRIVATE
-        src/caracal/fwht_avx2.cpp
-        src/caracal/fwht_avx512.cpp
-        src/caracal/fwht_neon.cpp
-    )
-    set_source_files_properties(src/caracal/fwht_avx2.cpp PROPERTIES
-        COMPILE_OPTIONS "-Xarch_x86_64;-mavx2")
-    set_source_files_properties(src/caracal/fwht_avx512.cpp PROPERTIES
-        COMPILE_OPTIONS "-Xarch_x86_64;-mavx512f;-Xarch_x86_64;-mavx512bw;-Xarch_x86_64;-mavx512vl")
-    if(CARACAL_ENABLE_MULTISCALE)
-        target_compile_definitions(caracal_ms_obj PRIVATE CMS_APPLE_UNIVERSAL)
-        target_sources(caracal_ms_obj PRIVATE
-            src/caracal_ms/avx2.cpp
-            src/caracal_ms/avx512.cpp
-            src/caracal_ms/neon.cpp
-        )
-        set_source_files_properties(src/caracal_ms/avx2.cpp PROPERTIES
-            COMPILE_OPTIONS "-Xarch_x86_64;-mavx2")
-        set_source_files_properties(src/caracal_ms/avx512.cpp PROPERTIES
-            COMPILE_OPTIONS "-Xarch_x86_64;-mavx512f;-Xarch_x86_64;-mavx512bw;-Xarch_x86_64;-mavx512vl")
+if(NOT MSVC AND (_caracal_target_x86_64 OR _caracal_target_x86_32 OR _caracal_apple_universal))
+    set(avx2 ${core}/fwht_avx2.cpp ${ms}/avx2.cpp)
+    set(avx512 ${core}/fwht_avx512.cpp ${ms}/avx512.cpp)
+    target_sources(caracal_obj PRIVATE ${avx2} ${avx512})
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        set_source_files_properties(${avx2} ${avx512} PROPERTIES COMPILE_FLAGS "-fno-tree-slp-vectorize")
     endif()
-elseif(_caracal_target_x86_64 OR _caracal_target_x86_32)
-    target_sources(caracal_obj PRIVATE
-        src/caracal/fwht_avx2.cpp
-        src/caracal/fwht_avx512.cpp
-    )
-    set_source_files_properties(src/caracal/fwht_avx2.cpp PROPERTIES
-        COMPILE_OPTIONS "-mavx2")
-    set_source_files_properties(src/caracal/fwht_avx512.cpp PROPERTIES
-        COMPILE_OPTIONS "-mavx512f;-mavx512bw;-mavx512vl")
-    if(CARACAL_ENABLE_MULTISCALE)
-        target_compile_definitions(caracal_ms_obj PRIVATE CMS_X86_64)
-        target_sources(caracal_ms_obj PRIVATE
-            src/caracal_ms/avx2.cpp
-            src/caracal_ms/avx512.cpp
-        )
-        set_source_files_properties(src/caracal_ms/avx2.cpp PROPERTIES
-            COMPILE_OPTIONS "-mavx2")
-        set_source_files_properties(src/caracal_ms/avx512.cpp PROPERTIES
-            COMPILE_OPTIONS "-mavx512f;-mavx512bw;-mavx512vl")
+    if(_caracal_apple_universal)
+        set_source_files_properties(${avx2} PROPERTIES COMPILE_OPTIONS "-Xarch_x86_64;-mavx2")
+        set_source_files_properties(${avx512} PROPERTIES COMPILE_OPTIONS "-Xarch_x86_64;-mavx512f;-Xarch_x86_64;-mavx512bw;-Xarch_x86_64;-mavx512vl")
+    else()
+        target_compile_options(caracal_obj PRIVATE -mno-avx -mno-avx2 -mno-avx512f)
+        set_source_files_properties(${avx2} PROPERTIES COMPILE_OPTIONS "-mavx2")
+        set_source_files_properties(${avx512} PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512bw;-mavx512vl")
     endif()
-elseif(_caracal_target_aarch64)
-    target_sources(caracal_obj PRIVATE src/caracal/fwht_neon.cpp)
-    if(NOT APPLE)
+endif()
+if(_caracal_target_aarch64 OR _caracal_target_arm_neon OR _caracal_apple_universal)
+    target_sources(caracal_obj PRIVATE ${core}/fwht_neon.cpp ${ms}/neon.cpp)
+    if(_caracal_target_aarch64 AND NOT MSVC)
         target_compile_options(caracal_obj PRIVATE -march=armv8-a)
     endif()
-    if(CARACAL_ENABLE_MULTISCALE)
-        target_sources(caracal_ms_obj PRIVATE src/caracal_ms/neon.cpp)
-        if(NOT APPLE)
-            target_compile_options(caracal_ms_obj PRIVATE -march=armv8-a)
-        endif()
-    endif()
-elseif(_caracal_target_arm_neon)
-    target_sources(caracal_obj PRIVATE src/caracal/fwht_neon.cpp)
-    if(CARACAL_ENABLE_MULTISCALE)
-        target_sources(caracal_ms_obj PRIVATE src/caracal_ms/neon.cpp)
-    endif()
-elseif(_caracal_target_wasm32)
-    target_compile_options(caracal_obj PRIVATE -ffunction-sections -fdata-sections)
-    set_source_files_properties(${_CARACAL_BASELINE_SRCS} PROPERTIES
-        COMPILE_OPTIONS "-mno-simd128;-mno-relaxed-simd")
-    if(CARACAL_ENABLE_MULTISCALE)
-        target_compile_options(caracal_ms_obj PRIVATE -ffunction-sections -fdata-sections)
-        set_source_files_properties(${_CARACAL_MS_BASELINE_SRCS} PROPERTIES
-            COMPILE_OPTIONS "-mno-simd128;-mno-relaxed-simd")
-    endif()
-    if(CARACAL_ENABLE_WASM_SIMD128)
-        if(CARACAL_WASM_RELAXED_SIMD)
-            set(_caracal_wasm_leaf_opts "-msimd128;-mrelaxed-simd;-DCARACAL_WASM_RELAXED_SIMD=1")
-        else()
-            set(_caracal_wasm_leaf_opts "-msimd128;-mno-relaxed-simd")
-        endif()
-        target_compile_definitions(caracal_obj PRIVATE CARACAL_WASM_SIMD128_ENABLED=1)
-        target_sources(caracal_obj PRIVATE src/caracal/fwht_wasm_simd128.cpp)
-        set_source_files_properties(src/caracal/fwht_wasm_simd128.cpp PROPERTIES
-            COMPILE_OPTIONS "${_caracal_wasm_leaf_opts}")
-        if(CARACAL_ENABLE_MULTISCALE)
-            target_compile_definitions(caracal_ms_obj PRIVATE CARACAL_WASM_SIMD128_ENABLED=1)
-            target_sources(caracal_ms_obj PRIVATE src/caracal_ms/wasm_simd128.cpp)
-            set_source_files_properties(src/caracal_ms/wasm_simd128.cpp PROPERTIES
-                COMPILE_OPTIONS "${_caracal_wasm_leaf_opts}")
-        endif()
-    endif()
 endif()
-
+if(_caracal_target_wasm32 AND CARACAL_ENABLE_WASM_SIMD128)
+    set(wasm ${core}/fwht_wasm_simd128.cpp ${ms}/wasm_simd128.cpp)
+    target_sources(caracal_obj PRIVATE ${wasm})
+    target_compile_definitions(caracal_obj PRIVATE CARACAL_WASM_SIMD128_ENABLED=1)
+    set_source_files_properties(${base} PROPERTIES COMPILE_OPTIONS "-mno-simd128")
+    set_source_files_properties(${wasm} PROPERTIES COMPILE_OPTIONS "-msimd128;-mno-relaxed-simd")
+endif()
 add_library(caracal $<TARGET_OBJECTS:caracal_obj>)
-target_include_directories(caracal PUBLIC include)
-if(UNIX AND NOT APPLE AND NOT _caracal_target_wasm32)
+add_library(caracal::caracal ALIAS caracal)
+target_include_directories(caracal PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+if(UNIX AND NOT APPLE)
     target_link_libraries(caracal PRIVATE m)
 endif()
-
-if(CARACAL_ENABLE_MULTISCALE)
-    add_library(caracal_ms $<TARGET_OBJECTS:caracal_ms_obj>)
-    target_include_directories(caracal_ms PUBLIC include)
-    if(UNIX AND NOT APPLE AND NOT _caracal_target_wasm32)
-        target_link_libraries(caracal_ms PRIVATE m)
-    endif()
-endif()
-
 if(BUILD_SHARED_LIBS)
-    set(_caracal_shared_pairs "caracal:caracal.map:caracal.exports")
-    if(CARACAL_ENABLE_MULTISCALE)
-        list(APPEND _caracal_shared_pairs "caracal_ms:caracal_ms.map:caracal_ms.exports")
+    target_compile_definitions(caracal_obj PRIVATE CARACAL_SHARED CARACAL_BUILD)
+    target_compile_definitions(caracal INTERFACE CARACAL_SHARED)
+    set_target_properties(caracal PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION 1)
+    if(ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_options(caracal PRIVATE "LINKER:--version-script,${CMAKE_CURRENT_SOURCE_DIR}/src/caracal.map")
+        set_property(TARGET caracal APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/caracal.map")
+    elseif(APPLE)
+        target_link_options(caracal PRIVATE "LINKER:-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/src/caracal.exports")
     endif()
-    foreach(_tgt_pair IN LISTS _caracal_shared_pairs)
-        string(REPLACE ":" ";" _parts "${_tgt_pair}")
-        list(GET _parts 0 _tgt)
-        list(GET _parts 1 _map)
-        list(GET _parts 2 _exp)
-        set_target_properties(${_tgt} PROPERTIES
-            VERSION ${PROJECT_VERSION}
-            SOVERSION 0
-            C_VISIBILITY_PRESET hidden
-            CXX_VISIBILITY_PRESET hidden
-            VISIBILITY_INLINES_HIDDEN ON
-        )
-        if(ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
-            target_link_options(${_tgt} PRIVATE
-                "LINKER:--version-script,${CMAKE_CURRENT_SOURCE_DIR}/src/${_map}")
-            set_target_properties(${_tgt} PROPERTIES
-                LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/${_map}")
-        elseif(APPLE)
-            target_link_options(${_tgt} PRIVATE
-                "LINKER:-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/src/${_exp}")
-            set_target_properties(${_tgt} PROPERTIES
-                LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/${_exp}")
-        endif()
-    endforeach()
 endif()
-
-if(CARACAL_BUILD_TESTS AND BUILD_TESTING AND NOT _caracal_target_wasm32)
-    if(BUILD_SHARED_LIBS)
-        set(_caracal_test_lib caracal_obj)
-        set(_caracal_ms_test_lib caracal_ms_obj)
-    else()
-        set(_caracal_test_lib caracal)
-        set(_caracal_ms_test_lib caracal_ms)
-    endif()
-
-    add_executable(caracal_tests tests/caracal_tests.cpp tests/caracal_abi.c)
-    set_target_properties(caracal_tests PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
-    target_include_directories(caracal_tests PRIVATE include src)
-    target_compile_options(caracal_tests PRIVATE
-        -Wall -Wextra -Wpedantic
-        $<$<BOOL:${CARACAL_WERROR}>:-Werror>
-    )
-    target_link_libraries(caracal_tests PRIVATE ${_caracal_test_lib})
-    if(UNIX AND NOT APPLE)
-        target_link_libraries(caracal_tests PRIVATE m)
-    endif()
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        target_compile_definitions(caracal_tests PRIVATE CARACAL_WRAP)
-        target_link_options(caracal_tests PRIVATE
-            -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=aligned_alloc)
-    endif()
-    if(_caracal_target_x86_64 OR _caracal_target_x86_32)
-        target_sources(caracal_tests PRIVATE src/caracal/fwht_neon.cpp)
+install(TARGETS caracal EXPORT caracalTargets)
+install(DIRECTORY include/caracal DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+set(pkg ${CMAKE_INSTALL_LIBDIR}/cmake/caracal)
+install(EXPORT caracalTargets NAMESPACE caracal:: DESTINATION ${pkg})
+configure_package_config_file(cmake/caracalConfig.cmake.in caracalConfig.cmake INSTALL_DESTINATION ${pkg})
+write_basic_package_version_file(caracalConfigVersion.cmake COMPATIBILITY SameMajorVersion)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/caracalConfig.cmake ${CMAKE_CURRENT_BINARY_DIR}/caracalConfigVersion.cmake DESTINATION ${pkg})
+configure_file(cmake/caracal.pc.in caracal.pc @ONLY)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/caracal.pc DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+if(CARACAL_BUILD_TOOLS)
+    add_executable(caracal_gen tools/caracal_gen.cpp)
+    target_link_libraries(caracal_gen PRIVATE caracal)
+    install(TARGETS caracal_gen)
+endif()
+if(CARACAL_BUILD_TESTS AND BUILD_TESTING)
+    foreach(test caracal_tests nested integration)
+        add_executable(${test} tests/${test}.cpp)
+        target_include_directories(${test} PRIVATE src ${ms})
+        target_link_libraries(${test} PRIVATE caracal_obj)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CARACAL_FUZZ)
+            target_compile_definitions(${test} PRIVATE CARACAL_WRAP)
+            target_link_options(${test} PRIVATE -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=aligned_alloc)
+        endif()
+        add_test(NAME ${test} COMMAND ${test})
+    endforeach()
+    if(NOT MSVC AND (_caracal_target_x86_64 OR _caracal_target_x86_32))
+        target_sources(caracal_tests PRIVATE ${core}/fwht_neon.cpp)
         target_compile_definitions(caracal_tests PRIVATE CARACAL_TEST_LANES)
     endif()
-    add_test(NAME caracal_tests COMMAND caracal_tests)
-
-    if(CARACAL_ENABLE_MULTISCALE)
-        add_executable(caracal_ms_tests tests/caracal_ms_tests.cpp tests/caracal_ms_abi.c)
-        set_target_properties(caracal_ms_tests PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
-        target_include_directories(caracal_ms_tests PRIVATE include src/caracal_ms)
-        target_compile_options(caracal_ms_tests PRIVATE
-            -Wall -Wextra -Wpedantic
-            $<$<BOOL:${CARACAL_WERROR}>:-Werror>
-        )
-        target_link_libraries(caracal_ms_tests PRIVATE ${_caracal_ms_test_lib})
-        if(UNIX AND NOT APPLE)
-            target_link_libraries(caracal_ms_tests PRIVATE m)
-        endif()
-        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-            target_compile_definitions(caracal_ms_tests PRIVATE CARACAL_WRAP)
-            target_link_options(caracal_ms_tests PRIVATE
-                -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=aligned_alloc)
-        endif()
-        add_test(NAME caracal_ms_tests COMMAND caracal_ms_tests)
+    add_executable(abi_layout abi/layout.c)
+    set_target_properties(abi_layout PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+    if(NOT MSVC)
+        target_compile_options(abi_layout PRIVATE -Wall -Wextra -Werror -pedantic)
     endif()
-
-    if(BUILD_SHARED_LIBS)
-        add_executable(caracal_abi_shared tests/caracal_abi.c)
-        set_target_properties(caracal_abi_shared PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
-        target_compile_definitions(caracal_abi_shared PRIVATE CARACAL_ABI_STANDALONE_MAIN)
-        target_compile_options(caracal_abi_shared PRIVATE
-            -Wall -Wextra -Wpedantic
-            $<$<BOOL:${CARACAL_WERROR}>:-Werror>
-        )
-        target_link_libraries(caracal_abi_shared PRIVATE caracal)
-        add_test(NAME caracal_abi_shared COMMAND caracal_abi_shared)
-
-        if(CARACAL_ENABLE_MULTISCALE)
-            add_executable(caracal_ms_abi_shared tests/caracal_ms_abi.c)
-            set_target_properties(caracal_ms_abi_shared PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
-            target_compile_definitions(caracal_ms_abi_shared PRIVATE CARACAL_MS_ABI_STANDALONE_MAIN)
-            target_compile_options(caracal_ms_abi_shared PRIVATE
-                -Wall -Wextra -Wpedantic
-                $<$<BOOL:${CARACAL_WERROR}>:-Werror>
-            )
-            target_link_libraries(caracal_ms_abi_shared PRIVATE caracal_ms)
-            add_test(NAME caracal_ms_abi_shared COMMAND caracal_ms_abi_shared)
-        endif()
+    target_link_libraries(abi_layout PRIVATE caracal)
+    add_test(NAME abi_layout COMMAND abi_layout)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING AND NOT CARACAL_FUZZ AND NOT CMAKE_CXX_FLAGS MATCHES "sanitize")
+        add_test(NAME audit COMMAND python3 -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/audit_caracal.py $<TARGET_FILE:caracal>)
     endif()
-
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING)
-        add_test(NAME caracal_archive
-            COMMAND python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/audit_caracal.py" $<TARGET_FILE:caracal>)
-        if(CARACAL_ENABLE_MULTISCALE)
-            add_test(NAME caracal_ms_archive
-                COMMAND python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/audit_caracal.py" $<TARGET_FILE:caracal_ms>)
-        endif()
-    endif()
-
+    add_executable(bench tests/bench.cpp)
+    target_link_libraries(bench PRIVATE caracal)
     find_package(OpenMP QUIET)
     if(OpenMP_CXX_FOUND)
         add_executable(caracal_windows tests/caracal_windows.cpp)
-        target_include_directories(caracal_windows PRIVATE include src)
-        target_compile_options(caracal_windows PRIVATE
-            -Wall -Wextra -Wpedantic
-            $<$<BOOL:${CARACAL_WERROR}>:-Werror>
-        )
-        target_link_libraries(caracal_windows PRIVATE ${_caracal_test_lib} OpenMP::OpenMP_CXX)
-        if(UNIX AND NOT APPLE)
-            target_link_libraries(caracal_windows PRIVATE m)
-        endif()
+        target_include_directories(caracal_windows PRIVATE src)
+        target_link_libraries(caracal_windows PRIVATE caracal_obj OpenMP::OpenMP_CXX)
         add_test(NAME caracal_windows COMMAND caracal_windows)
     endif()
+endif()
+if(CARACAL_FUZZ)
+    target_compile_options(caracal_obj PRIVATE -fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=all)
+    foreach(name api detect generate)
+        add_executable(fuzz_${name} fuzz/fuzz_${name}.cpp)
+        target_compile_options(fuzz_${name} PRIVATE -fsanitize=fuzzer,address,undefined)
+        target_link_options(fuzz_${name} PRIVATE -fsanitize=fuzzer,address,undefined)
+        target_link_libraries(fuzz_${name} PRIVATE caracal_obj)
+    endforeach()
 endif()

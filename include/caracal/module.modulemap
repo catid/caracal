@@ -1,4 +1,4 @@
-module Caracal {
+module Caracal [extern_c] {
     header "caracal.h"
     export *
 }

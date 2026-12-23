@@ -1,0 +1,48 @@
+#pragma once
+#include "caracal.h"
+#include <climits>
+#include <memory>
+#include <new>
+#include <span>
+namespace caracal {
+class detector {
+  std::unique_ptr<uint8_t[]> memory_;
+  size_t bytes_;
+  int width_, height_;
+  caracal_status_t status_;
+
+public:
+  explicit detector(int w, int h) noexcept
+      : bytes_(caracal_workspace_size(w, h)), width_(w), height_(h),
+        status_(CARACAL_INVALID_ARGUMENT) {
+    if (bytes_) {
+      memory_.reset(new (std::nothrow) uint8_t[bytes_]);
+      status_ = memory_ ? CARACAL_OK : CARACAL_BUFFER_TOO_SMALL;
+    }
+  }
+  detector(detector &&) noexcept = default;
+  detector &operator=(detector &&) noexcept = default;
+  caracal_status_t status() const noexcept {
+    return memory_
+               ? status_
+               : (bytes_ ? CARACAL_BUFFER_TOO_SMALL : CARACAL_INVALID_ARGUMENT);
+  }
+  int detect(const caracal_config_t &c, std::span<const uint8_t> pixels,
+             int stride, std::span<caracal_detection_t> out) noexcept {
+    if (!memory_)
+      return 0;
+    if (stride < width_ ||
+        uint64_t(height_ - 1) * stride + width_ > pixels.size() ||
+        out.empty() || out.size() > INT_MAX) {
+      status_ = CARACAL_INVALID_ARGUMENT;
+      return 0;
+    }
+    for (auto &d : out)
+      caracal_detection_init(&d);
+    int n = 0;
+    status_ = caracal_detect(&c, {memory_.get(), bytes_}, pixels.data(), width_,
+                             height_, stride, out.data(), int(out.size()), &n);
+    return n;
+  }
+};
+} // namespace caracal

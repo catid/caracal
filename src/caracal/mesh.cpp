@@ -17,7 +17,8 @@ int crossScore(Image im, int x, int y, int s) {
   int r = 2 * s, d = 3 * s;
   if (!im.hflip && !im.invert) [[likely]] {
     const uint8_t *p = im.data + ptrdiff_t(y) * im.stride + x;
-    const ptrdiff_t rs = ptrdiff_t(r) * im.stride, ds = ptrdiff_t(d) * im.stride;
+    const ptrdiff_t rs = ptrdiff_t(r) * im.stride,
+                    ds = ptrdiff_t(d) * im.stride;
     return max(contrast(p[-rs - r], p[-rs + r], p[rs + r], p[rs - r]),
                contrast(p[-d], p[-ds], p[d], p[ds]));
   }
@@ -77,72 +78,81 @@ P subpixel(Image im, int x, int y, int radius) {
 }
 // At two pixels per microcell a wider stencil reaches the next pip.
 // Fit a quadratic on the 3x3 sample and solve for its stationary point.
-int fine(Image im, Vertex *v, bool sharpOnly = false) {
+int fine(Image im, Vertex *v, [[maybe_unused]] uint8_t *scratch,
+         bool sharpOnly = false) {
   int n = 0;
   const bool direct = !im.hflip && !im.invert;
   auto process_px = [&](int x, int y) {
-      int A, B, C, D, E, F, G, H, I, s, t;
-      if (direct) [[likely]] {
-        const ptrdiff_t st = im.stride;
-        const uint8_t *p = im.data + ptrdiff_t(y) * st + x;
-        A = p[-st - 1]; B = p[-st]; C = p[-st + 1];
-        D = p[-1];                  F = p[1];
-        G = p[st - 1];  H = p[st];  I = p[st + 1];
-        s = A + I - G - C;
-        t = D + F - B - H;
-        if (abs(s) + abs(t) < 154)
-          return;
-        E = p[0];
-      } else {
-        A = im.at(x - 1, y - 1); C = im.at(x + 1, y - 1);
-        G = im.at(x - 1, y + 1); I = im.at(x + 1, y + 1);
-        B = im.at(x, y - 1); D = im.at(x - 1, y); F = im.at(x + 1, y);
-        H = im.at(x, y + 1);
-        s = A + I - G - C;
-        t = D + F - B - H;
-        if (abs(s) + abs(t) < 154)
-          return;
-        E = im.at(x, y);
+    int A, B, C, D, E, F, G, H, I, s, t;
+    if (direct) [[likely]] {
+      const ptrdiff_t st = im.stride;
+      const uint8_t *p = im.data + ptrdiff_t(y) * st + x;
+      A = p[-st - 1];
+      B = p[-st];
+      C = p[-st + 1];
+      D = p[-1];
+      F = p[1];
+      G = p[st - 1];
+      H = p[st];
+      I = p[st + 1];
+      s = A + I - G - C;
+      t = D + F - B - H;
+      if (abs(s) + abs(t) < 154)
+        return;
+      E = p[0];
+    } else {
+      A = im.at(x - 1, y - 1);
+      C = im.at(x + 1, y - 1);
+      G = im.at(x - 1, y + 1);
+      I = im.at(x + 1, y + 1);
+      B = im.at(x, y - 1);
+      D = im.at(x - 1, y);
+      F = im.at(x + 1, y);
+      H = im.at(x, y + 1);
+      s = A + I - G - C;
+      t = D + F - B - H;
+      if (abs(s) + abs(t) < 154)
+        return;
+      E = im.at(x, y);
+    }
+    // A discontinuous (unblurred) crossing has no stationary point on
+    // the integer grid. Locate it between four opposite-polarity pixels.
+    int step = max(min(A, E) - max(B, D), min(B, D) - max(A, E));
+    if (sharpOnly && step <= 140)
+      return;
+    if (step > 140 && n < 384) {
+      v[n++] = {{x - .5, y - .5}, step * 4};
+      return;
+    }
+    double a = (A + D + G + C + F + I - 2 * (B + E + H)) / 3.,
+           b = (A + B + C + G + H + I - 2 * (D + E + F)) / 3., c = s * .25;
+    double det = c * c - a * b;
+    if (det < 780)
+      return;
+    double gx = (C + F + I - A - D - G) / 6., gy = (G + H + I - A - B - C) / 6.;
+    double dx = (gx * b - gy * c) / det, dy = (gy * a - gx * c) / det;
+    if (abs(dx) > .88 || abs(dy) > .88)
+      return;
+    P p{x + dx, y + dy};
+    int best = int(sqrt(det) * 2.5 - 30 * (abs(dx) + abs(dy)));
+    if (best < 68)
+      return;
+    int near = n;
+    for (int j = n - 1; j >= 0; j--) {
+      if (p.y - v[j].p.y > 5)
+        break;
+      if ((v[j].p - p).sq() < 5) {
+        near = j;
+        break;
       }
-      // A discontinuous (unblurred) crossing has no stationary point on
-      // the integer grid. Locate it between four opposite-polarity pixels.
-      int step = max(min(A, E) - max(B, D), min(B, D) - max(A, E));
-      if (sharpOnly && step <= 140)
+    }
+    if (near == n) {
+      if (n >= 384)
         return;
-      if (step > 140 && n < 384) {
-        v[n++] = {{x - .5, y - .5}, step * 4};
-        return;
-      }
-      double a = (A + D + G + C + F + I - 2 * (B + E + H)) / 3.,
-             b = (A + B + C + G + H + I - 2 * (D + E + F)) / 3., c = s * .25;
-      double det = c * c - a * b;
-      if (det < 780)
-        return;
-      double gx = (C + F + I - A - D - G) / 6.,
-             gy = (G + H + I - A - B - C) / 6.;
-      double dx = (gx * b - gy * c) / det, dy = (gy * a - gx * c) / det;
-      if (abs(dx) > .88 || abs(dy) > .88)
-        return;
-      P p{x + dx, y + dy};
-      int best = int(sqrt(det) * 2.5 - 30 * (abs(dx) + abs(dy)));
-      if (best < 68)
-        return;
-      int near = n;
-      for (int j = n - 1; j >= 0; j--) {
-        if (p.y - v[j].p.y > 5)
-          break;
-        if ((v[j].p - p).sq() < 5) {
-          near = j;
-          break;
-        }
-      }
-      if (near == n) {
-        if (n >= 384)
-          return;
-        n++;
-      } else if (v[near].strength >= best)
-        return;
-      v[near] = {p, best};
+      n++;
+    } else if (v[near].strength >= best)
+      return;
+    v[near] = {p, best};
   };
   // Fix early returns inside process_px lambda above
   for (int y = 3; y < im.h - 3; y++) {
@@ -150,20 +160,25 @@ int fine(Image im, Vertex *v, bool sharpOnly = false) {
 #if defined(__aarch64__)
     if (!im.hflip && !im.invert) {
       const uint8_t *rm1 = im.data + ptrdiff_t(y - 1) * im.stride;
-      const uint8_t *r0  = im.data + ptrdiff_t(y) * im.stride;
+      const uint8_t *r0 = im.data + ptrdiff_t(y) * im.stride;
       const uint8_t *rp1 = im.data + ptrdiff_t(y + 1) * im.stride;
       const uint16x8_t v154 = vdupq_n_u16(154);
       for (; x + 8 <= im.w - 3; x += 8) {
-        int16x8_t ai = vreinterpretq_s16_u16(vaddl_u8(vld1_u8(rm1 + x - 1), vld1_u8(rp1 + x + 1)));
-        int16x8_t gc = vreinterpretq_s16_u16(vaddl_u8(vld1_u8(rp1 + x - 1), vld1_u8(rm1 + x + 1)));
-        int16x8_t df = vreinterpretq_s16_u16(vaddl_u8(vld1_u8(r0  + x - 1), vld1_u8(r0  + x + 1)));
-        int16x8_t bh = vreinterpretq_s16_u16(vaddl_u8(vld1_u8(rm1 + x),     vld1_u8(rp1 + x)));
+        int16x8_t ai = vreinterpretq_s16_u16(
+            vaddl_u8(vld1_u8(rm1 + x - 1), vld1_u8(rp1 + x + 1)));
+        int16x8_t gc = vreinterpretq_s16_u16(
+            vaddl_u8(vld1_u8(rp1 + x - 1), vld1_u8(rm1 + x + 1)));
+        int16x8_t df = vreinterpretq_s16_u16(
+            vaddl_u8(vld1_u8(r0 + x - 1), vld1_u8(r0 + x + 1)));
+        int16x8_t bh =
+            vreinterpretq_s16_u16(vaddl_u8(vld1_u8(rm1 + x), vld1_u8(rp1 + x)));
         uint16x8_t mag = vaddq_u16(vreinterpretq_u16_s16(vabdq_s16(ai, gc)),
                                    vreinterpretq_u16_s16(vabdq_s16(df, bh)));
         uint16x8_t cmp = vcgeq_u16(mag, v154);
         if (vmaxvq_u16(cmp) == 0)
           continue;
-        uint64_t mask = vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(cmp, 4)), 0);
+        uint64_t mask =
+            vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(cmp, 4)), 0);
         while (mask) {
           int lane = __builtin_ctzll(mask) >> 3;
           mask &= ~(0xFFULL << (8 * lane));
@@ -174,9 +189,9 @@ int fine(Image im, Vertex *v, bool sharpOnly = false) {
 #elif defined(CARACAL_WASM_SIMD128_ENABLED)
     if (!im.hflip && !im.invert && im.w <= 32768) {
       const uint8_t *rm1 = im.data + ptrdiff_t(y - 1) * im.stride;
-      const uint8_t *r0  = im.data + ptrdiff_t(y) * im.stride;
+      const uint8_t *r0 = im.data + ptrdiff_t(y) * im.stride;
       const uint8_t *rp1 = im.data + ptrdiff_t(y + 1) * im.stride;
-      uint16_t hit_xs[32768];
+      auto hit_xs = new (scratch) uint16_t[32768];
       const int nhits = wasm_fine_saddle_row(rm1, r0, rp1, x, im.w - 3, hit_xs);
       x += ((im.w - 3 - x) & ~7);
       for (int hi = 0; hi < nhits; ++hi)
@@ -185,22 +200,44 @@ int fine(Image im, Vertex *v, bool sharpOnly = false) {
 #elif defined(__SSE2__)
     if (direct) {
       const uint8_t *rm1 = im.data + ptrdiff_t(y - 1) * im.stride;
-      const uint8_t *r0  = im.data + ptrdiff_t(y) * im.stride;
+      const uint8_t *r0 = im.data + ptrdiff_t(y) * im.stride;
       const uint8_t *rp1 = im.data + ptrdiff_t(y + 1) * im.stride;
       const __m128i vz = _mm_setzero_si128();
       const __m128i v153 = _mm_set1_epi16(153);
       auto ld8_s16 = [&](const uint8_t *p) {
-        return _mm_unpacklo_epi8(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(p)), vz);
+        return _mm_unpacklo_epi8(
+            _mm_loadl_epi64(reinterpret_cast<const __m128i *>(p)), vz);
       };
       auto abs16_sse2 = [](__m128i v) {
         __m128i m = _mm_srai_epi16(v, 15);
         return _mm_sub_epi16(_mm_xor_si128(v, m), m);
       };
       for (; x + 8 <= im.w - 3; x += 8) {
-        __m128i s8 = _mm_sub_epi16(_mm_add_epi16(ld8_s16(rm1 + x - 1), ld8_s16(rp1 + x + 1)),
-                                   _mm_add_epi16(ld8_s16(rp1 + x - 1), ld8_s16(rm1 + x + 1)));
-        __m128i t8 = _mm_sub_epi16(_mm_add_epi16(ld8_s16(r0  + x - 1), ld8_s16(r0  + x + 1)),
-                                   _mm_add_epi16(ld8_s16(rm1 + x),     ld8_s16(rp1 + x)));
+        // In one 32-DN bin both second differences are bounded by 62,
+        // strictly below the joint 154 threshold even at the endpoints.
+        if (x + 31 <= im.w) {
+          auto load = [](const uint8_t *p) {
+            return _mm_loadu_si128(reinterpret_cast<const __m128i *>(p));
+          };
+          auto ref = _mm_set1_epi8(char(r0[x]));
+          auto delta = [&](const uint8_t *row) {
+            return _mm_or_si128(_mm_xor_si128(load(row + x - 1), ref),
+                                _mm_xor_si128(load(row + x + 15), ref));
+          };
+          auto range =
+              _mm_or_si128(delta(r0), _mm_or_si128(delta(rm1), delta(rp1)));
+          if (_mm_movemask_epi8(_mm_cmpeq_epi8(
+                  _mm_and_si128(range, _mm_set1_epi8(-32)), vz)) == 65535) {
+            x += 22;
+            continue;
+          }
+        }
+        __m128i s8 = _mm_sub_epi16(
+            _mm_add_epi16(ld8_s16(rm1 + x - 1), ld8_s16(rp1 + x + 1)),
+            _mm_add_epi16(ld8_s16(rp1 + x - 1), ld8_s16(rm1 + x + 1)));
+        __m128i t8 = _mm_sub_epi16(
+            _mm_add_epi16(ld8_s16(r0 + x - 1), ld8_s16(r0 + x + 1)),
+            _mm_add_epi16(ld8_s16(rm1 + x), ld8_s16(rp1 + x)));
         __m128i mag = _mm_add_epi16(abs16_sse2(s8), abs16_sse2(t8));
         unsigned mask = unsigned(_mm_movemask_epi8(_mm_cmpgt_epi16(mag, v153)));
         while (mask) {
@@ -226,37 +263,37 @@ int fine(Image im, Vertex *v, bool sharpOnly = false) {
   return k;
 }
 
-int vertices(Image im, Vertex *v) {
+int vertices(Image im, Vertex *v, [[maybe_unused]] uint8_t *scratch) {
   int n = 0;
   // Sample the three octaves directly. Only refine coarse positive tests.
   for (int s : {1, 2, 4}) {
     int pad = 4 * s;
     auto visit_site = [&](int x, int y) {
-        if (crossScore(im, x, y, s) < 50)
+      if (crossScore(im, x, y, s) < 50)
+        return;
+      int best = 0, a = x, b = y;
+      for (int j = y - s; j <= y + s; j += s)
+        for (int i = x - s; i <= x + s; i += s) {
+          int q = response(im, i, j, s);
+          if (q > best)
+            best = q, a = i, b = j;
+        }
+      if (best < 100)
+        return;
+      P p{double(a), double(b)};
+      int near = n;
+      for (int j = n - 1; j >= 0; j--)
+        if ((v[j].p - p).sq() < 9 * s * s) {
+          near = j;
+          break;
+        }
+      if (near == n) {
+        if (n >= 384)
           return;
-        int best = 0, a = x, b = y;
-        for (int j = y - s; j <= y + s; j += s)
-          for (int i = x - s; i <= x + s; i += s) {
-            int q = response(im, i, j, s);
-            if (q > best)
-              best = q, a = i, b = j;
-          }
-        if (best < 100)
-          return;
-        P p{double(a), double(b)};
-        int near = n;
-        for (int j = n - 1; j >= 0; j--)
-          if ((v[j].p - p).sq() < 9 * s * s) {
-            near = j;
-            break;
-          }
-        if (near == n) {
-          if (n >= 384)
-            return;
-          n++;
-        } else if (v[near].strength >= best)
-          return;
-        v[near] = {p, best};
+        n++;
+      } else if (v[near].strength >= best)
+        return;
+      v[near] = {p, best};
     };
     for (int y = pad; y < im.h - pad; y += 2 * s) {
       int x = pad;
@@ -264,7 +301,7 @@ int vertices(Image im, Vertex *v) {
       if (s == 1 && !im.hflip && !im.invert) {
         const uint8_t *rm3 = im.data + ptrdiff_t(y - 3) * im.stride;
         const uint8_t *rm2 = im.data + ptrdiff_t(y - 2) * im.stride;
-        const uint8_t *r0  = im.data + ptrdiff_t(y) * im.stride;
+        const uint8_t *r0 = im.data + ptrdiff_t(y) * im.stride;
         const uint8_t *rp2 = im.data + ptrdiff_t(y + 2) * im.stride;
         const uint8_t *rp3 = im.data + ptrdiff_t(y + 3) * im.stride;
         const uint8x8_t v50 = vdup_n_u8(50);
@@ -278,9 +315,9 @@ int vertices(Image im, Vertex *v) {
           uint8x8_t d2 = vqsub_u8(vmin_u8(tr, bl), vmax_u8(tl, br));
           uint8x8_t c_diag = vmax_u8(d1, d2);
 
-          uint8x8_t cl = vld2_u8(r0  + x - 3).val[0];
+          uint8x8_t cl = vld2_u8(r0 + x - 3).val[0];
           uint8x8_t cu = vld2_u8(rm3 + x).val[0];
-          uint8x8_t cr = vld2_u8(r0  + x + 3).val[0];
+          uint8x8_t cr = vld2_u8(r0 + x + 3).val[0];
           uint8x8_t cd = vld2_u8(rp3 + x).val[0];
           uint8x8_t e1 = vqsub_u8(vmin_u8(cl, cr), vmax_u8(cu, cd));
           uint8x8_t e2 = vqsub_u8(vmin_u8(cu, cd), vmax_u8(cl, cr));
@@ -299,7 +336,7 @@ int vertices(Image im, Vertex *v) {
       } else if (s == 2 && !im.hflip && !im.invert) {
         const uint8_t *rm6 = im.data + ptrdiff_t(y - 6) * im.stride;
         const uint8_t *rm4 = im.data + ptrdiff_t(y - 4) * im.stride;
-        const uint8_t *r0  = im.data + ptrdiff_t(y) * im.stride;
+        const uint8_t *r0 = im.data + ptrdiff_t(y) * im.stride;
         const uint8_t *rp4 = im.data + ptrdiff_t(y + 4) * im.stride;
         const uint8_t *rp6 = im.data + ptrdiff_t(y + 6) * im.stride;
         const uint8x8_t v50 = vdup_n_u8(50);
@@ -312,9 +349,9 @@ int vertices(Image im, Vertex *v) {
           uint8x8_t d2 = vqsub_u8(vmin_u8(tr, bl), vmax_u8(tl, br));
           uint8x8_t c_diag = vmax_u8(d1, d2);
 
-          uint8x8_t cl = vld4_u8(r0  + x - 6).val[0];
+          uint8x8_t cl = vld4_u8(r0 + x - 6).val[0];
           uint8x8_t cu = vld4_u8(rm6 + x).val[0];
-          uint8x8_t cr = vld4_u8(r0  + x + 6).val[0];
+          uint8x8_t cr = vld4_u8(r0 + x + 6).val[0];
           uint8x8_t cd = vld4_u8(rp6 + x).val[0];
           uint8x8_t e1 = vqsub_u8(vmin_u8(cl, cr), vmax_u8(cu, cd));
           uint8x8_t e2 = vqsub_u8(vmin_u8(cu, cd), vmax_u8(cl, cr));
@@ -335,22 +372,24 @@ int vertices(Image im, Vertex *v) {
       if (s == 1 && !im.hflip && !im.invert && im.w <= 32768) {
         const uint8_t *rm3 = im.data + ptrdiff_t(y - 3) * im.stride;
         const uint8_t *rm2 = im.data + ptrdiff_t(y - 2) * im.stride;
-        const uint8_t *r0  = im.data + ptrdiff_t(y) * im.stride;
+        const uint8_t *r0 = im.data + ptrdiff_t(y) * im.stride;
         const uint8_t *rp2 = im.data + ptrdiff_t(y + 2) * im.stride;
         const uint8_t *rp3 = im.data + ptrdiff_t(y + 3) * im.stride;
-        uint16_t hit_xs[16384];
-        const int nhits = wasm_coarse_vertex_row_s1(rm3, rm2, r0, rp2, rp3, x, im.w - pad, hit_xs);
+        auto hit_xs = new (scratch) uint16_t[32768];
+        const int nhits = wasm_coarse_vertex_row_s1(rm3, rm2, r0, rp2, rp3, x,
+                                                    im.w - pad, hit_xs);
         x += ((im.w - pad - x) & ~15);
         for (int hi = 0; hi < nhits; ++hi)
           visit_site(int(hit_xs[hi]), y);
       } else if (s == 2 && !im.hflip && !im.invert && im.w <= 32768) {
         const uint8_t *rm6 = im.data + ptrdiff_t(y - 6) * im.stride;
         const uint8_t *rm4 = im.data + ptrdiff_t(y - 4) * im.stride;
-        const uint8_t *r0  = im.data + ptrdiff_t(y) * im.stride;
+        const uint8_t *r0 = im.data + ptrdiff_t(y) * im.stride;
         const uint8_t *rp4 = im.data + ptrdiff_t(y + 4) * im.stride;
         const uint8_t *rp6 = im.data + ptrdiff_t(y + 6) * im.stride;
-        uint16_t hit_xs[8192];
-        const int nhits = wasm_coarse_vertex_row_s2(rm6, rm4, r0, rp4, rp6, x, im.w - pad, hit_xs);
+        auto hit_xs = new (scratch) uint16_t[32768];
+        const int nhits = wasm_coarse_vertex_row_s2(rm6, rm4, r0, rp4, rp6, x,
+                                                    im.w - pad, hit_xs);
         x += ((im.w - pad - x) & ~31);
         for (int hi = 0; hi < nhits; ++hi)
           visit_site(int(hit_xs[hi]), y);
@@ -359,29 +398,37 @@ int vertices(Image im, Vertex *v) {
       if (s == 1 && !im.hflip && !im.invert) {
         const uint8_t *rm3 = im.data + ptrdiff_t(y - 3) * im.stride;
         const uint8_t *rm2 = im.data + ptrdiff_t(y - 2) * im.stride;
-        const uint8_t *r0  = im.data + ptrdiff_t(y) * im.stride;
+        const uint8_t *r0 = im.data + ptrdiff_t(y) * im.stride;
         const uint8_t *rp2 = im.data + ptrdiff_t(y + 2) * im.stride;
         const uint8_t *rp3 = im.data + ptrdiff_t(y + 3) * im.stride;
         const __m128i vmask_even = _mm_set1_epi16(0x00FF);
         const __m128i v50 = _mm_set1_epi8(50);
         auto even8 = [&](const uint8_t *p) {
-          __m128i w = _mm_and_si128(_mm_loadu_si128(reinterpret_cast<const __m128i *>(p)), vmask_even);
+          __m128i w = _mm_and_si128(
+              _mm_loadu_si128(reinterpret_cast<const __m128i *>(p)),
+              vmask_even);
           return _mm_packus_epi16(w, w);
         };
         for (; x + 16 <= im.w - pad; x += 16) {
           __m128i tl = even8(rm2 + x - 2), tr = even8(rm2 + x + 2);
           __m128i br = even8(rp2 + x + 2), bl = even8(rp2 + x - 2);
-          __m128i d1 = _mm_subs_epu8(_mm_min_epu8(tl, br), _mm_max_epu8(tr, bl));
-          __m128i d2 = _mm_subs_epu8(_mm_min_epu8(tr, bl), _mm_max_epu8(tl, br));
+          __m128i d1 =
+              _mm_subs_epu8(_mm_min_epu8(tl, br), _mm_max_epu8(tr, bl));
+          __m128i d2 =
+              _mm_subs_epu8(_mm_min_epu8(tr, bl), _mm_max_epu8(tl, br));
           __m128i c_diag = _mm_max_epu8(d1, d2);
 
           __m128i cl = even8(r0 + x - 3), cu = even8(rm3 + x);
           __m128i cr = even8(r0 + x + 3), cd = even8(rp3 + x);
-          __m128i e1 = _mm_subs_epu8(_mm_min_epu8(cl, cr), _mm_max_epu8(cu, cd));
-          __m128i e2 = _mm_subs_epu8(_mm_min_epu8(cu, cd), _mm_max_epu8(cl, cr));
+          __m128i e1 =
+              _mm_subs_epu8(_mm_min_epu8(cl, cr), _mm_max_epu8(cu, cd));
+          __m128i e2 =
+              _mm_subs_epu8(_mm_min_epu8(cu, cd), _mm_max_epu8(cl, cr));
           __m128i mx = _mm_max_epu8(c_diag, _mm_max_epu8(e1, e2));
 
-          unsigned mask = unsigned(_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_min_epu8(mx, v50), v50))) & 0xFFu;
+          unsigned mask = unsigned(_mm_movemask_epi8(
+                              _mm_cmpeq_epi8(_mm_min_epu8(mx, v50), v50))) &
+                          0xFFu;
           while (mask) {
             int lane = __builtin_ctz(mask);
             mask &= mask - 1;
@@ -409,33 +456,39 @@ double polarity(Image im, P p, P a, P b) {
 // ---------------------------------------------------------------------------
 // CARACAL_GRID & CARACAL_ARRAY16 Joint 4-Term Pip Walsh Scorer + 5-Axis H0 Gate
 //
-// Each 4x4 micro-cell contains 4 fixed X-saddle corner subpixels (0, 3, 12, 15),
-// 4 interior body subpixels (5, 6, 9, 10), and 8 perimeter pip slots kCellEdge:
+// Each 4x4 micro-cell contains 4 fixed X-saddle corner subpixels (0, 3, 12,
+// 15), 4 interior body subpixels (5, 6, 9, 10), and 8 perimeter pip slots
+// kCellEdge:
 //
 //   z[0](+) --- z[1](e0) --- z[2](e1) --- z[3](-)     Joint template score for
 //    |                                       |        body b_i in {+1, -1},
-//   z[4](e7)    z[5](b)      z[6](b)      z[7](e2)    sync s in {0, 1}, pip p in 0..3:
-//    |                                       |          F_i(s, p) = S_i - 2*z_{slot(4s+p)}
+//   z[4](e7)    z[5](b)      z[6](b)      z[7](e2)    sync s in {0, 1}, pip p
+//   in 0..3:
+//    |                                       |          F_i(s, p) = S_i -
+//    2*z_{slot(4s+p)}
 //   z[8](e6)    z[9](b)      z[10](b)     z[11](e3)
-//    |                                       |        4-term Walsh over p = 2*p1 + p2:
-//   z[12](-) -- z[13](e5) -- z[14](e4) -- z[15](+)      c0, c0^c2, c0^c1, c0^c1^c2
+//    |                                       |        4-term Walsh over p =
+//    2*p1 + p2:
+//   z[12](-) -- z[13](e5) -- z[14](e4) -- z[15](+)      c0, c0^c2, c0^c1,
+//   c0^c1^c2
 //
 // Why 5-Axis H0 Gating is Mandatory:
 //   Because 58,624 > 32,768 legal D4x{+-1} words cover 89.45% of {0,1}^16, any
-//   high-contrast pip-less QR/AprilTag/checkerboard crop correlates with a nearby
-//   codeword on body polarity S_i alone. Requiring orthogonal perimeter pip dip
-//   P_orth = sum_i b_i * (mean_{q != s*}(z_q) - z_{s*}) >= 4.60 and sync-flip
-//   separation >= 3.50 eliminates 100% of pip-less clutter false locks while
-//   lifting noisy-glare 2x2 recall from 0.25% to >87%.
+//   high-contrast pip-less QR/AprilTag/checkerboard crop correlates with a
+//   nearby codeword on body polarity S_i alone. Requiring orthogonal perimeter
+//   pip dip P_orth = sum_i b_i * (mean_{q != s*}(z_q) - z_{s*}) >= 4.60 and
+//   sync-flip separation >= 3.50 rejects many such impostors. Both profiles
+//   also check joint support within cells to reject false sublattices.
 // ---------------------------------------------------------------------------
 constexpr int kCellEdge[8] = {1, 2, 7, 11, 14, 13, 8, 4};
 // Each perimeter pip slot kCellEdge[s] sits directly outward from interior body
 // subpixel kBodyBehind[s] inside the SAME cell quadrant:
 //   s=0(1->5), s=1(2->6), s=2(7->6), s=3(11->10),
 //   s=4(14->10), s=5(13->9), s=6(8->9), s=7(4->5).
-// On a real Caracal cell, b_i * (z[behind] - z[edge]) == +2.0 and all 4 interior
-// pixels z[5,6,9,10] share polarity b_i; on a 2x2 super-cell harmonic of a
-// pip-less QR/checkerboard grid, both samples fall in the same quadrant (~0).
+// On a real Caracal cell, b_i * (z[behind] - z[edge]) == +2.0 and all 4
+// interior pixels z[5,6,9,10] share polarity b_i; on a 2x2 super-cell harmonic
+// of a pip-less QR/checkerboard grid, both samples fall in the same quadrant
+// (~0).
 constexpr int kBodyBehindIdx[8] = {0, 1, 1, 3, 3, 2, 2, 0};
 
 struct CellRead {
@@ -456,14 +509,14 @@ bool readCell(Image im, H h, int x, int y, CellRead &cell) {
       return false;
   } else
 #endif
-  for (int i = 0; i < 16; ++i) {
-    double v = im(h(x + .125 + .25 * (i % 4), y + .125 + .25 * (i / 4)));
-    if (v < 0)
-      return false;
-    z[i] = v;
-    lo = min(lo, v);
-    hi = max(hi, v);
-  }
+    for (int i = 0; i < 16; ++i) {
+      double v = im(h(x + .125 + .25 * (i % 4), y + .125 + .25 * (i / 4)));
+      if (v < 0)
+        return false;
+      z[i] = v;
+      lo = min(lo, v);
+      hi = max(hi, v);
+    }
   const double range = hi - lo;
   // Erase flat / glare-saturated / faint-shadow noise cells (< 16 DN).
   if (range < 16.0)
@@ -476,11 +529,11 @@ bool readCell(Image im, H h, int x, int y, CellRead &cell) {
 
   const double corner = 0.25 * ((z[0] + z[15]) - (z[3] + z[12]));
   const double diag = min(z[0], z[15]) - max(z[3], z[12]);
-  // Distinguish true 1D quiet-zone/border steps (z[0],z[12]=+1 vs z[3],z[15]=-1)
-  // and inverted anti-saddles (corner < -0.20) from noisy payload cells.
-  const double step_1d =
-      max(abs((z[0] + z[12]) - (z[3] + z[15])),
-          abs((z[0] + z[3]) - (z[12] + z[15])));
+  // Distinguish true 1D quiet-zone/border steps (z[0],z[12]=+1 vs
+  // z[3],z[15]=-1) and inverted anti-saddles (corner < -0.20) from noisy
+  // payload cells.
+  const double step_1d = max(abs((z[0] + z[12]) - (z[3] + z[15])),
+                             abs((z[0] + z[3]) - (z[12] + z[15])));
   if (abs(corner) < 0.22 && diag < -1.10 && step_1d > 2.50)
     return false;
   const bool is_anti = (corner < -0.20);
@@ -517,13 +570,22 @@ struct Mapping {
   }
 };
 
+// Aligned slab in the frame workspace. Extraction may reuse the first
+// 64 KiB, before any CellRead, Mapping or FWHT object becomes live.
+template <class T, size_t N, size_t Offset, size_t End>
+T *region(uint8_t *scratch) {
+  static_assert(alignof(T) <= 64 && Offset % alignof(T) == 0);
+  static_assert(Offset + sizeof(T) * N <= End && End <= 131072);
+  return new (scratch + Offset) T[N];
+}
 Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
   if (n < 6)
     return {};
   const int side = l.cells();
 
-  // Deduplicate observations by lattice (x, y) (e.g. overlapping ARRAY16 windows),
-  // keeping the highest-contrast observation so no physical cell is double-counted.
+  // Deduplicate observations by lattice (x, y) (e.g. overlapping ARRAY16
+  // windows), keeping the highest-contrast observation so no physical cell is
+  // double-counted.
   if (n > 1) {
     int unique_n = 0;
     for (int i = 0; i < n; ++i) {
@@ -617,9 +679,9 @@ Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
       continue;
     if (cells[i].anti) {
       // Only count anti-saddles that lie strictly inside the observed span or
-      // have strongly inverted X-saddle corners (corner < -0.25), never quiet-zone steps!
-      if (cells[i].corner < -0.25 ||
-          (x > x0 && x < x1 && y > y0 && y < y1))
+      // have strongly inverted X-saddle corners (corner < -0.25), never
+      // quiet-zone steps!
+      if (cells[i].corner < -0.25 || (x > x0 && x < x1 && y > y0 && y < y1))
         ++anti_in_box;
     } else {
       cells[clean_k++] = cells[i];
@@ -629,7 +691,8 @@ Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
   if (n < 6 || anti_in_box * 4 > n)
     return {};
 
-  // Axis 1 (Active Saddle Support): require >= 6 active cells and >= 2.50 corner sum.
+  // Axis 1 (Active Saddle Support): require >= 6 active cells and >= 2.50
+  // corner sum.
   int active_cells = 0;
   double corner_sum = 0.0;
   for (int i = 0; i < n; ++i) {
@@ -653,10 +716,14 @@ Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
       double Fn[4];
       for (int p = 0; p < 4; ++p)
         Fn[p] = clamp((c.S - 2.0 * c.ez[slot(4 * sneg + p)]) / 12.0, -1.0, 1.0);
-      const int16_t h0 = int16_t(round(scale * (Fn[0] + Fn[1] + Fn[2] + Fn[3])));
-      const int16_t h1 = int16_t(round(scale * (Fn[0] - Fn[1] + Fn[2] - Fn[3])));
-      const int16_t h2 = int16_t(round(scale * (Fn[0] + Fn[1] - Fn[2] - Fn[3])));
-      const int16_t h3 = int16_t(round(scale * (Fn[0] - Fn[1] - Fn[2] + Fn[3])));
+      const int16_t h0 =
+          int16_t(round(scale * (Fn[0] + Fn[1] + Fn[2] + Fn[3])));
+      const int16_t h1 =
+          int16_t(round(scale * (Fn[0] - Fn[1] + Fn[2] - Fn[3])));
+      const int16_t h2 =
+          int16_t(round(scale * (Fn[0] + Fn[1] - Fn[2] - Fn[3])));
+      const int16_t h3 =
+          int16_t(round(scale * (Fn[0] - Fn[1] - Fn[2] + Fn[3])));
       c.hat[sneg][0] = h0;
       c.hat[sneg][1] = h1;
       c.hat[sneg][2] = h2;
@@ -669,7 +736,7 @@ Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
     }
   }
 
-  Mapping maps[512];
+  auto maps = region<Mapping, 512, 49152, 57344>(l.scratch);
   int count = 0;
   for (int r : {0, 1})
     for (int y = -y0; y <= side - 1 - y1; ++y)
@@ -682,9 +749,8 @@ Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
         }
         maps[count++] = a;
       }
-  sort(maps, maps + count, [](const Mapping &a, const Mapping &b) {
-    return a.ub > b.ub;
-  });
+  sort(maps, maps + count,
+       [](const Mapping &a, const Mapping &b) { return a.ub > b.ub; });
 
   int id = -1;
   Mapping win{};
@@ -694,7 +760,8 @@ Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
     if (double(a.ub) <= next && double(a.ub) < best)
       break;
     if (l.sheet) {
-      alignas(64) int16_t t[4096]{};
+      auto t = region<int16_t, 4096, 57344, 65536>(l.scratch);
+      fill_n(t, 4096, 0);
       for (int i = 0; i < n; ++i) {
         const int B = a.index(cells[i], side);
         const int sneg = (phase(true, 3, B) < 0) ^ a.r;
@@ -710,7 +777,7 @@ Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
         t[c0 ^ c1] = int16_t(t[c0 ^ c1] + ht[2] * s0 * s1);
         t[c0 ^ c1 ^ c2] = int16_t(t[c0 ^ c1 ^ c2] + ht[3] * s0 * s1 * s2);
       }
-      auto top = transform(t);
+      auto top = transform(t, l.backend);
       const double s = double(top.best);
       if (s > best || (s == best && (id < 0 || top.id < id))) {
         next = (id >= 0) ? max(best, double(top.next)) : double(top.next);
@@ -722,7 +789,8 @@ Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
       }
     } else {
       for (int q = 0; q < 8; ++q) {
-        alignas(64) int16_t t[4096]{};
+        auto t = region<int16_t, 4096, 57344, 65536>(l.scratch);
+        fill_n(t, 4096, 0);
         for (int i = 0; i < n; ++i) {
           const int B = a.index(cells[i], side);
           const int sneg = (phase(false, 3, B) < 0) ^ a.r;
@@ -738,7 +806,7 @@ Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
           t[c0 ^ c1] = int16_t(t[c0 ^ c1] + ht[2] * s0 * s1);
           t[c0 ^ c1 ^ c2] = int16_t(t[c0 ^ c1 ^ c2] + ht[3] * s0 * s1 * s2);
         }
-        transformRaw(t);
+        transformRaw(t, l.backend);
         int16_t cmax = -32768;
 #if defined(__aarch64__)
         int16x8_t m0 = vld1q_s16(t), m1 = vld1q_s16(t + 8);
@@ -758,10 +826,16 @@ Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
         __m128i m2 = _mm_load_si128(reinterpret_cast<const __m128i *>(t + 16));
         __m128i m3 = _mm_load_si128(reinterpret_cast<const __m128i *>(t + 24));
         for (int u = 32; u < 4096; u += 32) {
-          m0 = _mm_max_epi16(m0, _mm_load_si128(reinterpret_cast<const __m128i *>(t + u)));
-          m1 = _mm_max_epi16(m1, _mm_load_si128(reinterpret_cast<const __m128i *>(t + u + 8)));
-          m2 = _mm_max_epi16(m2, _mm_load_si128(reinterpret_cast<const __m128i *>(t + u + 16)));
-          m3 = _mm_max_epi16(m3, _mm_load_si128(reinterpret_cast<const __m128i *>(t + u + 24)));
+          m0 = _mm_max_epi16(
+              m0, _mm_load_si128(reinterpret_cast<const __m128i *>(t + u)));
+          m1 = _mm_max_epi16(
+              m1, _mm_load_si128(reinterpret_cast<const __m128i *>(t + u + 8)));
+          m2 = _mm_max_epi16(
+              m2,
+              _mm_load_si128(reinterpret_cast<const __m128i *>(t + u + 16)));
+          m3 = _mm_max_epi16(
+              m3,
+              _mm_load_si128(reinterpret_cast<const __m128i *>(t + u + 24)));
         }
         m0 = _mm_max_epi16(_mm_max_epi16(m0, m1), _mm_max_epi16(m2, m3));
         m0 = _mm_max_epi16(m0, _mm_shuffle_epi32(m0, 0x4E));
@@ -799,7 +873,8 @@ Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
   if (id < 0)
     return {};
 
-  // Evaluate 5-Axis Hardened H0 Gate + calibrated VTC with MIR|INV prior debits:
+  // Evaluate 5-Axis Hardened H0 Gate + calibrated VTC with MIR|INV prior
+  // debits:
   const double best_phys = best / phys_div;
   const double next_phys = next / phys_div;
   double sum_z2 = 0.0, pip_diff_sum = 0.0, sync_gap = 0.0, abs_S = 0.0;
@@ -833,8 +908,8 @@ Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
     body4_sum += 0.25 * b * (c.bz[0] + c.bz[1] + c.bz[2] + c.bz[3]);
   }
 
-  // Axis 2 (Orthogonal Perimeter Pip-Differential, Radial Same-Quadrant Pip Step,
-  // Interior Body Coherence, and Sync-Flip Separation):
+  // Axis 2 (Orthogonal Perimeter Pip-Differential, Radial Same-Quadrant Pip
+  // Step, Interior Body Coherence, and Sync-Flip Separation):
   //   - radial_pip_sum & body4_sum defeat 2x2 harmonic super-cells on pip-less
   //     foreign QR/checkerboard grids where edge[s*] and body[behind(s*)] share
   //     the same quadrant and center body[0..3] contains an interior X-saddle.
@@ -844,7 +919,8 @@ Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
       body4_sum < max(2.20, 0.22 * active_cells))
     return {};
 
-  // Axis 4 (L1 Contradiction Ratio best/ub + L2-Normalized Correlation & Margin):
+  // Axis 4 (L1 Contradiction Ratio best/ub + L2-Normalized Correlation &
+  // Margin):
   const double l2 = sqrt(max(1.0, sum_z2));
   const double margin = (best_phys - next_phys) / l2;
   const double best_over_l2 = best_phys / l2;
@@ -852,19 +928,18 @@ Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
   for (int i = 0; i < n; ++i)
     mean_range += cells[i].range;
   mean_range /= n;
-  const double min_boub =
-      (mean_range > 195.0 && corner_sum < 0.70 * n) ? 0.90
-      : (n > 16)                                    ? 0.74
-                                                    : 0.62;
+  const double min_boub = (mean_range > 195.0 && corner_sum < 0.70 * n) ? 0.90
+                          : (n > 16)                                    ? 0.74
+                                                                        : 0.62;
   const double best_over_ub = best / max(1.0, double(win.ub));
   if (best_over_ub < min_boub || margin < 0.72 || best_over_l2 < 6.10)
     return {};
 
-  // Axis 5 (Calibrated VTC Posterior Log-Evidence + ALLOW_MIRRORED/INVERTED debit):
+  // Axis 5 (Calibrated VTC Posterior Log-Evidence + ALLOW_MIRRORED/INVERTED
+  // debit):
   const bool allow_mir = (l.flags & CARACAL_FLAG_ALLOW_MIRRORED) != 0;
   const bool allow_inv = (l.flags & CARACAL_FLAG_ALLOW_INVERTED) != 0;
-  const double prior_debit = (l.sheet ? 19.5 : 17.5) +
-                             (allow_mir ? 1.0 : 0.0) +
+  const double prior_debit = (l.sheet ? 19.5 : 17.5) + (allow_mir ? 1.0 : 0.0) +
                              (allow_inv ? 1.0 : 0.0);
   double vtc = -100.0;
   for (double beta : {0.5, 1.0, 1.8, 3.0}) {
@@ -901,6 +976,38 @@ Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
   if (stripe_ratio > 0.93 && vtc < 18.0)
     return {};
 
+  // Axis 2, final check. An oblique sublattice of a foreign grid can
+  // supply the corner and pip sums from different cells. Require both
+  // in at least one quarter of observed cells, with the predicted slot
+  // ahead of all seven alternatives by 10% of local contrast.
+  constexpr auto enough = [](int k, int total) { return 4 * k >= total; };
+  static_assert(enough(3, 12) && !enough(3, 18));
+  int supported = 0;
+  for (int i = 0; i < n; ++i) {
+    const auto &c = cells[i];
+    if (c.corner <= 0.30)
+      continue;
+    const int index = win.index(c, side);
+    const int b = symbol(l.sheet, id, 0, index);
+    const int sync = (phase(l.sheet, 3, index) < 0) ^ win.r;
+    const int p = 2 * ((symbol(l.sheet, id, 1, index) < 0) ^ win.r) +
+                  ((symbol(l.sheet, id, 2, index) < 0) ^ win.r);
+    const int pip = slot(4 * sync + p);
+    const double z = b * c.ez[pip];
+    if (z >= -0.20)
+      continue;
+    double other = 1.0;
+    for (int s = 0; s < 8; ++s)
+      if (s != pip)
+        other = min(other, b * c.ez[s]);
+    if (other - z > 0.20)
+      ++supported;
+    if (enough(supported, n))
+      break;
+  }
+  if (!enough(supported, n))
+    return {};
+
   H out = h.shift(side / 2 - win.x, side / 2 - win.y);
   if (win.r)
     out = out.turn().turn();
@@ -908,7 +1015,7 @@ Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
 }
 
 Hit local(Image im, Layout l, H h, int xmin, int xmax, int ymin, int ymax) {
-  CellRead cells[256];
+  auto cells = region<CellRead, 256, 0, 49152>(l.scratch);
   int n = 0;
   for (int y = ymin - 1; y <= ymax && n < 256; ++y)
     for (int x = xmin - 1; x <= xmax && n < 256; ++x)
@@ -956,14 +1063,9 @@ bool consensus(Image im, const Vertex *v, int n, Grid &g, P a, P b) {
   return true;
 }
 } // namespace
-// Diagnostic entry point for timing the primary saddle extractor.
-int saddleCount(Image im) {
-  Vertex v[384];
-  return fine(im, v);
-}
 static Hit linkMesh(Image im, Layout layout, const Vertex *v, int n,
-                    H *bases = nullptr, int *size = nullptr) {
-  Grid keep[12];
+                    bool grazing = false) {
+  auto keep = region<Grid, 12, 65536, 81920>(layout.scratch);
   int count = 0;
   auto verifyAndFinalizeFootprint = [&](Hit &hit, int linked_verts) -> bool {
     if (hit.id < 0)
@@ -982,7 +1084,8 @@ static Hit linkMesh(Image im, Layout layout, const Vertex *v, int n,
         double z16[16], lo = 255.0, hi = 0.0;
         bool oob = false;
         for (int k = 0; k < 16; ++k) {
-          double val = im(cell_h(sx + .125 + .25 * (k % 4), sy + .125 + .25 * (k / 4)));
+          double val =
+              im(cell_h(sx + .125 + .25 * (k % 4), sy + .125 + .25 * (k / 4)));
           if (val < 0) {
             oob = true;
             break;
@@ -1029,7 +1132,7 @@ static Hit linkMesh(Image im, Layout layout, const Vertex *v, int n,
       double sq;
       P d;
     };
-    Neighbor list[240];
+    auto list = region<Neighbor, 240, 105472, 131072>(layout.scratch);
     int m = 0;
     for (int j = 0; j < n; j++) {
       P d = v[j].p - p;
@@ -1044,8 +1147,9 @@ static Hit linkMesh(Image im, Layout layout, const Vertex *v, int n,
       for (int l = 0; l < k; l++) {
         auto [aa, a] = list[j];
         auto [bb, b] = list[l];
-        if (bb < .54 * aa || bb > 1.85 * aa || a.cross(b) <= 0 ||
-            abs(a.dot(b)) > .36 * aa)
+        if (bb < (grazing ? .105 : .54) * aa ||
+            bb > (grazing ? 9.5 : 1.85) * aa || a.cross(b) <= 0 ||
+            abs(a.dot(b)) > .36 * (grazing ? sqrt(aa * bb) : aa))
           continue;
         if (polarity(im, p, a, b) < 35 || polarity(im, p + a, a, b) < 35 ||
             polarity(im, p + b, a, b) < 35)
@@ -1078,7 +1182,7 @@ static Hit linkMesh(Image im, Layout layout, const Vertex *v, int n,
               keep;
         if (g.score > keep[r].score)
           keep[r] = g;
-        if (!bases && g.n >= 20 && i < 8 && j < 6 && g.score >= keep[r].score) {
+        if (g.n >= 20 && i < 8 && j < 6 && g.score >= keep[r].score) {
           auto hit =
               local(im, layout, g.h, *min_element(g.x, g.x + g.n),
                     *max_element(g.x, g.x + g.n), *min_element(g.y, g.y + g.n),
@@ -1095,16 +1199,12 @@ static Hit linkMesh(Image im, Layout layout, const Vertex *v, int n,
   for (int i = 1; i < count; i++)
     for (int j = i; j > 0 && keep[j].score > keep[j - 1].score; j--)
       swap(keep[j], keep[j - 1]);
-  if (bases) {
-    *size = count;
-    for (int j = 0; j < count; j++)
-      bases[j] = keep[j].h;
-    return {};
-  }
+
   // For ARRAY16 sheets with multiple candidate saddle clusters (overlapping
   // partial meshes or separated islands across an occluder), first attempt
-  // C4-invariant joint-homography multi-window union with (sheet_col, sheet_row)
-  // cell deduplication inside scoreCells() so shared cells are counted once.
+  // C4-invariant joint-homography multi-window union with (sheet_col,
+  // sheet_row) cell deduplication inside scoreCells() so shared cells are
+  // counted once.
   if (layout.sheet && count >= 2) {
     struct IslandXform {
       int idx, rx0, ry0, ux, uy, vx, vy;
@@ -1121,7 +1221,8 @@ static Hit linkMesh(Image im, Layout layout, const Vertex *v, int n,
       cluster[cn++] = {base_i, 0, 0, 1, 0, 0, 1};
       H cur_h = gb.h;
 
-      int vx_u[225], vy_u[225], vid_u[225];
+      auto vx_u = region<int, 675, 98304, 101376>(layout.scratch);
+      auto vy_u = vx_u + 225, vid_u = vy_u + 225;
       int mv = min(225, gb.n);
       for (int i = 0; i < mv; ++i) {
         vid_u[i] = gb.ids[i];
@@ -1173,7 +1274,8 @@ static Hit linkMesh(Image im, Layout layout, const Vertex *v, int n,
               continue;
             if (abs(c00.x - rx0) > 1.15 || abs(c00.y - ry0) > 1.15)
               continue;
-            int min_x = vx_u[0], max_x = vx_u[0], min_y = vy_u[0], max_y = vy_u[0];
+            int min_x = vx_u[0], max_x = vx_u[0], min_y = vy_u[0],
+                max_y = vy_u[0];
             for (int i = 1; i < mv; ++i) {
               min_x = min(min_x, vx_u[i]);
               max_x = max(max_x, vx_u[i]);
@@ -1246,9 +1348,12 @@ static Hit linkMesh(Image im, Layout layout, const Vertex *v, int n,
       }
 
       if (cn >= 2) {
-        CellRead merged[256];
+        auto merged = region<CellRead, 256, 0, 49152>(layout.scratch);
         int mn = 0;
-        bool seen_cell[41][41]{}; // [-20..20]^2 fast pre-dedup around gb origin
+        auto seen_cell = region<bool[41], 41, 101376, 105472>(layout.scratch);
+        memset(seen_cell, 0,
+               41 * 41 *
+                   sizeof(bool)); // [-20..20]^2 fast pre-dedup around gb origin
         for (int ci = 0; ci < cn; ++ci) {
           const auto &xf = cluster[ci];
           const auto &gk = keep[xf.idx];
@@ -1258,8 +1363,10 @@ static Hit linkMesh(Image im, Layout layout, const Vertex *v, int n,
               ky1 = *max_element(gk.y, gk.y + gk.n);
           for (int y = ky0 - 1; y <= ky1 && mn < 256; ++y) {
             for (int x = kx0 - 1; x <= kx1 && mn < 256; ++x) {
-              const int bx = int(floor(xf.rx0 + xf.ux * (x + 0.5) + xf.vx * (y + 0.5)));
-              const int by = int(floor(xf.ry0 + xf.uy * (x + 0.5) + xf.vy * (y + 0.5)));
+              const int bx =
+                  int(floor(xf.rx0 + xf.ux * (x + 0.5) + xf.vx * (y + 0.5)));
+              const int by =
+                  int(floor(xf.ry0 + xf.uy * (x + 0.5) + xf.vy * (y + 0.5)));
               if (unsigned(bx + 20) < 41u && unsigned(by + 20) < 41u) {
                 if (seen_cell[by + 20][bx + 20])
                   continue;
@@ -1298,7 +1405,7 @@ static Hit linkMesh(Image im, Layout layout, const Vertex *v, int n,
   return {};
 }
 Hit mesh(Image im, Layout l, const caracal_detection_t *known, int count) {
-  Vertex v[384];
+  auto v = region<Vertex, 384, 81920, 98304>(l.scratch);
   // Suppress the support of completed prints before linking another
   // sheet. Use the observed quadrilateral, never an expected position.
   auto remaining = [&](int n) {
@@ -1321,35 +1428,31 @@ Hit mesh(Image im, Layout l, const caracal_detection_t *known, int count) {
     }
     return n;
   };
-  auto hit = linkMesh(im, l, v, remaining(fine(im, v)));
+  auto hit = linkMesh(im, l, v, remaining(fine(im, v, l.scratch)));
   if (hit.id >= 0)
     return hit;
-  hit = linkMesh(im, l, v, remaining(vertices(im, v)));
-  if (known && hit.id < 0) {
+  hit = linkMesh(im, l, v, remaining(vertices(im, v, l.scratch)));
+  if ((known || l.sheet) && hit.id < 0) {
     // Multiple sharply sampled sheets can fill the bounded candidate
     // list with weak, off-grid crossings in the first few raster rows.
     // Give discontinuous crossings a separate pass over the full image.
-    hit = linkMesh(im, l, v, remaining(fine(im, v, true)));
+    hit = linkMesh(im, l, v, remaining(fine(im, v, l.scratch, true)));
+  }
+  if (l.sheet && hit.id < 0 && !(l.flags & CARACAL_FLAG_FAST)) {
+    hit = linkMesh(im, l, v, remaining(fine(im, v, l.scratch)), true);
+    // Elongated harmonics of a small square patch can mimic a new ID.
+    if (hit.count < 16)
+      return {};
   }
   return hit;
 }
 } // namespace caracal
 
 namespace caracal {
-int latticeBases(Image im, H *bases) {
-  Vertex v[384];
-  int n = 0, m = 0;
-  auto l = layout(CARACAL_ARRAY16, 0);
-  linkMesh(im, l, v, vertices(im, v), bases, &n);
-  linkMesh(im, l, v, fine(im, v), bases + n, &m);
-  return n + m;
-}
-Hit scoreWindow(Image im, H h, uint32_t flags) {
-  Layout l = layout(CARACAL_GRID, 0);
+Hit scoreWindow(Image im, H h, uint8_t *scratch, uint32_t flags) {
+  auto l = layout(CARACAL_GRID, 0);
+  l.scratch = scratch;
   l.flags = flags;
   return local(im, l, h, 1, 3, 1, 3);
-}
-Hit scoreWindow(Image im, H h) {
-  return scoreWindow(im, h, 0u);
 }
 } // namespace caracal

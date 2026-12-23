@@ -45,10 +45,12 @@ struct Pattern {
     for (int j = 0; j < n + 4; j++)
       for (int i = 0; i < n + 4; i++) {
         int a = min({i, j, n + 3 - i, n + 3 - j});
-        ink[j][i] = a == 0   ? 1
-                    : a == 1 ? 0
-                    : l.grid ? micro(id, i - 2, j - 2)
-                             : ((sign(word(id), i - 2 + (j - 2) * 8) > 0) ^ inv_payload);
+        ink[j][i] =
+            a == 0   ? 1
+            : a == 1 ? 0
+            : l.grid
+                ? micro(id, i - 2, j - 2)
+                : ((sign(word(id), i - 2 + (j - 2) * 8) > 0) ^ inv_payload);
       }
   }
   struct Axis {
@@ -137,14 +139,14 @@ double fit(Image im, const Pattern &t, Model &m, int rounds,
     }
     if (!(x0 > -1e6 && x1 < 1e6 && y0 > -1e6 && y1 < 1e6 && x1 > x0 && y1 > y0))
       return 1;
-    int skip = moving ? 2 : max(1, int(sqrt((x1 - x0) * (y1 - y0) / 20000)));
+    int skip = moving ? 2 : max(1, int(sqrt((x1 - x0) * (y1 - y0) / 8000)));
     Normal<13> eq;
     int n = 0;
     double loss = 0;
-    for (int y = max(0, int(y0) - 1); y <= min(im.h - 1, int(y1) + 1);
-         y += skip) {
-      for (int x = max(0, int(x0) - 1); x <= min(im.w - 1, int(x1) + 1);
-           x += skip) {
+    for (int y = max(0, int(y0) - 1) + (moving ? 0 : (iter / skip) % skip);
+         y <= min(im.h - 1, int(y1) + 1); y += skip) {
+      for (int x = max(0, int(x0) - 1) + (moving ? 0 : iter % skip);
+           x <= min(im.w - 1, int(x1) + 1); x += skip) {
         P p = inv(x, y);
         double r = max(abs(p.x), abs(p.y));
         if (!(r < t.edge + .42))
@@ -253,7 +255,7 @@ struct Rigid {
     a = a.unit();
     b = a.cross(b).cross(a).unit();
   }
-  double optimize(const caracal_config_t &c, H h) {
+  double optimize(const ReaderConfig &c, H h) {
     double cost = 0;
     for (int iter = 0; iter < 18; iter++) {
       Normal<6> eq;
@@ -334,10 +336,110 @@ bool verifySmall(Image im, Layout l, Hit &hit) {
   hit.h = m.h;
   return true;
 }
+// ARRAY16 has no outer guard. Each interior intersection has two
+// opposite-polarity edges. Fit all visible intersections to a common H.
+static void refineSheet(Image im, Hit &hit) {
+  H h = hit.h;
+  if (abs(h.g) + abs(h.h) < 1e-7)
+    return;
+  // A short projective seed can drift by several pips at the far edge.
+  // Match decoded 2x2 cells before fitting the continuous saddle centers.
+  for (int iter = 0; iter < 3; iter++) {
+    Normal<8> eq;
+    int count = 0;
+    for (int y = -7; y <= 7; y += 2)
+      for (int x = -7; x <= 7; x += 2) {
+        P p = h(x, y), a = h(x + .125, y) - p, b = h(x, y + .125) - p;
+        if (!(a.sq() > .6 && b.sq() > .6 && a.sq() < 900 && b.sq() < 900))
+          continue;
+        P offsets[64];
+        int signs[64];
+        for (int i = 0; i < 64; i++) {
+          int j = i % 8, k = i / 8;
+          offsets[i] = h(x + (j - 3.5) * .25, y + (k - 3.5) * .25);
+          signs[i] =
+              micro(hit.id, (x + 7) * 4 + j, (y + 7) * 4 + k, true) ? 1 : -1;
+        }
+        double best = 0;
+        P goal{};
+        int radius = iter == 0 ? 4 : 2;
+        for (int i = -radius; i <= radius; i++)
+          for (int j = -radius; j <= radius; j++) {
+            P shift = a * i + b * j;
+            double score = 0;
+            for (int k = 0; k < 64; k++) {
+              double v = im(offsets[k] + shift);
+              if (v < 0) {
+                score = 0;
+                break;
+              }
+              score += signs[k] * (v - 124);
+            }
+            score -= 60 * (i * i + j * j);
+            if (score > best) {
+              best = score;
+              goal = p + shift;
+            }
+          }
+        if (best > 3500) {
+          fitPoint(eq, x, y, goal, best / 5000);
+          count++;
+        }
+      }
+    H next;
+    if (count < 12 || !fitH(eq, next) || abs(next.g) + abs(next.h) > .09)
+      break;
+    h = next;
+  }
+  for (int step = 0; step < 5; step++) {
+    Normal<8> eq;
+    int n = 0;
+    for (int y = -7; y <= 7; y++)
+      for (int x = -7; x <= 7; x++) {
+        P p = h(x, y), a = h(x + .12, y) - p, b = h(x, y + .12) - p;
+        if (!(a.sq() > 1 && b.sq() > 1 && a.sq() < 900 && b.sq() < 900))
+          continue;
+        auto locate = [&](P u, P v, double &offset) {
+          double prev = 0, sum = 0, mean = 0;
+          for (int i = -4; i <= 4; i++) {
+            auto t = p + u * (i * .25);
+            double l = im(t - v), r = im(t + v);
+            if (l < 0 || r < 0)
+              return false;
+            double z = r - l;
+            if (i != -4) {
+              double w = max(0., z - prev);
+              sum += w;
+              mean += w * (i - .5) * .25;
+            }
+            prev = z;
+          }
+          if (sum < 140)
+            return false;
+          offset = mean / sum;
+          return true;
+        };
+        double dx, dy;
+        if (locate(a, b, dx) && locate(b, a, dy)) {
+          fitPoint(eq, x, y, p + a * dx + b * dy);
+          n++;
+        }
+      }
+    H next;
+    if (n < 12 || !fitH(eq, next) || abs(next.g) + abs(next.h) > .09)
+      break;
+    h = next;
+  }
+  hit.h = h;
+}
 void refine(Image im, Layout l, Hit &hit) {
   H h = hit.h;
   double pitch = max((h(1, 0) - h()).len(), (h(0, 1) - h()).len());
-  if (l.sheet || hit.count || pitch < 1.15 || pitch > 80)
+  if (l.sheet) {
+    refineSheet(im, hit);
+    return;
+  }
+  if (hit.count || pitch < 1.15 || pitch > 80)
     return;
   Pattern t(l, hit.id, hit.payload_inverted_only);
   Model m{h, measure(im, l, h)};
@@ -368,7 +470,7 @@ void refine(Image im, Layout l, Hit &hit) {
   if (loss < .235)
     hit.h = m.h;
 }
-void pose(const caracal_config_t &c, Layout l, const Hit &hit,
+void pose(const ReaderConfig &c, Layout l, const Hit &hit,
           caracal_detection_t &out) {
   out = {};
   out.id = hit.id;
@@ -382,7 +484,7 @@ void pose(const caracal_config_t &c, Layout l, const Hit &hit,
   auto corners = hit.h.corners(l.width * .5);
   for (int i = 0; i < 4; i++)
     out.corners[2 * i] = corners[i].x, out.corners[2 * i + 1] = corners[i].y;
-  if (!(c.fx > 0 && c.fy > 0 && c.side_m > 0))
+  if (!c.pose || !(c.fx > 0 && c.fy > 0 && c.side_m > 0))
     return;
   double radius = l.cells() * .5;
   H pose_h = hit.mirrored ? hit.h.flipX() : hit.h;

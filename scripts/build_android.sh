@@ -71,7 +71,7 @@ for abi in "${ABIS[@]}"; do
         -DANDROID_PLATFORM="android-${ANDROID_API}" \
         -DCMAKE_BUILD_TYPE=Release \
         -DBUILD_SHARED_LIBS=ON \
-        -DCARACAL_ANDROID_16K_PAGES=ON \
+        -DCARACAL_BUILD_TOOLS=OFF \
         -DCARACAL_BUILD_TESTS=OFF \
         -DCARACAL_WERROR=ON
     cmake --build "${bdir}" -j "${JOBS}"
@@ -79,4 +79,4 @@ for abi in "${ABIS[@]}"; do
     CARACAL_LLVM_BIN="${LLVM_PREBUILT_BIN}" python3 -B "${REPO_ROOT}/tests/audit_caracal.py" "${bdir}/libcaracal.so"
 done
 
-echo "PASS: All Android ABIs (${ABIS[*]}) built and verified (16 KiB PT_LOAD + CARACAL_0.1 ISA/ABI clean)."
+echo "PASS: All Android ABIs (${ABIS[*]}) built and verified (16 KiB PT_LOAD + CARACAL_1.0 ISA/ABI clean)."
