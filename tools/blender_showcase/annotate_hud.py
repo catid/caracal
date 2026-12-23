@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Real libcaracal Engineering HUD Annotator, Split-Screen Compositor,
+Real Caracal v1.0 (CARACAL_1.0) Engineering HUD Annotator, Split-Screen Compositor,
 Visual Code-Anatomy Explainer, and Video/GIF Encoder.
-Strictly runs on CPU (PIL + numpy + ffmpeg), 100% genuine libcaracal detections.
+Strictly runs on CPU (PIL + libcaracal + ffmpeg), 100% genuine libcaracal 1.0 detections.
 """
 
 import argparse
@@ -11,10 +11,14 @@ import json
 import math
 import os
 import subprocess
+import sys
+import time
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-ROOT = Path(os.environ.get("CARACAL_WORK_ROOT") or Path(__file__).resolve().parent)
+SCRIPT_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPT_DIR.parents[1]
+ROOT = Path(os.environ.get("CARACAL_WORK_ROOT") or SCRIPT_DIR)
 DETECT_BIN = Path(os.environ.get("CARACAL_DETECT_BIN") or (ROOT / "tools" / "detect_frame"))
 TEX_DIR = Path(os.environ.get("CARACAL_TEXTURES_DIR") or (ROOT / "textures"))
 
@@ -22,6 +26,28 @@ FONT_MONO_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"
 FONT_MONO = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
 FONT_SANS_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 FONT_SANS = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+
+_CARACAL_MOD = None
+
+
+def _load_caracal_v1():
+    global _CARACAL_MOD
+    if _CARACAL_MOD is not None:
+        return _CARACAL_MOD
+    if not os.environ.get("CARACAL_LIBRARY"):
+        for cand in (
+            REPO_ROOT / "build" / "libcaracal.so",
+            ROOT / "build" / "libcaracal.so",
+        ):
+            if cand.is_file():
+                os.environ["CARACAL_LIBRARY"] = str(cand)
+                break
+    py_bind = REPO_ROOT / "bindings" / "python"
+    if str(py_bind) not in sys.path:
+        sys.path.insert(0, str(py_bind))
+    import caracal as mod
+    _CARACAL_MOD = mod
+    return mod
 
 
 def get_font(path: str, size: int) -> ImageFont.FreeTypeFont:
@@ -38,7 +64,7 @@ def project_point(pt3, R, t, fx, fy, cx, cy):
     return (cx + fx * (X / Z), cy + fy * (Y / Z))
 
 
-def draw_arrow_2x(draw: ImageDraw.ImageDraw, p0, p1, color, width=10, head_len=34):
+def draw_arrow_2x(draw: ImageDraw.ImageDraw, p0, p1, color, width=18, head_len=52):
     x0, y0 = p0
     x1, y1 = p1
     dx, dy = x1 - x0, y1 - y0
@@ -47,11 +73,12 @@ def draw_arrow_2x(draw: ImageDraw.ImageDraw, p0, p1, color, width=10, head_len=3
         return
     ux, uy = dx / L, dy / L
     px, py = -uy, ux
-    hl = min(head_len, 0.44 * L)
-    hw = 0.58 * hl
-    # Stop shaft cleanly inside arrowhead base so thick shafts don't poke past the tip.
-    sx1, sy1 = x1 - ux * (hl * 0.65), y1 - uy * (hl * 0.65)
+    hl = min(head_len, 0.46 * L)
+    hw = 0.60 * hl
+    sx1, sy1 = x1 - ux * (hl * 0.62), y1 - uy * (hl * 0.62)
     draw.line([(x0, y0), (sx1, sy1)], fill=color, width=width)
+    r = width * 0.5
+    draw.ellipse([x0 - r, y0 - r, x0 + r, y0 + r], fill=color)
     poly = [
         (x1, y1),
         (x1 - ux * hl + px * hw, y1 - uy * hl + py * hw),
@@ -64,8 +91,7 @@ def draw_pose_axes_2x(
     draw: ImageDraw.ImageDraw, R, t, fx, fy, cx, cy, axis_m, scale=2,
     label_axes=True, font=None, bold_factor=1.0
 ):
-    # Clamp axis length to 28% of depth Z so close-up 0-corner shots keep arrowheads cleanly inside the frame!
-    eff_axis = min(axis_m, max(0.02, 0.28 * abs(t[2])))
+    eff_axis = min(axis_m, max(0.020, 0.21 * abs(t[2])))
     p_org = project_point((0.0, 0.0, 0.0), R, t, fx, fy, cx, cy)
     p_x = project_point((eff_axis, 0.0, 0.0), R, t, fx, fy, cx, cy)
     p_y = project_point((0.0, eff_axis, 0.0), R, t, fx, fy, cx, cy)
@@ -74,32 +100,34 @@ def draw_pose_axes_2x(
         return
     o2 = (p_org[0] * scale, p_org[1] * scale)
     axes = [
-        (p_x, (255, 52, 74, 255), "X"),
-        (p_y, (0, 255, 102, 255), "Y"),
-        (p_z, (0, 232, 255, 255), "Z"),
+        (p_x, (255, 64, 82, 255), "X"),
+        (p_y, (0, 255, 110, 255), "Y"),
+        (p_z, (0, 242, 255, 255), "Z"),
     ]
-    w_in = max(7, int(round(12 * bold_factor)))
-    w_out = w_in + max(8, int(round(10 * bold_factor)))
-    hl_in = max(20, int(round(36 * bold_factor)))
-    hl_out = hl_in + max(8, int(round(10 * bold_factor)))
+    # Heavy high-contrast shafts + 2px-GIF-equivalent dark outer halo
+    w_in = max(14, int(round(22 * bold_factor)))
+    w_out = w_in + max(18, int(round(22 * bold_factor)))
+    hl_in = max(32, int(round(52 * bold_factor)))
+    hl_out = hl_in + max(16, int(round(20 * bold_factor)))
+    blk = (6, 10, 16, 255)
     for pt, col, lbl in axes:
         p2 = (pt[0] * scale, pt[1] * scale)
-        draw_arrow_2x(draw, o2, p2, (8, 12, 18, 255), width=w_out, head_len=hl_out)
+        draw_arrow_2x(draw, o2, p2, blk, width=w_out, head_len=hl_out)
         draw_arrow_2x(draw, o2, p2, col, width=w_in, head_len=hl_in)
         if label_axes and font is not None:
             dx, dy = p2[0] - o2[0], p2[1] - o2[1]
             L = max(1.0, math.hypot(dx, dy))
-            lx = p2[0] + (dx / L) * (24 * bold_factor) - 12
-            ly = p2[1] + (dy / L) * (24 * bold_factor) - 15
-            for ox, oy in [(-3, 0), (3, 0), (0, -3), (0, 3), (-2, -2), (2, 2), (-2, 2), (2, -2)]:
-                draw.text((lx + ox, ly + oy), lbl, fill=(8, 12, 18, 255), font=font)
+            lx = p2[0] + (dx / L) * (30 * bold_factor) - 14
+            ly = p2[1] + (dy / L) * (30 * bold_factor) - 18
+            for ox, oy in [(-5, 0), (5, 0), (0, -5), (0, 5), (-4, -4), (4, 4), (-4, 4), (4, -4)]:
+                draw.text((lx + ox, ly + oy), lbl, fill=blk, font=font)
             draw.text((lx, ly), lbl, fill=col, font=font)
-    r = max(8, int(round(12 * bold_factor)))
+    r = max(14, int(round(18 * bold_factor)))
     draw.ellipse(
         [o2[0] - r, o2[1] - r, o2[0] + r, o2[1] + r],
         fill=(255, 255, 255, 255),
-        outline=(8, 12, 18, 255),
-        width=max(4, int(round(5 * bold_factor))),
+        outline=blk,
+        width=max(7, int(round(8 * bold_factor))),
     )
 
 
@@ -116,8 +144,8 @@ def _expand_quad(pts, pad_px):
 
 
 def _draw_thick_quad(vdraw, pts, col, w_inner, w_casing, max_coord):
-    blk = (8, 12, 18, 255)
-    # Pass 1: full black casing + round vertex caps so corners never notch
+    blk = (6, 10, 16, 255)
+    # Pass 1: solid dark outer halo + round vertex caps
     for i in range(4):
         p_a, p_b = pts[i], pts[(i + 1) % 4]
         if max(abs(p_a[0]), abs(p_a[1]), abs(p_b[0]), abs(p_b[1])) < max_coord:
@@ -126,7 +154,7 @@ def _draw_thick_quad(vdraw, pts, col, w_inner, w_casing, max_coord):
     for px, py in pts:
         if max(abs(px), abs(py)) < max_coord:
             vdraw.ellipse([px - rc, py - rc, px + rc, py + rc], fill=blk)
-    # Pass 2: vivid neon core + round corner joins
+    # Pass 2: vivid high-contrast core stroke + round corner joins
     for i in range(4):
         p_a, p_b = pts[i], pts[(i + 1) % 4]
         if max(abs(p_a[0]), abs(p_a[1]), abs(p_b[0]), abs(p_b[1])) < max_coord:
@@ -138,8 +166,8 @@ def _draw_thick_quad(vdraw, pts, col, w_inner, w_casing, max_coord):
 
 
 def _draw_corner_brackets(vdraw, pts, col, arm_frac, w_inner, w_casing, max_coord, max_arm=None):
-    """Draw 4 bold high-contrast corner reticle brackets aligned to quad edges."""
-    blk = (8, 12, 18, 255)
+    """Draw 4 ultra-bold high-contrast corner reticle brackets (5-6 px core + 2 px dark halo in GIF)."""
+    blk = (6, 10, 16, 255)
     segs = []
     for i in range(4):
         p = pts[i]
@@ -156,14 +184,12 @@ def _draw_corner_brackets(vdraw, pts, col, arm_frac, w_inner, w_casing, max_coor
                 arm = min(arm, max_arm)
             arms.append((p[0] + dx / L * arm, p[1] + dy / L * arm))
         segs.append((p, arms[0], arms[1]))
-    # Black casing first
     rc = w_casing * 0.5
     for p, a0, a1 in segs:
         vdraw.line([a0, p], fill=blk, width=w_casing)
         vdraw.line([p, a1], fill=blk, width=w_casing)
         for pt in (p, a0, a1):
             vdraw.ellipse([pt[0] - rc, pt[1] - rc, pt[0] + rc, pt[1] + rc], fill=blk)
-    # Vivid inner stroke on top
     ri = w_inner * 0.5
     for p, a0, a1 in segs:
         vdraw.line([a0, p], fill=col, width=w_inner)
@@ -172,76 +198,53 @@ def _draw_corner_brackets(vdraw, pts, col, arm_frac, w_inner, w_casing, max_coor
             vdraw.ellipse([pt[0] - ri, pt[1] - ri, pt[0] + ri, pt[1] + ri], fill=col)
 
 
-def _draw_scan_sweep(vdraw, pts, col, phase, w_core=10):
-    """Draw a clean, GIF-friendly animated optical scan line sweeping across a quad (zero blur)."""
-    # Smooth ping-pong sweep between 0.08 and 0.92 along the quad's top->bottom axis
+def _draw_edge_ticks(vdraw, pts, col, tick_len, w_inner, w_casing, max_coord):
+    """Draw 4 inward/outward midpoint cardinal lock ticks along the 4 edges of pts."""
+    blk = (6, 10, 16, 255)
+    cx = sum(p[0] for p in pts) * 0.25
+    cy = sum(p[1] for p in pts) * 0.25
+    ticks = []
+    for i in range(4):
+        pa, pb = pts[i], pts[(i + 1) % 4]
+        mx, my = (pa[0] + pb[0]) * 0.5, (pa[1] + pb[1]) * 0.5
+        if max(abs(mx), abs(my)) >= max_coord:
+            continue
+        dx, dy = cx - mx, cy - my
+        L = max(1e-6, math.hypot(dx, dy))
+        ux, uy = dx / L, dy / L
+        p0 = (mx - ux * (tick_len * 0.35), my - uy * (tick_len * 0.35))
+        p1 = (mx + ux * (tick_len * 0.65), my + uy * (tick_len * 0.65))
+        ticks.append((p0, p1))
+    rc = w_casing * 0.5
+    for p0, p1 in ticks:
+        vdraw.line([p0, p1], fill=blk, width=w_casing)
+        for pt in (p0, p1):
+            vdraw.ellipse([pt[0] - rc, pt[1] - rc, pt[0] + rc, pt[1] + rc], fill=blk)
+    ri = w_inner * 0.5
+    for p0, p1 in ticks:
+        vdraw.line([p0, p1], fill=col, width=w_inner)
+        for pt in (p0, p1):
+            vdraw.ellipse([pt[0] - ri, pt[1] - ri, pt[0] + ri, pt[1] + ri], fill=col)
+
+
+def _draw_scan_sweep(vdraw, pts, col, phase, w_core=28, w_casing=54):
+    """Draw a bold, high-contrast animated optical scan beam (4-5 px core + 2 px dark halo in GIF)."""
     u = 0.08 + 0.84 * (0.5 - 0.5 * math.cos(phase * math.tau))
     p_left = (pts[0][0] * (1.0 - u) + pts[3][0] * u, pts[0][1] * (1.0 - u) + pts[3][1] * u)
     p_right = (pts[1][0] * (1.0 - u) + pts[2][0] * u, pts[1][1] * (1.0 - u) + pts[2][1] * u)
     L = math.hypot(p_right[0] - p_left[0], p_right[1] - p_left[1])
-    if L < 16.0:
+    if L < 24.0:
         return
-    blk = (8, 12, 18, 255)
-    vdraw.line([p_left, p_right], fill=blk, width=w_core + 10)
+    blk = (6, 10, 16, 255)
+    vdraw.line([p_left, p_right], fill=blk, width=w_casing)
     vdraw.line([p_left, p_right], fill=col, width=w_core)
-    vdraw.line([p_left, p_right], fill=(255, 255, 255, 255), width=max(3, w_core // 3))
-    # Crisp end-cap ticks on left & right edges
-    r = w_core + 3
+    vdraw.line([p_left, p_right], fill=(255, 255, 255, 255), width=max(8, w_core // 3))
+    r_out = w_casing * 0.5 + 4
+    r_in = w_core * 0.5 + 3
     for pt in (p_left, p_right):
-        vdraw.ellipse([pt[0] - r, pt[1] - r, pt[0] + r, pt[1] + r], fill=col, outline=blk, width=4)
-
-
-def _find_best_4x4_window(R, t, fx, fy, cx, cy, side_m, W, H, mxy, mc):
-    """Locate the most central fully-visible 4x4-cell interior window from real libcaracal pose,
-    preferring windows cleanly clear of the top HUD cards."""
-    best = None
-    best_score = -1e18
-    margin = 30.0
-    hud_left_x, hud_left_y = W * 0.37, H * 0.21
-    hud_right_x, hud_right_y = W * 0.55, H * 0.095
-    cell = side_m / 11.0
-    for r0 in range(5):
-        for c0 in range(5):
-            u0 = (-4.0 + c0) * cell
-            u1 = (-4.0 + c0 + 4.0) * cell
-            v0 = (-4.0 + r0) * cell
-            v1 = (-4.0 + r0 + 4.0) * cell
-            q = [
-                project_point((u0, v0, 0.0), R, t, fx, fy, cx, cy),
-                project_point((u1, v0, 0.0), R, t, fx, fy, cx, cy),
-                project_point((u1, v1, 0.0), R, t, fx, fy, cx, cy),
-                project_point((u0, v1, 0.0), R, t, fx, fy, cx, cy),
-            ]
-            if any(p is None for p in q):
-                continue
-            in_view = all(margin <= p[0] <= W - margin and margin <= p[1] <= H - margin for p in q)
-            clear_hud = all(
-                not (p[0] < hud_left_x and p[1] < hud_left_y)
-                and not (p[0] > hud_right_x and p[1] < hud_right_y)
-                for p in q
-            )
-            qx = sum(p[0] for p in q) * 0.25
-            qy = sum(p[1] for p in q) * 0.25
-            dist_c = math.hypot(qx - W * 0.52, qy - H * 0.58)
-            xs = [p[0] for p in q]
-            ys = [p[1] for p in q]
-            xmin, xmax = min(xs), max(xs)
-            ymin, ymax = min(ys), max(ys)
-            inside = 0
-            for i in range(mc):
-                sx, sy = mxy[2 * i], mxy[2 * i + 1]
-                if xmin <= sx <= xmax and ymin <= sy <= ymax:
-                    inside += 1
-            score = (
-                (10000.0 if in_view else 0.0)
-                + (5000.0 if clear_hud else 0.0)
-                + inside * 120.0
-                - dist_c
-            )
-            if score > best_score:
-                best_score = score
-                best = (q, (u0, u1, v0, v1))
-    return best
+        vdraw.ellipse([pt[0] - r_out, pt[1] - r_out, pt[0] + r_out, pt[1] + r_out], fill=blk)
+        vdraw.ellipse([pt[0] - r_in, pt[1] - r_in, pt[0] + r_in, pt[1] + r_in], fill=col)
+        vdraw.ellipse([pt[0] - 6, pt[1] - 6, pt[0] + 6, pt[1] + 6], fill=(255, 255, 255, 255))
 
 
 def _point_in_convex_quad(px, py, quad):
@@ -260,95 +263,223 @@ def _point_in_convex_quad(px, py, quad):
     return True
 
 
+def _select_m3_visual_lattice(extracted_pts, side_m, W, H, pitch66_px, vis_c):
+    """Build a crisp, uncluttered display sub-grid + active interior lock window purely from
+    genuine libcaracal caracal_extract_points measurements on the 66x66 M3 lattice."""
+    # Map each real interior point (exclude the 4 outer guard corners at +-5/11) to its integer (gx, gy) in 1..65
+    grid_map = {}
+    for ox, oy, ix, iy in extracted_pts:
+        u = ox / side_m + 0.5
+        v = oy / side_m + 0.5
+        gx = int(round(u * 66.0))
+        gy = int(round(v * 66.0))
+        if 1 <= gx <= 65 and 1 <= gy <= 65:
+            if abs(u * 66.0 - gx) < 0.08 and abs(v * 66.0 - gy) < 0.08:
+                grid_map[(gx, gy)] = (ix, iy)
+
+    if len(grid_map) < 9:
+        return [], [], None
+
+    # Keep displayed M3 sub-lattice clean and uncluttered (~110-220 px spacing in belly cam = ~32-65 px in GIF)
+    if pitch66_px < 48.0:
+        step = 6   # 10x10 macro-cell intersections
+    else:
+        step = 3   # 21x21 sub-lattice intersections
+
+    nodes = {
+        (gx, gy): xy
+        for (gx, gy), xy in grid_map.items()
+        if (gx % step == 0) and (gy % step == 0)
+    }
+    edges = []
+    for (gx, gy), p_a in nodes.items():
+        if (gx + step, gy) in nodes:
+            edges.append((p_a, nodes[(gx + step, gy)]))
+        if (gx, gy + step) in nodes:
+            edges.append((p_a, nodes[(gx, gy + step)]))
+
+    # When outer corners clip off-screen (vis_c == 0), locate a real 4-corner measured interior M3 window
+    # cleanly visible inside the frame and clear of the top HUD cards.
+    win_quad = None
+    if vis_c == 0:
+        span_cells = 3 * step  # 18 fine M3 cells (3x3 macro-cells, ~630 px square at 0.18 m)
+        margin = 54.0
+        hud_left_x, hud_left_y = W * 0.48, H * 0.25
+        hud_right_x, hud_right_y = W * 0.48, H * 0.12
+        best_score = -1e18
+        for (gx, gy), p00 in nodes.items():
+            p10 = nodes.get((gx + span_cells, gy))
+            p11 = nodes.get((gx + span_cells, gy + span_cells))
+            p01 = nodes.get((gx, gy + span_cells))
+            if not (p10 and p11 and p01):
+                continue
+            q = [p00, p10, p11, p01]
+            if not all(margin <= p[0] <= W - margin and margin <= p[1] <= H - margin for p in q):
+                continue
+            clear_hud = all(
+                not (p[0] < hud_left_x and p[1] < hud_left_y)
+                and not (p[0] > hud_right_x and p[1] < hud_right_y)
+                for p in q
+            )
+            qx = sum(p[0] for p in q) * 0.25
+            qy = sum(p[1] for p in q) * 0.25
+            dist_c = math.hypot(qx - W * 0.52, qy - H * 0.60)
+            score = (8000.0 if clear_hud else 0.0) - dist_c
+            if score > best_score:
+                best_score = score
+                win_quad = q
+
+    return list(nodes.values()), edges, win_quad
+
+
 def classify_mode(meta: dict, override: str = ""):
     if override:
-        return override, (56, 210, 255)
+        return override, (0, 245, 255)
     cnt = meta["detection_count"]
     if cnt == 0:
         return "SEARCHING / NO LOCK", (255, 110, 95)
 
-    bp = meta.get("board_pose", {})
-    if bp.get("valid"):
-        prim = bp.get("primary_hits", 0)
-        perim = bp.get("perimeter_hits", 0)
-        saddles = bp.get("total_saddles", 0)
-        dets = meta["detections"]
-        if cnt >= 8 and prim == 0 and saddles >= 150:
-            return f"MULTI-TILE FISHEYE LOCK ({saddles} SADDLES)", (57, 255, 136)
-        if prim > 0 and perim == 0:
-            vis_c = dets[0].get("visible_outer_corners", 4)
-            if vis_c == 0:
-                return "ZERO-CORNER 4x4 WINDOW LOCK", (255, 196, 45)
-            if saddles == 0:
-                return "FAR COARSE 8x8 PAD LOCK", (56, 210, 255)
-            return f"PRIMARY 300mm GRID LOCK ({saddles} SADDLES)", (57, 255, 136)
-        if prim > 0 and perim > 0:
-            return f"DISJOINT MULTI-TILE LOCK (1+{perim} TILES)", (57, 255, 136)
-        return f"PERIMETER 50mm MICRO-TILE LOCK ({perim} TILES)", (255, 206, 64)
-
     d0 = meta["detections"][0]
     fam = d0["family"]
-    if d0.get("dpm"):
-        dpm = d0["dpm"]
-        if dpm.get("inverted"):
-            return "D4x{+-1} CONTRAST-INVERTED DPM LOCK", (255, 188, 56)
-        if dpm.get("mirrored"):
-            return "D4x{+-1} MIRRORED DPM LOCK", (255, 188, 56)
-        return "D4x{+-1} METALLIC DPM LOCK", (255, 188, 56)
-
-    if meta.get("erasure_punctured_cells", 0) > 0:
-        pcells = meta["erasure_punctured_cells"]
-        return f"KNOWN-ERASURE LOGO LOCK ({pcells}-CELL PUNCTURE)", (185, 135, 255)
-
     vis_c = d0.get("visible_outer_corners", 4)
+    tier = d0.get("tier", 1)
+    pts_cnt = d0.get("extracted_points_count", d0.get("mesh_count", 0))
+
+    if fam in ("CARACAL_M3", "CARACAL_M1"):
+        tag = "M3" if fam == "CARACAL_M3" else "M1"
+        if vis_c == 0:
+            return f"{tag} ZERO-CORNER LATTICE ({pts_cnt} PTS)", (255, 224, 0)
+        if pts_cnt >= 100:
+            return f"{tag} 66x66 LATTICE LOCK ({pts_cnt} PTS)", (0, 255, 102)
+        if tier >= 3:
+            return f"{tag} 2D-FFT + FWHT LOCK", (0, 255, 102)
+        return f"{tag} COARSE 8x8 WALSH LOCK", (0, 245, 255)
+
     saddles = d0.get("mesh_count", 0)
     if vis_c == 0 and saddles > 0:
-        return f"ZERO-CORNER 4x4 WINDOW ({saddles} SADDLES)", (255, 212, 0)
+        return f"ZERO-CORNER 4x4 WINDOW ({saddles} SADDLES)", (255, 224, 0)
     if fam == "CARACAL_ARRAY16":
         return f"ARRAY16 {saddles}-SADDLE LOCK", (0, 255, 140)
-    if fam == "CARACAL_GRID":
-        if saddles > 0:
-            return f"GRID {saddles}-SADDLE MESH LOCK", (0, 255, 102)
-        return "FAR COARSE 8x8 LOCK", (0, 240, 255)
-    return "FAR COARSE 8x8 LOCK", (0, 240, 255)
+    if fam == "CARACAL_GRID" and saddles > 0:
+        return f"GRID {saddles}-SADDLE MESH LOCK", (0, 255, 102)
+    return "FAR COARSE 8x8 LOCK", (0, 245, 255)
 
 
-def run_detector_cli(
+# Exact 256-entry IEC 61966-2-1 sRGB -> linear MONO8 machine-vision sensor LUT (matches api.cpp mc.gamma = 1.0)
+_SRGB_TO_MONO8 = bytes(
+    int(round(255.0 * ((i / 255.0) / 12.92 if (i / 255.0) <= 0.04045 else (((i / 255.0) + 0.055) / 1.055) ** 2.4)))
+    for i in range(256)
+)
+
+
+def run_detector_v1(
     image_path: str,
-    profile: str = "auto",
+    profile: str = "m3",
     fx: float = 600.0,
     fy: float = 600.0,
     cx: float = -1.0,
     cy: float = -1.0,
-    side_m: float = 0.30,
+    side_m: float = 0.42,
     multiple: int = 0,
     erasure_mask: str = "0",
-    board_json: str = "",
 ) -> dict:
-    cmd = [
-        str(DETECT_BIN),
-        "--image", str(image_path),
-        "--profile", profile,
-        "--fx", str(fx),
-        "--fy", str(fy),
-        "--side-m", str(side_m),
-        "--multiple", str(multiple),
-        "--erasure-mask", str(erasure_mask),
-    ]
-    if cx >= 0:
-        cmd += ["--cx", str(cx)]
-    if cy >= 0:
-        cmd += ["--cy", str(cy)]
-    if board_json:
-        cmd += ["--board-json", str(board_json)]
-    res = subprocess.run(cmd, capture_output=True, text=True, check=True)
-    return json.loads(res.stdout)
+    """Run real compiled libcaracal 1.0 (CARACAL_1.0) detector + subpixel point extractor + multi-point pose."""
+    caracal = _load_caracal_v1()
+    prof_map = {
+        "far": (caracal.FAR, "CARACAL_FAR"),
+        "grid": (caracal.GRID, "CARACAL_GRID"),
+        "array16": (caracal.ARRAY16, "CARACAL_ARRAY16"),
+        "m1": (caracal.M1, "CARACAL_M1"),
+        "m3": (caracal.M3, "CARACAL_M3"),
+        "auto": (caracal.M3, "CARACAL_M3"),
+    }
+    if profile not in prof_map:
+        raise ValueError(f"Unsupported CARACAL_1.0 profile: {profile}")
+    prof_id, fam_name = prof_map[profile]
+
+    im_srgb = Image.open(image_path).convert("L")
+    # Convert rendered sRGB display PNG back to physical linear MONO8 radiance (api.cpp mc.gamma = 1.0)
+    im_gray = im_srgb.point(_SRGB_TO_MONO8)
+    W, H = im_gray.size
+    eff_cx = cx if cx >= 0.0 else (W - 1) * 0.5
+    eff_cy = cy if cy >= 0.0 else (H - 1) * 0.5
+
+    det = caracal.Detector(W, H, profile=prof_id)
+    det.config.side_m = side_m
+    det.config.erasure_mask = int(erasure_mask, 0)
+    det.config.detect_flags = caracal.POSE | caracal.REFINE | (caracal.MULTIPLE if multiple else 0)
+    det.config.camera.fx = fx
+    det.config.camera.fy = fy
+    det.config.camera.cx = eff_cx
+    det.config.camera.cy = eff_cy
+
+    buf = bytearray(im_gray.tobytes())
+    t0 = time.perf_counter()
+    raw_hits = det.detect(buf, capacity=(16 if multiple else 1))
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    geo = caracal.Geometry(capacity=1)
+
+    detections = []
+    for h in raw_hits:
+        corners = [float(h.corners[k]) for k in range(8)]
+        vis_c = sum(
+            1 for i in range(4)
+            if 0.0 <= corners[2 * i] < W and 0.0 <= corners[2 * i + 1] < H
+        )
+        pts = det.points(buf, h)
+        pts_list = [(float(p.obj_x), float(p.obj_y), float(p.img_x), float(p.img_y)) for p in pts]
+
+        pose_valid = bool(h.pose_valid)
+        rot = [float(h.rotation[k]) for k in range(9)]
+        trans = [float(h.translation[k]) for k in range(3)]
+        rms_px = float(h.reproj_err_px)
+
+        # When >= 8 interior lattice points are measured (e.g. M3 66x66 close-range & zero-corner frames),
+        # refine 6-DoF pose across the full measured subpixel lattice via real caracal_estimate_pose!
+        if len(pts) >= 8:
+            p_multi = geo.estimate_pose(det.config.camera, pts)
+            pose_valid = True
+            rot = [float(p_multi.pose.rotation[k]) for k in range(9)]
+            trans = [float(p_multi.pose.translation[k]) for k in range(3)]
+            rms_px = float(p_multi.reproj_err_px)
+
+        mcount = int(h.mesh_count)
+        mxy = [float(h.mesh_xy[k]) for k in range(2 * mcount)]
+
+        detections.append({
+            "id": int(h.id),
+            "family": fam_name,
+            "tier": int(h.tier),
+            "pose_valid": pose_valid,
+            "mirrored": int(h.mirrored),
+            "inverted": int(h.inverted),
+            "visible_outer_corners": vis_c,
+            "mesh_count": mcount,
+            "mesh_xy": mxy,
+            "extracted_points_count": len(pts_list),
+            "extracted_points": pts_list,
+            "corners": corners,
+            "rotation": rot,
+            "translation": trans,
+            "altitude_m": abs(trans[2]) if pose_valid else 0.0,
+            "reproj_err_px": rms_px,
+            "confidence": float(h.confidence),
+            "vtc_bits": float(h.vtc_bits),
+            "margin": float(h.margin),
+        })
+
+    return {
+        "camera": {"fx": fx, "fy": fy, "cx": eff_cx, "cy": eff_cy, "width": W, "height": H},
+        "elapsed_ms": round(elapsed_ms, 3),
+        "detection_count": len(detections),
+        "detections": detections,
+    }
 
 
 def render_hud_image(
     base_im: Image.Image,
     meta: dict,
-    side_m: float = 0.30,
+    side_m: float = 0.42,
     title: str = "",
     mode_override: str = "",
     frame_idx: int = 0,
@@ -356,334 +487,272 @@ def render_hud_image(
     base = base_im.convert("RGBA")
     W, H = base.size
     S = 2
-    ui_scale = max(1.0, min(1.55, W / 860.0))
+    ui_scale = max(1.0, min(1.58, W / 840.0))
 
-    # Crisp 2x supersampled high-contrast vector overlay (ZERO Gaussian blur halos -> tiny GIF palette!)
-    # Strict z-order:
-    #   Pass A: Saddle lattice mesh + Active lock frames/reticles/4x4 window + scan sweep + bold saddle targets
-    #   Pass B: Heavy 3D Pose Axes (black casing + vivid RGB arrows)
-    #   Pass C: Bold Opaque Floating Lock / ID Banners (never crossed by lines!)
+    # 2x supersampled vector overlay (ZERO Gaussian blur halos -> razor-sharp GIF palette!)
+    # Note: 1 px in final 800x450 GIF = ~6.72 px in vec2x, so w_inner=32..40 & w_casing=58..70
+    # renders as an unmistakable 4.8-6.0 px vivid core stroke + 2.0-2.2 px dark outer halo in the GIF!
     vec2x = Image.new("RGBA", (W * S, H * S), (0, 0, 0, 0))
     vdraw = ImageDraw.Draw(vec2x)
 
     cam = meta["camera"]
     fx, fy, cx, cy = cam["fx"], cam["fy"], cam["cx"], cam["cy"]
 
-    # Subtle crisp optical center crosshair
-    rcx, rcy = cx * S, cy * S
-    rgap, rlen = int(16 * S * ui_scale), int(34 * S * ui_scale)
-    rcol = (195, 232, 255, 95)
-    vdraw.line([(rcx - rlen, rcy), (rcx - rgap, rcy)], fill=rcol, width=4)
-    vdraw.line([(rcx + rgap, rcy), (rcx + rlen, rcy)], fill=rcol, width=4)
-    vdraw.line([(rcx, rcy - rlen), (rcx, rcy - rgap)], fill=rcol, width=4)
-    vdraw.line([(rcx, rcy + rgap), (rcx, rcy + rlen)], fill=rcol, width=4)
+    f_tag = get_font(FONT_MONO_BOLD, int(21 * S * ui_scale))
+    f_axis = get_font(FONT_MONO_BOLD, int(20 * S * ui_scale))
 
-    f_tag = get_font(FONT_MONO_BOLD, int(19 * S * ui_scale))
-    f_axis = get_font(FONT_MONO_BOLD, int(18 * S * ui_scale))
-
-    many_tiles = len(meta["detections"]) > 10
-    bp = meta.get("board_pose", {})
     pill_queue = []
     scan_phase = (frame_idx % 24) / 24.0
-    total_saddles = sum(d.get("mesh_count", 0) for d in meta["detections"])
-    blk = (8, 12, 18, 255)
+    blk = (6, 10, 16, 255)
     neon_lime = (0, 255, 102, 255)
-    neon_cyan = (0, 240, 255, 255)
-    neon_gold = (255, 212, 0, 255)
+    neon_cyan = (0, 245, 255, 255)
+    neon_gold = (255, 224, 0, 255)
 
-    # Pass A: High-contrast lock frames, far-range target reticle, lattice mesh, zero-corner 4x4 window, saddle rings
-    max_coord = 12000 * S
-    for idx, d in enumerate(meta["detections"]):
+    max_coord = 14000 * S
+    for d in meta["detections"]:
         c = d["corners"]
         pts1 = [(c[2 * i], c[2 * i + 1]) for i in range(4)]
         pts2 = [(p[0] * S, p[1] * S) for p in pts1]
-        role = d.get("tile_role", "")
-        is_primary = "primary" in role or (not role and idx == 0)
         vis_c = d.get("visible_outer_corners", 4)
-        mc = d.get("mesh_count", 0)
-        mxy = d.get("mesh_xy", [])
-        tside = d.get("tile_side_m") or side_m
+        tier = d.get("tier", 1)
+        ext_pts = d.get("extracted_points", [])
+        pts_cnt = d.get("extracted_points_count", len(ext_pts))
         tz = d["translation"][2] if d.get("pose_valid") else 1.0
         tag_span_1x = 0.25 * sum(
             math.hypot(pts1[(i + 1) % 4][0] - pts1[i][0], pts1[(i + 1) % 4][1] - pts1[i][1])
             for i in range(4)
         )
-        pitch_1x = (tside / 11.0) * fx / max(0.05, abs(tz))
+        pitch66_1x = (side_m / 66.0) * fx / max(0.05, abs(tz))
 
-        if d.get("dpm"):
+        if vis_c == 0:
             qcol = neon_gold
-        elif meta.get("erasure_punctured_cells", 0) > 0:
-            qcol = (206, 145, 255, 255)
-        elif vis_c == 0 and mc > 0:
-            qcol = neon_gold
-        elif mc > 0:
+        elif tier >= 3 or pts_cnt >= 100:
             qcol = neon_lime
         else:
             qcol = neon_cyan
 
-        # 1. Zero-corner active 4x4 interior window highlight (signature close-up lock!)
-        win_quad_1x = None
-        if vis_c == 0 and mc > 0 and d.get("pose_valid") and d["family"] == "CARACAL_GRID":
-            found = _find_best_4x4_window(
-                d["rotation"], d["translation"], fx, fy, cx, cy, tside, W, H, mxy, mc
-            )
-            if found is not None:
-                win_quad_1x, _ = found
+        # 1. Real measured M3 66x66 interior lattice sub-grid + close-up active lock window
+        lat_nodes_1x, lat_edges_1x, win_quad_1x = _select_m3_visual_lattice(
+            ext_pts, side_m, W, H, pitch66_1x, vis_c
+        )
 
-        # 2. Interior X-saddle lattice mesh connecting genuine neighboring detected saddles
-        if mc >= 4:
-            pts_m = [(mxy[2 * i], mxy[2 * i + 1]) for i in range(mc)]
-            d_lo, d_hi = 0.78 * pitch_1x, 1.22 * pitch_1x
-            lw_in = max(6, min(14, int(round(pitch_1x * 0.095 * S))))
-            lw_blk = lw_in + 8
-            edges = []
-            for i in range(mc):
-                xi, yi = pts_m[i]
-                for j in range(i + 1, mc):
-                    xj, yj = pts_m[j]
-                    dist = math.hypot(xj - xi, yj - yi)
-                    if d_lo <= dist <= d_hi:
-                        in_win = (
-                            win_quad_1x is not None
-                            and _point_in_convex_quad(xi, yi, win_quad_1x)
-                            and _point_in_convex_quad(xj, yj, win_quad_1x)
-                        )
-                        edges.append(((xi * S, yi * S), (xj * S, yj * S), in_win))
-            for pa, pb, _ in edges:
-                vdraw.line([pa, pb], fill=blk, width=lw_blk)
-            for pa, pb, in_win in edges:
-                vdraw.line([pa, pb], fill=neon_gold if in_win else neon_lime, width=lw_in)
+        if lat_edges_1x:
+            lw_in = 14 if vis_c > 0 else 18
+            lw_blk = lw_in + 16
+            for pa, pb in lat_edges_1x:
+                pa2, pb2 = (pa[0] * S, pa[1] * S), (pb[0] * S, pb[1] * S)
+                vdraw.line([pa2, pb2], fill=blk, width=lw_blk)
+            for pa, pb in lat_edges_1x:
+                in_win = (
+                    win_quad_1x is not None
+                    and _point_in_convex_quad(pa[0], pa[1], win_quad_1x)
+                    and _point_in_convex_quad(pb[0], pb[1], win_quad_1x)
+                )
+                pa2, pb2 = (pa[0] * S, pa[1] * S), (pb[0] * S, pb[1] * S)
+                vdraw.line([pa2, pb2], fill=neon_gold if in_win else neon_lime, width=lw_in)
 
-        # 3. Outer lock quad + expanded target reticle (far range) OR active 4x4 window (zero-corner)
+        # 2. Heavy 4-6px-GIF-equivalent Lock Reticle + Target Quad + Corner Ticks + Scan Beam
         if vis_c > 0:
-            if tag_span_1x < 160.0 and is_primary and not many_tiles:
-                # Far range (15 m -> ~2.6 m): keep tight outward-offset quad so tiny tag stays crisp,
-                # PLUS draw a BOLD expanded target reticle + corner brackets + scanning beam around it!
-                tight2 = _expand_quad(pts2, pad_px=8 * S)
-                _draw_thick_quad(vdraw, tight2, qcol, w_inner=10, w_casing=18, max_coord=max_coord)
+            if tag_span_1x < 190.0:
+                # High altitude (15 m -> ~2.2 m): tight high-contrast target quad around real detected tag
+                # PLUS ultra-bold expanded lock reticle + cardinal ticks + thick animated scan sweep!
+                tight2 = _expand_quad(pts2, pad_px=14 * S)
+                _draw_thick_quad(vdraw, tight2, qcol, w_inner=28, w_casing=54, max_coord=max_coord)
 
                 tcx = sum(p[0] for p in pts2) * 0.25
                 tcy = sum(p[1] for p in pts2) * 0.25
-                rad2 = max(tag_span_1x * 0.85, 118.0) * S
+                rad2 = max(tag_span_1x * 0.96, 150.0) * S
                 ret2 = [
                     (tcx - rad2, tcy - rad2),
                     (tcx + rad2, tcy - rad2),
                     (tcx + rad2, tcy + rad2),
                     (tcx - rad2, tcy + rad2),
                 ]
-                _draw_corner_brackets(vdraw, ret2, qcol, arm_frac=0.34, w_inner=20, w_casing=34, max_coord=max_coord)
-                # Four inward-pointing target crosshair ticks at reticle midpoints
-                tick = 26 * S
-                for p_a, p_b in [
-                    ((tcx - rad2 - 6 * S, tcy), (tcx - rad2 + tick, tcy)),
-                    ((tcx + rad2 + 6 * S, tcy), (tcx + rad2 - tick, tcy)),
-                    ((tcx, tcy - rad2 - 6 * S), (tcx, tcy - rad2 + tick)),
-                    ((tcx, tcy + rad2 + 6 * S), (tcx, tcy + rad2 - tick)),
-                ]:
-                    vdraw.line([p_a, p_b], fill=blk, width=22)
-                    vdraw.line([p_a, p_b], fill=qcol, width=12)
-                _draw_scan_sweep(vdraw, ret2, qcol, scan_phase, w_core=8)
-                pill_queue.append((tcx - rad2, tcy - rad2 - 42 * S, f"LOCKED  ID #{d['id']}", qcol))
+                _draw_corner_brackets(vdraw, ret2, qcol, arm_frac=0.34, w_inner=40, w_casing=68, max_coord=max_coord)
+                _draw_edge_ticks(vdraw, ret2, qcol, tick_len=36 * S, w_inner=30, w_casing=56, max_coord=max_coord)
+                _draw_scan_sweep(vdraw, ret2, qcol, scan_phase, w_core=28, w_casing=54)
+                pill_queue.append((tcx - rad2, tcy - rad2 - 70 * S, f"LOCKED  M3 #{d['id']}", qcol))
             else:
-                # Mid & close range: bold outward-offset double-stroke lock frame + heavy corner brackets + scan sweep!
-                pad2 = (14 if is_primary else 6) * S
-                outer2 = _expand_quad(pts2, pad_px=pad2)
-                w_in = 16 if is_primary else (6 if many_tiles else 10)
-                w_cas = w_in + (14 if is_primary else 8)
-                _draw_thick_quad(vdraw, outer2, qcol, w_inner=w_in, w_casing=w_cas, max_coord=max_coord)
-                if is_primary and not many_tiles:
-                    br2 = _expand_quad(pts2, pad_px=34 * S)
-                    _draw_corner_brackets(
-                        vdraw, br2, qcol, arm_frac=0.25, w_inner=24, w_casing=38,
-                        max_coord=max_coord, max_arm=145 * S
-                    )
-                    _draw_scan_sweep(vdraw, pts2, qcol, scan_phase, w_core=10)
-                # Prominent corner anchor dots
+                # Mid & close approach: thick 5px-GIF target quad + heavy 6px-GIF corner brackets + edge ticks + scan beam!
+                outer2 = _expand_quad(pts2, pad_px=16 * S)
+                _draw_thick_quad(vdraw, outer2, qcol, w_inner=34, w_casing=62, max_coord=max_coord)
+                br2 = _expand_quad(pts2, pad_px=50 * S)
+                _draw_corner_brackets(
+                    vdraw, br2, qcol, arm_frac=0.26, w_inner=40, w_casing=68,
+                    max_coord=max_coord, max_arm=170 * S
+                )
+                _draw_edge_ticks(vdraw, outer2, qcol, tick_len=34 * S, w_inner=28, w_casing=54, max_coord=max_coord)
+                _draw_scan_sweep(vdraw, outer2, qcol, scan_phase, w_core=28, w_casing=54)
+
                 for i, (px, py) in enumerate(outer2):
                     if 0 <= px <= W * S and 0 <= py <= H * S:
-                        cr = 13 if is_primary else 7
                         ccol = neon_gold if i == 0 else qcol
-                        vdraw.ellipse([px - cr, py - cr, px + cr, py + cr], fill=ccol, outline=blk, width=5)
-                if (not many_tiles or is_primary) and tag_span_1x < 680.0:
+                        vdraw.ellipse([px - 26, py - 26, px + 26, py + 26], fill=blk)
+                        vdraw.ellipse([px - 16, py - 16, px + 16, py + 16], fill=ccol)
+                        vdraw.ellipse([px - 6, py - 6, px + 6, py + 6], fill=(255, 255, 255, 255))
+
+                if tag_span_1x < 820.0:
                     tx, ty = outer2[0]
-                    if 8 * S <= tx <= (W - 20) * S and 8 * S <= ty <= (H - 16) * S:
-                        lbl = f"ID #{d['id']}  {mc}-SADDLE LOCK" if mc >= 20 else f"LOCKED  ID #{d['id']}"
-                        pill_queue.append((tx, ty - 42 * S, lbl, qcol))
+                    lbl = f"M3 #{d['id']}  66x66 LATTICE" if pts_cnt >= 100 else (f"M3 #{d['id']}  2D-FFT LOCK" if tier >= 3 else f"LOCKED  M3 #{d['id']}")
+                    pill_queue.append((tx, ty - 68 * S, lbl, qcol))
         elif win_quad_1x is not None:
-            # Zero-corner 4x4 interior window lock: unmistakable bold amber-gold lock frame + scan sweep + edge alert!
+            # Zero-corner M3 66x66 local lattice touchdown lock: bold gold window reticle + scan beam!
             win2 = [(p[0] * S, p[1] * S) for p in win_quad_1x]
-            _draw_thick_quad(vdraw, win2, neon_gold, w_inner=20, w_casing=34, max_coord=max_coord)
-            br2 = _expand_quad(win2, pad_px=26 * S)
+            _draw_thick_quad(vdraw, win2, neon_gold, w_inner=36, w_casing=64, max_coord=max_coord)
+            br2 = _expand_quad(win2, pad_px=34 * S)
             _draw_corner_brackets(
-                vdraw, br2, neon_gold, arm_frac=0.26, w_inner=26, w_casing=42,
-                max_coord=max_coord, max_arm=130 * S
+                vdraw, br2, neon_gold, arm_frac=0.28, w_inner=42, w_casing=70,
+                max_coord=max_coord, max_arm=155 * S
             )
-            _draw_scan_sweep(vdraw, win2, neon_gold, scan_phase, w_core=12)
-            # Crisp amber border framing viewport perimeter to signal 0/4 outer corners mode
-            vdraw.rectangle([6, 6, W * S - 7, H * S - 7], outline=neon_gold, width=10)
-            # Anchor floating window lock banner cleanly above top-center of active 4x4 window (or bottom if near HUD)
+            _draw_edge_ticks(vdraw, win2, neon_gold, tick_len=34 * S, w_inner=28, w_casing=54, max_coord=max_coord)
+            _draw_scan_sweep(vdraw, win2, neon_gold, scan_phase, w_core=30, w_casing=56)
+            # Bold gold perimeter border signaling 0/4 outer corners in view
+            vdraw.rectangle([10, 10, W * S - 11, H * S - 11], outline=blk, width=28)
+            vdraw.rectangle([10, 10, W * S - 11, H * S - 11], outline=neon_gold, width=16)
+
             top_cx = 0.5 * (win2[0][0] + win2[1][0])
-            top_y = min(win2[0][1], win2[1][1]) - 54 * S
-            lbl = f"4x4 WINDOW LOCK  ID #{d['id']} (0/4 CORNERS)"
+            top_y = min(win2[0][1], win2[1][1]) - 74 * S
+            lbl = f"M3 LATTICE  ID #{d['id']} (0/4 CORNERS)"
             tw_est = vdraw.textbbox((0, 0), lbl, font=f_tag)[2]
             pill_queue.append((top_cx - tw_est * 0.5, top_y, lbl, neon_gold))
 
-        # 4. Bold high-contrast interior X-saddle targets (crisp black outer ring + neon fill + white center)
-        r_blk = max(11, min(28, int(round(pitch_1x * 0.21 * S))))
-        if total_saddles > 120:
-            r_blk = max(8, int(round(r_blk * 0.72)))
-        r_fill = max(6, r_blk - 5)
-        r_core = max(3, r_fill // 3)
-        for i in range(mc):
-            sx1, sy1 = mxy[2 * i], mxy[2 * i + 1]
-            sx, sy = sx1 * S, sy1 * S
-            if 0 <= sx <= W * S and 0 <= sy <= H * S:
-                in_win = win_quad_1x is not None and _point_in_convex_quad(sx1, sy1, win_quad_1x)
-                scol = neon_gold if in_win else neon_lime
-                vdraw.ellipse([sx - r_blk, sy - r_blk, sx + r_blk, sy + r_blk], fill=blk)
-                vdraw.ellipse([sx - r_fill, sy - r_fill, sx + r_fill, sy + r_fill], fill=scol)
-                vdraw.ellipse([sx - r_core, sy - r_core, sx + r_core, sy + r_core], fill=(255, 255, 255, 255))
+        # 3. Crisp high-contrast M3 lattice intersection nodes
+        if lat_nodes_1x:
+            r_blk = 20 if vis_c > 0 else 24
+            r_fill = 12 if vis_c > 0 else 15
+            r_core = 5
+            for sx1, sy1 in lat_nodes_1x:
+                sx, sy = sx1 * S, sy1 * S
+                if 0 <= sx <= W * S and 0 <= sy <= H * S:
+                    in_win = win_quad_1x is not None and _point_in_convex_quad(sx1, sy1, win_quad_1x)
+                    scol = neon_gold if in_win else neon_lime
+                    vdraw.ellipse([sx - r_blk, sy - r_blk, sx + r_blk, sy + r_blk], fill=blk)
+                    vdraw.ellipse([sx - r_fill, sy - r_fill, sx + r_fill, sy + r_fill], fill=scol)
+                    vdraw.ellipse([sx - r_core, sy - r_core, sx + r_core, sy + r_core], fill=(255, 255, 255, 255))
 
-    # Pass B: Heavy 3D Pose Axes (thick black casing + bright RGB arrows)
-    if bp.get("valid"):
-        bside = bp.get("board_side_m", 0.50)
-        draw_pose_axes_2x(
-            vdraw, bp["rotation"], bp["translation"], fx, fy, cx, cy,
-            axis_m=bside * 0.30, scale=S, label_axes=True, font=f_axis, bold_factor=1.0
-        )
-    else:
-        for d in meta["detections"]:
-            if d.get("pose_valid"):
-                tside = d.get("tile_side_m") or side_m
-                c = d["corners"]
-                span = math.hypot(c[2] - c[0], c[3] - c[1])
-                bf = 0.65 if span < 65 else (0.95 if span < 220 else 1.25)
-                draw_pose_axes_2x(
-                    vdraw, d["rotation"], d["translation"], fx, fy, cx, cy,
-                    axis_m=tside * 0.42, scale=S, label_axes=(span >= 65), font=f_axis, bold_factor=bf
-                )
+    # Pass B: Heavy 3D Pose Axes (thick dark halo + vivid RGB arrows)
+    for d in meta["detections"]:
+        if d.get("pose_valid"):
+            c = d["corners"]
+            span = math.hypot(c[2] - c[0], c[3] - c[1])
+            bf = 0.80 if span < 80 else (1.05 if span < 260 else 1.30)
+            draw_pose_axes_2x(
+                vdraw, d["rotation"], d["translation"], fx, fy, cx, cy,
+                axis_m=side_m * 0.42, scale=S, label_axes=(span >= 95), font=f_axis, bold_factor=bf
+            )
 
-    # Pass C: Opaque High-Contrast Floating Lock / ID Banners (never crossed by lines!)
-    card_clear_x = int(465 * ui_scale) * S
-    card_clear_y = int(225 * ui_scale) * S
+    # Pass C: Opaque High-Contrast Floating Lock Banners (never crossed by lines or HUD cards!)
+    card_clear_x = int(500 * ui_scale) * S
+    card_clear_y = int(245 * ui_scale) * S
+    top_pill_clear_y = int(95 * ui_scale) * S
     for tx, ty, lbl, qcol in pill_queue:
         tb = vdraw.textbbox((0, 0), lbl, font=f_tag)
         tw = tb[2] - tb[0]
         th = tb[3] - tb[1]
-        pad_x_p = 14 * S
-        pad_y_p = 8 * S
-        tx = max(18 * S, min(W * S - tw - pad_x_p * 2 - 18 * S, tx))
-        ty = max(18 * S, min(H * S - th - pad_y_p * 2 - 18 * S, ty))
+        pad_x_p = 18 * S
+        pad_y_p = 10 * S
+        tx = max(24 * S, min(W * S - tw - pad_x_p * 2 - 24 * S, tx))
+        ty = max(top_pill_clear_y, min(H * S - th - pad_y_p * 2 - 24 * S, ty))
         if tx < card_clear_x and ty < card_clear_y:
-            ty = card_clear_y + 12 * S
-        vdraw.rounded_rectangle(
-            [tx - pad_x_p, ty - pad_y_p, tx + tw + pad_x_p, ty + th + pad_y_p],
-            radius=8 * S,
-            fill=(10, 14, 22, 255),
-            outline=qcol,
-            width=6,
-        )
+            ty = card_clear_y + 16 * S
+        box_outer = [tx - pad_x_p - 6, ty - pad_y_p - 6, tx + tw + pad_x_p + 6, ty + th + pad_y_p + 6]
+        box_inner = [tx - pad_x_p, ty - pad_y_p, tx + tw + pad_x_p, ty + th + pad_y_p]
+        vdraw.rounded_rectangle(box_outer, radius=10 * S, fill=blk)
+        vdraw.rounded_rectangle(box_inner, radius=8 * S, fill=(10, 15, 24, 255), outline=qcol, width=10)
         vdraw.text((tx, ty - tb[1]), lbl, fill=(255, 255, 255, 255), font=f_tag)
 
     vec_1x = vec2x.resize((W, H), Image.Resampling.LANCZOS)
     base = Image.alpha_composite(base, vec_1x)
 
-    # 3. Solid Opaque High-Contrast HUD Cards (100% opaque flat dark fill -> ZERO dither banding in GIF!)
+    # Solid Opaque High-Contrast HUD Cards (100% opaque flat dark fill -> ZERO dither banding in GIF!)
     hud = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     hdraw = ImageDraw.Draw(hud)
 
-    f_hdr = get_font(FONT_SANS_BOLD, max(16, int(round(18 * ui_scale))))
-    f_mode = get_font(FONT_MONO_BOLD, max(15, int(round(17 * ui_scale))))
-    f_kv = get_font(FONT_MONO_BOLD, max(15, int(round(16.5 * ui_scale))))
-    f_kv_b = get_font(FONT_MONO_BOLD, max(15, int(round(16.5 * ui_scale))))
+    f_hdr = get_font(FONT_SANS_BOLD, max(17, int(round(19 * ui_scale))))
+    f_mode = get_font(FONT_MONO_BOLD, max(16, int(round(17.5 * ui_scale))))
+    f_kv = get_font(FONT_MONO_BOLD, max(15, int(round(17 * ui_scale))))
 
     mode_text, accent = classify_mode(meta, mode_override)
     accent_rgba = (accent[0], accent[1], accent[2], 255)
-    card_bg = (12, 17, 26, 255)
+    card_bg = (10, 15, 24, 255)
 
     pad_x, pad_y = int(16 * ui_scale), int(11 * ui_scale)
     mb = hdraw.textbbox((0, 0), mode_text, font=f_mode)
     mw, mh = mb[2] - mb[0], mb[3] - mb[1]
-    mx1 = W - int(16 * ui_scale)
-    mx0 = mx1 - mw - 2 * pad_x - int(22 * ui_scale)
-    my0 = int(16 * ui_scale)
+    mx1 = W - int(18 * ui_scale)
+    mx0 = mx1 - mw - 2 * pad_x - int(24 * ui_scale)
+    my0 = int(18 * ui_scale)
     my1 = my0 + mh + 2 * pad_y
-    hdraw.rounded_rectangle([mx0, my0, mx1, my1], radius=8, fill=card_bg, outline=accent_rgba, width=3)
-    dot_r = max(6, int(6.5 * ui_scale))
+    hdraw.rounded_rectangle([mx0 - 3, my0 - 3, mx1 + 3, my1 + 3], radius=10, fill=blk)
+    hdraw.rounded_rectangle([mx0, my0, mx1, my1], radius=8, fill=card_bg, outline=accent_rgba, width=4)
+    dot_r = max(6, int(7 * ui_scale))
     dot_cx = mx0 + pad_x + dot_r
     dot_cy = (my0 + my1) // 2
     hdraw.ellipse([dot_cx - dot_r, dot_cy - dot_r, dot_cx + dot_r, dot_cy + dot_r], fill=accent_rgba)
-    hdraw.text((dot_cx + dot_r + int(9 * ui_scale), my0 + pad_y - mb[1]), mode_text, fill=(255, 255, 255, 255), font=f_mode)
+    hdraw.text((dot_cx + dot_r + int(10 * ui_scale), my0 + pad_y - mb[1]), mode_text, fill=(255, 255, 255, 255), font=f_mode)
 
     rows = []
-    if bp.get("valid"):
-        prim = bp["primary_hits"]
-        perim = bp["perimeter_hits"]
-        alt = bp["altitude_m"]
-        alt_str = f"{alt:.2f} m" if alt >= 1.0 else f"{alt*100:.1f} cm"
-        rows.append(("TILES ", f"{meta['detection_count']} ({prim}+{perim})"))
-        rows.append(("ALT/Z ", alt_str))
-        rows.append(("SADDLE", f"{bp['total_saddles']} X-MESH"))
-        max_vtc = max((d["vtc_bits"] for d in meta["detections"]), default=0.0)
-        rows.append(("VTC   ", f"{max_vtc:.1f} bits"))
-        vtc_val = max_vtc
-    elif meta["detection_count"] > 0:
+    if meta["detection_count"] > 0:
         d0 = meta["detections"][0]
         alt = d0["altitude_m"]
         alt_str = f"{alt:.2f} m" if alt >= 1.0 else f"{alt*100:.1f} cm"
         vc = d0["visible_outer_corners"]
-        id_str = f"#{d0['id']}  ({vc}/4 CORNERS)"
-        if meta["detection_count"] > 1:
-            id_str = f"{meta['detection_count']} TAGS (TOP #{d0['id']})"
-        rows.append(("TAG ID", id_str))
-        if d0["pose_valid"]:
-            rows.append(("ALT   ", f"Z = {alt_str}"))
-        saddle_str = f"{total_saddles} X-SADDLES" if total_saddles > 0 else "COARSE 8x8"
-        rows.append(("LOCK  ", saddle_str))
-        rows.append(("VTC   ", f"{d0['vtc_bits']:.1f} bits"))
-        vtc_val = d0["vtc_bits"]
+        pts_cnt = d0.get("extracted_points_count", d0.get("mesh_count", 0))
+        tier = d0.get("tier", 1)
+        fam_short = d0["family"].replace("CARACAL_", "")
+        rows.append(("MARKER", f"{fam_short} #{d0['id']} ({vc}/4 CORNERS)"))
+        rows.append(("ALT Z ", alt_str))
+        if pts_cnt >= 100:
+            rows.append(("TIER 3", f"{pts_cnt} LATTICE PTS"))
+        elif tier >= 3:
+            rows.append(("TIER 3", "2D-FFT + FWHT LOCK"))
+        else:
+            rows.append(("TIER 1", "COARSE 8x8 WALSH"))
+        rms_str = f"{d0['reproj_err_px']:.3f} px" if pts_cnt >= 4 else "d = 24 ORBIT"
+        rows.append(("FIT   ", rms_str))
+        bar_frac = 1.0 if (tier >= 3 or pts_cnt >= 100) else 0.72
     else:
         rows.append(("STATUS", "NO VALID CODE"))
         rows.append(("SCAN  ", f"{meta['elapsed_ms']:.1f} ms"))
-        vtc_val = 0.0
+        bar_frac = 0.0
 
-    card_title = title if title else "LIBCARACAL  LIVE"
+    card_title = title if title else "CARACAL 1.0  LIVE"
     tb = hdraw.textbbox((0, 0), card_title, font=f_hdr)
-    line_h = max(22, int(round(24 * ui_scale)))
+    line_h = max(23, int(round(25 * ui_scale)))
     max_row_w = tb[2] - tb[0]
     for k, v in rows:
-        rb = hdraw.textbbox((0, 0), f"{k}: {v}", font=f_kv_b)
+        rb = hdraw.textbbox((0, 0), f"{k}: {v}", font=f_kv)
         max_row_w = max(max_row_w, rb[2] - rb[0])
 
-    cx0 = int(16 * ui_scale)
-    cy0 = int(16 * ui_scale)
-    card_w = min(max_row_w + int(34 * ui_scale), max(280, mx0 - cx0 - 12))
-    card_h = int(42 * ui_scale) + len(rows) * line_h + int(20 * ui_scale)
+    cx0 = int(18 * ui_scale)
+    cy0 = int(18 * ui_scale)
+    card_w = min(max_row_w + int(38 * ui_scale), max(300, mx0 - cx0 - 14))
+    card_h = int(44 * ui_scale) + len(rows) * line_h + int(22 * ui_scale)
+    hdraw.rounded_rectangle([cx0 - 3, cy0 - 3, cx0 + card_w + 3, cy0 + card_h + 3], radius=10, fill=blk)
     hdraw.rounded_rectangle(
         [cx0, cy0, cx0 + card_w, cy0 + card_h],
         radius=8,
         fill=card_bg,
         outline=accent_rgba,
-        width=3,
+        width=4,
     )
-    hdraw.rounded_rectangle([cx0, cy0, cx0 + 8, cy0 + card_h], radius=3, fill=accent_rgba)
-    hdraw.text((cx0 + int(18 * ui_scale), cy0 + int(10 * ui_scale)), card_title, fill=accent_rgba, font=f_hdr)
+    hdraw.rounded_rectangle([cx0, cy0, cx0 + 9, cy0 + card_h], radius=3, fill=accent_rgba)
+    hdraw.text((cx0 + int(20 * ui_scale), cy0 + int(11 * ui_scale)), card_title, fill=accent_rgba, font=f_hdr)
 
-    ry = cy0 + int(38 * ui_scale)
+    ry = cy0 + int(40 * ui_scale)
     for k, v in rows:
-        hdraw.text((cx0 + int(18 * ui_scale), ry), f"{k}:", fill=(155, 192, 228, 255), font=f_kv)
+        hdraw.text((cx0 + int(20 * ui_scale), ry), f"{k}:", fill=(160, 198, 236, 255), font=f_kv)
         kw = hdraw.textbbox((0, 0), f"{k}: ", font=f_kv)[2]
-        hdraw.text((cx0 + int(18 * ui_scale) + kw, ry), v, fill=(255, 255, 255, 255), font=f_kv_b)
+        hdraw.text((cx0 + int(20 * ui_scale) + kw, ry), v, fill=(255, 255, 255, 255), font=f_kv)
         ry += line_h
 
-    bar_x0 = cx0 + int(18 * ui_scale)
-    bar_x1 = cx0 + card_w - int(16 * ui_scale)
-    bar_y0 = cy0 + card_h - int(13 * ui_scale)
-    bar_y1 = bar_y0 + 6
+    bar_x0 = cx0 + int(20 * ui_scale)
+    bar_x1 = cx0 + card_w - int(18 * ui_scale)
+    bar_y0 = cy0 + card_h - int(14 * ui_scale)
+    bar_y1 = bar_y0 + 7
     if bar_x1 > bar_x0 + 20:
-        hdraw.rounded_rectangle([bar_x0, bar_y0, bar_x1, bar_y1], radius=3, fill=(38, 52, 74, 255))
-        frac = max(0.0, min(1.0, vtc_val / 48.0))
-        fill_w = int((bar_x1 - bar_x0) * frac)
+        hdraw.rounded_rectangle([bar_x0, bar_y0, bar_x1, bar_y1], radius=3, fill=(36, 50, 72, 255))
+        fill_w = int((bar_x1 - bar_x0) * bar_frac)
         if fill_w > 2:
             hdraw.rounded_rectangle([bar_x0, bar_y0, bar_x0 + fill_w, bar_y1], radius=3, fill=accent_rgba)
 
@@ -692,7 +761,7 @@ def render_hud_image(
 
 
 def cmd_hud(args):
-    meta = run_detector_cli(
+    meta = run_detector_v1(
         image_path=args.image,
         profile=args.profile,
         fx=args.fx,
@@ -702,7 +771,6 @@ def cmd_hud(args):
         side_m=args.side_m,
         multiple=1 if args.multiple else 0,
         erasure_mask=args.erasure_mask,
-        board_json=args.board_json,
     )
     if args.save_json:
         Path(args.save_json).parent.mkdir(parents=True, exist_ok=True)
@@ -718,7 +786,7 @@ def cmd_hud(args):
     print(f"[hud] {args.out} | detections={meta['detection_count']} | mode='{mode_txt}'")
 
 
-def fit_contain(im: Image.Image, target_w: int, target_h: int, bg=(15, 21, 32)) -> tuple[Image.Image, tuple[int, int, int, int]]:
+def fit_contain(im: Image.Image, target_w: int, target_h: int, bg=(12, 17, 26)) -> tuple[Image.Image, tuple[int, int, int, int]]:
     im = im.convert("RGB")
     sw, sh = im.size
     scale = min(target_w / sw, target_h / sh)
@@ -738,185 +806,68 @@ def cmd_split(args):
     pane_w = (W - 36) // 2
     pane_h = H - header_h - footer_h - 12
 
-    canvas = Image.new("RGB", (W, H), (11, 15, 23))
+    canvas = Image.new("RGB", (W, H), (10, 14, 22))
     draw = ImageDraw.Draw(canvas)
 
-    # Never crop HUD telemetry cards: fit_contain preserves 100% of both frames!
-    left_im, lbox = fit_contain(Image.open(args.left), pane_w, pane_h)
-    right_im, rbox = fit_contain(Image.open(args.right), pane_w, pane_h)
+    left_im, _ = fit_contain(Image.open(args.left), pane_w, pane_h)
+    right_im, _ = fit_contain(Image.open(args.right), pane_w, pane_h)
 
     lx, rx = 12, 24 + pane_w
     py = header_h
     canvas.paste(left_im, (lx, py))
     canvas.paste(right_im, (rx, py))
 
-    draw.rectangle([lx - 1, py - 1, lx + pane_w, py + pane_h], outline=(52, 76, 108), width=3)
-    draw.rectangle([rx - 1, py - 1, rx + pane_w, py + pane_h], outline=(0, 240, 255), width=3)
+    draw.rectangle([lx - 2, py - 2, lx + pane_w + 1, py + pane_h + 1], outline=(58, 86, 122), width=4)
+    draw.rectangle([rx - 2, py - 2, rx + pane_w + 1, py + pane_h + 1], outline=(0, 245, 255), width=4)
 
     f_hdr = get_font(FONT_SANS_BOLD, 24)
     f_tag = get_font(FONT_MONO_BOLD, 19)
     f_cap = get_font(FONT_SANS_BOLD, 20)
 
-    draw.text((lx + 6, 13), args.left_label, fill=(235, 245, 255), font=f_hdr)
-    draw.text((rx + 6, 13), args.right_label, fill=(0, 240, 255), font=f_hdr)
+    draw.text((lx + 6, 13), args.left_label, fill=(240, 248, 255), font=f_hdr)
+    draw.text((rx + 6, 13), args.right_label, fill=(0, 245, 255), font=f_hdr)
 
     if args.badge:
         bb = draw.textbbox((0, 0), args.badge, font=f_tag)
         bw = bb[2] - bb[0] + 28
-        draw.rounded_rectangle([W - bw - 14, 10, W - 14, 46], radius=7, fill=(14, 24, 38), outline=(0, 240, 255), width=2)
-        draw.text((W - bw, 16), args.badge, fill=(0, 255, 136), font=f_tag)
+        draw.rounded_rectangle([W - bw - 14, 10, W - 14, 46], radius=7, fill=(13, 22, 36), outline=(0, 245, 255), width=3)
+        draw.text((W - bw, 16), args.badge, fill=(0, 255, 110), font=f_tag)
 
     if args.caption:
         cy0 = py + pane_h + 10
-        draw.rounded_rectangle([12, cy0, W - 12, H - 10], radius=7, fill=(14, 20, 32), outline=(56, 82, 114), width=2)
-        draw.text((26, cy0 + 13), args.caption, fill=(242, 248, 255), font=f_cap)
+        draw.rounded_rectangle([12, cy0, W - 12, H - 10], radius=7, fill=(13, 19, 30), outline=(60, 88, 122), width=2)
+        draw.text((26, cy0 + 13), args.caption, fill=(244, 249, 255), font=f_cap)
 
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     canvas.save(args.out)
     print(f"[split] {args.out} ({W}x{H})")
 
 
-def cmd_explainer(args):
-    """Generate 1920x1080 Visual Code-Anatomy Explainer Infographic directly from genuine Caracal textures."""
-    W, H = 1920, 1080
-    canvas = Image.new("RGBA", (W, H), (11, 15, 23, 255))
-    draw = ImageDraw.Draw(canvas)
-
-    f_title = get_font(FONT_SANS_BOLD, 30)
-    f_sub = get_font(FONT_SANS, 18)
-    f_card_t = get_font(FONT_SANS_BOLD, 20)
-    f_mono_b = get_font(FONT_MONO_BOLD, 14)
-    f_call = get_font(FONT_SANS, 13)
-    f_body = get_font(FONT_SANS, 15)
-
-    draw.rectangle([0, 0, W, 86], fill=(16, 23, 36, 255))
-    draw.line([(0, 86), (W, 86)], fill=(56, 196, 255, 220), width=2)
-    draw.text((32, 16), "CARACAL VISUAL FIDUCIAL ARCHITECTURE — WHY EACH CODE LOOKS THE WAY IT DOES", fill=(245, 250, 255), font=f_title)
-    draw.text(
-        (32, 54),
-        "Multi-Scale Visual Fiducial Codes  |  0.20 us AVX-512BW FWHT  |  Zero False Accepts Across 8.70B Null Pixels",
-        fill=(130, 215, 255),
-        font=f_sub,
-    )
-
-    # Left Hero Panel: CSHC-16 4x4 Microcell Anatomy Zoom
-    lx0, ly0, lx1, ly1 = 26, 106, 668, 1054
-    draw.rounded_rectangle([lx0, ly0, lx1, ly1], radius=12, fill=(17, 24, 37, 255), outline=(64, 104, 148, 255), width=2)
-    draw.text((lx0 + 22, ly0 + 18), "INSIDE ONE CSHC-16 CELL (4x4 MICROGRID)", fill=(72, 232, 168), font=f_card_t)
-    draw.text((lx0 + 22, ly0 + 46), "Extracted directly from CARACAL_GRID ID #93 (50 px/microcell)", fill=(160, 185, 215), font=f_body)
-
-    grid_im = Image.open(TEX_DIR / "caracal_grid_id93.png").convert("RGB")
-    cell_crop = grid_im.crop((700, 700, 900, 900)).resize((304, 304), Image.Resampling.NEAREST)
-    zx, zy = lx0 + 26, ly0 + 88
-    canvas.paste(cell_crop, (zx, zy))
-
-    mc = 76
-    for k in range(5):
-        draw.line([(zx + k * mc, zy), (zx + k * mc, zy + 304)], fill=(70, 95, 130, 185), width=2)
-        draw.line([(zx, zy + k * mc), (zx + 304, zy + k * mc)], fill=(70, 95, 130, 185), width=2)
-
-    # 4 fixed X-saddle corners (green), 2x2 coarse core (cyan), active minority rim pip (0,1) (amber)
-    for cx_i, cy_i in [(0, 0), (3, 0), (0, 3), (3, 3)]:
-        x0, y0 = zx + cx_i * mc + 3, zy + cy_i * mc + 3
-        draw.rectangle([x0, y0, x0 + mc - 6, y0 + mc - 6], outline=(57, 255, 136, 255), width=4)
-    draw.rectangle([zx + 1 * mc + 3, zy + 1 * mc + 3, zx + 3 * mc - 3, zy + 3 * mc - 3], outline=(56, 210, 255, 255), width=4)
-    # Amber box around active 1-of-8 rim pip at (col=0, row=1)
-    draw.rectangle([zx + 3, zy + 1 * mc + 3, zx + mc - 3, zy + 2 * mc - 3], outline=(255, 196, 56, 255), width=4)
-
-    cy_call = zy + 2
-    callouts = [
-        ((57, 255, 136), "4 CORNER MICROCELLS", "Fixed X-saddle polarity\n(TL/BR=W, TR/BL=B) forms\n49 sub-px saddles in GRID\n& 225 in ARRAY16."),
-        ((56, 210, 255), "2x2 COARSE CORE", "Dominates cell intensity\nunder blur -> converges to\n[64,12,d=24] FAR word at\n15-30 m distance!"),
-        ((255, 196, 56), "8-RIM PIP RING", "1-of-8 minority pip encodes\n2 fine code planes + 1 sync\nbit for zero-corner 4x4\nwindow localization!"),
-    ]
-    for col, hd, desc in callouts:
-        draw.rounded_rectangle([zx + 320, cy_call, lx1 - 18, cy_call + 96], radius=8, fill=(23, 33, 50, 255), outline=col, width=2)
-        draw.text((zx + 332, cy_call + 8), hd, fill=col, font=f_mono_b)
-        draw.multiline_text((zx + 332, cy_call + 28), desc, fill=(222, 234, 248), font=f_call, spacing=3)
-        cy_call += 104
-
-    by0 = zy + 326
-    draw.line([(lx0 + 20, by0), (lx1 - 20, by0)], fill=(52, 78, 112), width=1)
-    draw.text((lx0 + 22, by0 + 12), "OPTICAL LOW-PASS CONVERGENCE (WHY GRID WORKS AT FAR RANGE)", fill=(86, 214, 255), font=f_mono_b)
-
-    g_sharp = grid_im.resize((156, 156), Image.Resampling.BOX)
-    g_blur = grid_im.resize((66, 66), Image.Resampling.BOX).filter(ImageFilter.GaussianBlur(2.2)).resize((156, 156), Image.Resampling.BILINEAR)
-    # 3rd thumbnail: exact 8x8 cell-averaged coarse quantization inside 12x12 FAR frame -> exact solid FAR #93!
-    p8 = grid_im.crop((300, 300, 1900, 1900)).resize((8, 8), Image.Resampling.BOX).point(lambda x: 236 if x > 125 else 14)
-    far12 = Image.new("RGB", (12, 12), (236, 236, 236))
-    ImageDraw.Draw(far12).rectangle([1, 1, 10, 10], fill=(14, 14, 14))
-    far12.paste(p8, (2, 2))
-    g_coarse = far12.resize((156, 156), Image.Resampling.NEAREST)
-
-    thumbs = [
-        (g_sharp, "1. Sharp Close-Up", "49 X-saddles + pips\n(sub-mm 6-DoF)"),
-        (g_blur, "2. Far Optical PSF", "Lens blur integrates\n13/16 core weight"),
-        (g_coarse, "3. Coarse FWHT Read", "Matches solid FAR #93\n(d_0..d_270 = 24)"),
-    ]
-    tx = lx0 + 24
-    for tim, tl, td in thumbs:
-        canvas.paste(tim, (tx, by0 + 44))
-        draw.rectangle([tx - 1, by0 + 43, tx + 156, by0 + 200], outline=(86, 214, 255), width=2)
-        draw.text((tx, by0 + 208), tl, fill=(240, 248, 255), font=f_mono_b)
-        draw.multiline_text((tx, by0 + 228), td, fill=(175, 198, 224), font=f_call, spacing=3)
-        tx += 204
-
-    draw.rounded_rectangle([lx0 + 20, by0 + 278, lx1 - 20, ly1 - 18], radius=8, fill=(22, 34, 52), outline=(72, 232, 168), width=1)
-    draw.multiline_text(
-        (lx0 + 32, by0 + 290),
-        "Shared Coarse Algebra (Leader 0xe7c61ad554a79c18, Cyclic d = 24):\n"
-        "• FAR & GRID share the exact same [64, 12] coarse Walsh coset.\n"
-        "• 13/16 microcells per GRID cell match the coarse bit -> 30 m to 5 cm lock!\n"
-        "• When all 4 outer corners clip off-screen, any 4x4 window locks 6-DoF pose.",
-        fill=(225, 242, 255),
-        font=f_call,
-        spacing=6,
-    )
-
-    cards = [
-        ("caracal_far_id42.png", "1. CARACAL_FAR (12x12)", (56, 210, 255),
-         "Solid 8x8 Walsh-coset payload\nCyclic distance d = 24 (4,096 IDs)\nMax SNR at 10-30 m, 82 deg grazing\n& 12 px motion blur."),
-        ("caracal_grid_id93.png", "2. CARACAL_GRID (11x11)", (57, 255, 136),
-         "CSHC-16 8x8 + 1-cell border\n49 data-independent X-saddles\n[192,12] code locks on any 4x4\nwindow even with 0 outer corners!"),
-        ("caracal_array16_id7.png", "3. CARACAL_ARRAY16 (16x16)", (82, 242, 195),
-         "Frameless 64x64 microgrid sheet\n225 interior X-saddles (no border)\n338 signed 4x4 window states for\nclose-in robot / calibration tracking."),
-        ("landing_pad_disjoint_500mm.png", "4. DISJOINT 500mm PAD", (130, 235, 105),
-         "1x300mm + 64x50mm GRID tiles\nZERO recursive center-in-center\nnesting (non-overlapping disjoint tiling)\nContinuous multi-tile 6-DoF lock."),
-        ("caracal_far_logo_erasure.png", "5. KNOWN-ERASURE LOGO", (196, 145, 255),
-         "Center 4x4 (16-cell) emblem cutout\nerasure_mask = 0x00003c3c3c3c0000\nExact punctured FWHT retains\nresidual cyclic distance d_res = 12."),
-        ("caracal_dpm_inverted_id17_albedo.png", "6. DPM D4x{+-1} METAL", (255, 192, 64),
-         "Laser-etched dark anodized Al\n3,664-ID 16-state D4x{+-1} orbit\ncode (d = 24) invariant to contrast\ninversion, mirror & specular bands!"),
-    ]
-
-    gx0, gy0 = 688, 106
-    cw, ch = 390, 464
-    gap_x, gap_y = 17, 20
-
-    for idx, (fname, ctitle, ccol, cdesc) in enumerate(cards):
-        col = idx % 3
-        row = idx // 3
-        x0 = gx0 + col * (cw + gap_x)
-        y0 = gy0 + row * (ch + gap_y)
-        x1, y1 = x0 + cw, y0 + ch
-        draw.rounded_rectangle([x0, y0, x1, y1], radius=12, fill=(17, 24, 37, 255), outline=ccol, width=2)
-        draw.text((x0 + 18, y0 + 14), ctitle, fill=ccol, font=f_card_t)
-
-        im_t = Image.open(TEX_DIR / fname).convert("RGB")
-        tw, th = im_t.size
-        sc = min(252 / tw, 252 / th)
-        rw, rh = int(round(tw * sc)), int(round(th * sc))
-        resample = Image.Resampling.NEAREST if "albedo" not in fname and "pad" not in fname else Image.Resampling.BOX
-        im_disp = im_t.resize((rw, rh), resample)
-        bx = x0 + (cw - rw) // 2
-        by = y0 + 50 + (256 - rh) // 2
-        draw.rectangle([bx - 4, by - 4, bx + rw + 4, by + rh + 4], fill=(236, 236, 236) if "dpm" not in fname else (46, 48, 52))
-        canvas.paste(im_disp, (bx, by))
-
-        draw.multiline_text((x0 + 18, y0 + 324), cdesc, fill=(224, 236, 248), font=f_body, spacing=5)
-
-    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-    canvas.convert("RGB").save(args.out)
-    print(f"[explainer] {args.out} ({W}x{H})")
+# Exact 22-color flat/cel master palette matching rendered flat materials + pure vivid HUD accents
+_CEL_PALETTE_22 = [
+    (0, 0, 0),         # 0 reserved transparent
+    (6, 10, 16),       # 1 dark halo / M3 black ink
+    (10, 14, 22),      # 2 split canvas & HUD card bg
+    (13, 22, 36),      # 3 badge bg
+    (36, 44, 55),      # 4 drone obsidian / dark steel
+    (64, 72, 82),      # 5 crisp drone cast shadow
+    (81, 89, 99),      # 6 flat inner landing pad disc
+    (100, 108, 117),   # 7 flat rooftop slate deck (left & right panes)
+    (112, 134, 152),   # 8 translucent FoV cone over slate deck
+    (135, 162, 192),   # 9 flat architectural sky
+    (136, 144, 154),   # 10 single mid-gray AA / alloy
+    (160, 198, 236),   # 11 HUD key label light blue
+    (216, 222, 230),   # 12 M3 white print / chalk paint / drone white
+    (248, 252, 255),   # 13 pure HUD white text & scan spine
+    (0, 245, 255),     # 14 vivid electric cyan
+    (0, 172, 192),     # 15 cyan AA
+    (0, 255, 102),     # 16 vivid electric lime
+    (0, 168, 70),      # 17 lime AA
+    (255, 224, 0),     # 18 vivid signal gold (0-corner lock)
+    (218, 168, 42),    # 19 helipad flat gold paint
+    (255, 58, 78),     # 20 vivid crimson red (X pose axis & port LED)
+    (240, 102, 34),    # 21 safety bollard & drone signal orange
+]
 
 
 def cmd_video(args):
@@ -925,7 +876,7 @@ def cmd_video(args):
         raise RuntimeError(f"No frames matched pattern: {args.pattern}")
     Path(args.mp4).parent.mkdir(parents=True, exist_ok=True)
     mp4_cmd = [
-        "ffmpeg", "-y",
+        "ffmpeg", "-loglevel", "error", "-y",
         "-framerate", str(args.fps),
         "-pattern_type", "glob",
         "-i", args.pattern,
@@ -953,46 +904,67 @@ def cmd_video(args):
             for idx, src in enumerate(selected):
                 os.symlink(os.path.abspath(src), tmp / f"seq_{idx:04d}.png")
             raw_gif = tmp / "raw.gif"
-            vf = (
-                f"scale={args.gif_width}:-1:flags={scale_flags},"
-                f"split[s0][s1];"
-                f"[s0]palettegen=max_colors={args.gif_colors}:stats_mode=diff[p];"
-                f"[s1][p]paletteuse=dither={dither}:diff_mode=rectangle"
-            )
-            gif_cmd = [
-                "ffmpeg", "-y",
-                "-framerate", str(min(args.fps, args.gif_fps)),
-                "-i", str(tmp / "seq_%04d.png"),
-                "-vf", vf,
-                "-gifflags", "+transdiff",
-                str(raw_gif),
-            ]
+            if args.gif_colors <= 32:
+                pal_im = Image.new("RGB", (16, 16), (0, 0, 0))
+                px = pal_im.load()
+                for i, c in enumerate(_CEL_PALETTE_22):
+                    px[i % 16, i // 16] = c
+                pal_png = tmp / "cel_palette.png"
+                pal_im.save(pal_png)
+                lavfi = (
+                    f"[0:v]scale={args.gif_width}:-1:flags={scale_flags}[v];"
+                    f"[v][1:v]paletteuse=dither={dither}:diff_mode=rectangle"
+                )
+                gif_cmd = [
+                    "ffmpeg", "-loglevel", "error", "-y",
+                    "-framerate", str(min(args.fps, args.gif_fps)),
+                    "-i", str(tmp / "seq_%04d.png"),
+                    "-i", str(pal_png),
+                    "-lavfi", lavfi,
+                    "-gifflags", "+transdiff",
+                    str(raw_gif),
+                ]
+            else:
+                vf = (
+                    f"scale={args.gif_width}:-1:flags={scale_flags},"
+                    f"split[s0][s1];"
+                    f"[s0]palettegen=max_colors={args.gif_colors}:stats_mode=full[p];"
+                    f"[s1][p]paletteuse=dither={dither}:diff_mode=rectangle"
+                )
+                gif_cmd = [
+                    "ffmpeg", "-loglevel", "error", "-y",
+                    "-framerate", str(min(args.fps, args.gif_fps)),
+                    "-i", str(tmp / "seq_%04d.png"),
+                    "-vf", vf,
+                    "-gifflags", "+transdiff",
+                    str(raw_gif),
+                ]
             subprocess.run(gif_cmd, check=True)
             if shutil.which("convert"):
                 subprocess.run([
                     "convert", str(raw_gif),
-                    "-fuzz", "1.5%", "-layers", "OptimizeTransparency", "+map",
+                    "-fuzz", "1.8%", "-layers", "OptimizeTransparency", "+map",
                     "(", "-clone", "-1", "-set", "delay", "90", ")", "-delete", "-2",
                     str(args.gif),
                 ], check=True)
             else:
                 shutil.copyfile(raw_gif, args.gif)
-        print(f"[video] GIF written: {args.gif} ({len(selected)} frames)")
+        print(f"[video] GIF written: {args.gif} ({len(selected)} frames, {Path(args.gif).stat().st_size} bytes)")
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Caracal Real-Detector HUD & Visual Explainer Pipeline")
+    ap = argparse.ArgumentParser(description="Caracal 1.0 Real-Detector HUD & Video/GIF Pipeline")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p_hud = sub.add_parser("hud", help="Run real libcaracal detector on a rendered frame and overlay HUD")
+    p_hud = sub.add_parser("hud", help="Run real libcaracal 1.0 detector on a rendered frame and overlay HUD")
     p_hud.add_argument("--image", required=True)
     p_hud.add_argument("--out", required=True)
-    p_hud.add_argument("--profile", default="auto", choices=["auto", "far", "grid", "array16", "board", "dpm"])
+    p_hud.add_argument("--profile", default="m3", choices=["auto", "far", "grid", "array16", "m1", "m3"])
     p_hud.add_argument("--fx", type=float, default=600.0)
     p_hud.add_argument("--fy", type=float, default=600.0)
     p_hud.add_argument("--cx", type=float, default=-1.0)
     p_hud.add_argument("--cy", type=float, default=-1.0)
-    p_hud.add_argument("--side-m", type=float, default=0.30)
+    p_hud.add_argument("--side-m", type=float, default=0.42)
     p_hud.add_argument("--multiple", action="store_true")
     p_hud.add_argument("--erasure-mask", default="0")
     p_hud.add_argument("--board-json", default="")
@@ -1009,14 +981,10 @@ def main():
     p_sp.add_argument("--width", type=int, default=1920)
     p_sp.add_argument("--height", type=int, default=1080)
     p_sp.add_argument("--left-label", default="3RD-PERSON BLENDER 3D SCENE")
-    p_sp.add_argument("--right-label", default="LIVE DRONE BELLY-CAM  |  REAL LIBCARACAL HUD")
+    p_sp.add_argument("--right-label", default="LIVE DRONE BELLY-CAM  |  REAL CARACAL 1.0 HUD")
     p_sp.add_argument("--badge", default="")
     p_sp.add_argument("--caption", default="")
     p_sp.set_defaults(func=cmd_split)
-
-    p_ex = sub.add_parser("explainer", help="Generate 1920x1080 visual code-anatomy explainer infographic")
-    p_ex.add_argument("--out", required=True)
-    p_ex.set_defaults(func=cmd_explainer)
 
     p_vid = sub.add_parser("video", help="Encode PNG frame glob to H.264 MP4 and 2-pass optimized GIF")
     p_vid.add_argument("--pattern", required=True, help="Quoted glob pattern e.g. '/path/frame_*.png'")
@@ -1025,7 +993,7 @@ def main():
     p_vid.add_argument("--fps", type=int, default=24)
     p_vid.add_argument("--gif-fps", type=int, default=12)
     p_vid.add_argument("--gif-width", type=int, default=800)
-    p_vid.add_argument("--gif-colors", type=int, default=96)
+    p_vid.add_argument("--gif-colors", type=int, default=22)
     p_vid.add_argument("--gif-dither", default="none")
     p_vid.set_defaults(func=cmd_video)
 

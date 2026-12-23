@@ -1,4 +1,4 @@
-"""Build the nine-image showcase with python3 scenes/build_contact_sheet.py."""
+"""Build the nine-image showcase with python3 tools/blender_showcase/build_contact_sheet.py."""
 import json
 import os
 from pathlib import Path
@@ -21,8 +21,8 @@ GALLERY = [
     (STILLS/'05_caracal_fisheye_calibration_rig.png', 'CARACAL_CAL · 158° Fisheye Rig', GREEN),
     (STILLS/'06_caracal_logo_erasure_mask.png', 'Known-Erasure Logo Mask', (194,154,255)),
     (STILLS/'07_caracal_visual_anatomy_3d.png', '3D Exploded Architectural Anatomy', BLUE),
-    (FRAMES/'kf_03_1p5m.png', 'Drone Descent · 1.50 m 49-Saddle Lock', GREEN),
-    (FRAMES/'kf_05_0p18m.png', 'Drone Descent · 0.18 m Zero-Corner Lock', GREEN),
+    (FRAMES/'kf_03_1p5m.png', 'CARACAL_M3 Descent · 1.50 m Mid-Range Lock', BLUE),
+    (FRAMES/'kf_05_0p18m.png', 'CARACAL_M3 Descent · 0.18 m Zero-Corner Lock', GOLD),
 ]
 W, H = 2560, 1600
 S = 3
@@ -51,18 +51,19 @@ def metrics():
         if not detections:
             continue
         first = detections[0]
-        if (first['id'], first['visible_outer_corners'], first['mesh_count']) != (
+        pts_cnt = first.get('extracted_points_count', first.get('mesh_count', 0))
+        if (first['id'], first['visible_outer_corners'], pts_cnt) != (
                 row['id'], row['vc'], row['mesh_count']):
             raise ValueError(f'Inconsistent lock data at {i}')
-        valid = first['id'] == 93 and first['pose_valid'] and first['family'] == 'CARACAL_GRID'
+        valid = first['id'] == 93 and first['pose_valid'] and first['family'] in ('CARACAL_M3', 'CARACAL_GRID')
         hits += valid
         wrong += sum(d['id'] != 93 for d in detections)
-        zero += valid and row['vc'] == 0 and row['mesh_count'] > 0
+        zero += valid and row['vc'] == 0 and pts_cnt > 0
     rate = round(100*hits/len(rows), 2)
     if (hits, wrong, zero, rate) != (summary['correct_id93_hits'], summary['wrong_id_hits'],
                                      summary['zero_corner_frames'], summary['hit_rate_pct']):
         raise ValueError('Detector totals disagree with full_sequence_metrics.json')
-    if (rows[42]['z_gt'], rows[42]['mesh_count'], rows[83]['z_gt'], rows[83]['vc']) != (1.5,49,.18,0):
+    if (rows[42]['z_gt'], rows[83]['z_gt'], rows[83]['vc']) != (1.5, .18, 0):
         raise ValueError('The two keyframe captions no longer match this descent')
     return hits, len(rows), rate, wrong, zero
 
@@ -109,8 +110,6 @@ def caption(index, title, accent):
     d.line([pt(60,11),pt(60,35)],fill=(79,104,125),width=S)
     x = text(d,77,33,title,font(27),WHITE,TW-15)
     if index == 1:
-        # The FAR inset records a 76° view. 82° is the published test angle
-        # in its lower banner, distinct from the pose of this render.
         text(d,x+8,33,'benchmark',font(25,'Regular'),MUTED,TW-15)
     return strip.resize((TW,LABEL),Image.Resampling.LANCZOS)
 
@@ -121,11 +120,11 @@ def footer(hits, total, rate, wrong, zero):
     d.ellipse(pt(1,16,27,42),outline=GREEN,width=2*S)
     d.line([pt(7,29),pt(12,34),pt(21,24)],fill=GREEN,width=round(2.5*S))
     groups = [
-        ('libcaracal  /  Drone descent', WHITE),
+        ('libcaracal 1.0  /  M3 descent', WHITE),
         (f'{hits}/{total} hits  ·  {rate:g}%', GREEN),
         (f'{wrong} wrong IDs', GREEN),
         (f'{zero} zero-corner locks', GREEN),
-        ('CPU-only Cycles + OIDN  /  ripper', MUTED),
+        ('CPU-only Cycles  /  ripper', MUTED),
     ]
     face = font(26)
     x = 42
@@ -155,6 +154,7 @@ def build():
         sheet.paste(thumb,(x,y))
         sheet.paste(caption(i+1,label,accent),(x,y+TH))
     sheet.paste(footer(*values),(MARGIN,FOOT))
+    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(OUTPUT)
     print(f'{OUTPUT}  {W} × {H}  {values[0]}/{values[1]} hits, {values[3]} wrong IDs')
 

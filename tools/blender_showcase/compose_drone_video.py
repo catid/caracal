@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run real libcaracal HUD on all 84 drone descent frames, compose 1920x1080 split-screen, and encode MP4+GIF."""
+"""Run real libcaracal 1.0 (CARACAL_M3) HUD on all 84 drone descent frames, compose 1920x1080 split-screen, and encode MP4+GIF."""
 import argparse
 import json
 import os
@@ -25,7 +25,7 @@ ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument("--keyframes-only", action="store_true", help="Compose only the 5 anchor keyframes (0,20,42,64,83)")
 ap.add_argument("--gif-width", type=int, default=800)
 ap.add_argument("--gif-fps", type=int, default=12)
-ap.add_argument("--gif-colors", type=int, default=96)
+ap.add_argument("--gif-colors", type=int, default=22)
 ap.add_argument("--gif-dither", default="none")
 args = ap.parse_args()
 
@@ -35,6 +35,7 @@ selected = [r for r in TRAJ if (not args.keyframes_only or r["frame"] in ANCHOR_
 hits = 0
 wrong_ids = 0
 zero_corner_hits = 0
+tier3_hits = 0
 records = []
 
 for row in selected:
@@ -53,10 +54,10 @@ for row in selected:
         sys.executable, str(HUD), "hud",
         "--image", str(belly),
         "--out", str(hud_png),
-        "--profile", "grid",
+        "--profile", "m3",
         "--fx", f"{fx:.6f}", "--fy", f"{fy:.6f}",
         "--side-m", f"{side_m:.6f}",
-        "--title", "LIBCARACAL  LIVE",
+        "--title", "CARACAL 1.0  LIVE",
         "--frame-idx", str(f),
         "--save-json", str(det_json),
     ], check=True)
@@ -70,33 +71,35 @@ for row in selected:
         else:
             wrong_ids += 1
         vc = d0.get("visible_outer_corners", 4)
-        mc = d0.get("mesh_count", 0)
+        tier = d0.get("tier", 1)
+        pts_cnt = d0.get("extracted_points_count", 0)
         tz = d0["translation"][2]
-        vtc = d0["vtc_bits"]
-        if vc == 0 and mc > 0:
+        if tier >= 3:
+            tier3_hits += 1
+        if vc == 0 and pts_cnt > 0:
             zero_corner_hits += 1
     else:
-        vc, mc, tz, vtc = -1, 0, -1.0, 0.0
+        vc, tier, pts_cnt, tz = -1, 0, 0, -1.0
 
-    # Dynamic stage title & crisp concise caption derived directly from live libcaracal lock mode
+    # Dynamic stage title & crisp concise caption derived directly from live Caracal 1.0 M3 lock state
     if d0 is None:
         stage = "TRACKING TRANSITION"
-        cap = f"Single-code 420 mm CARACAL_GRID #93 descent at {z_gt:.2f} m altitude."
-    elif vc == 0 and mc > 0:
-        stage = "04  /  ZERO-CORNER 4x4 WINDOW LOCK"
-        cap = f"0/4 outer corners visible — active 4x4 interior window locks ID #93 ({mc} X-saddles, Z = {tz*100:.1f} cm)."
-    elif mc >= 45 and z_gt < 0.70:
-        stage = "03  /  BORDER EXIT APPROACH"
-        cap = f"CARACAL_GRID #93 fills the belly cam with {mc} locked X-saddles as outer corners approach exit (Z = {tz*100:.1f} cm)."
-    elif mc >= 35:
-        stage = "02  /  FULL 49-SADDLE MESH LOCK"
-        cap = f"All {mc} interior X-crossings locked on CARACAL_GRID #93 — sub-millimeter 6-DoF pose (Z = {tz:.3f} m)."
-    elif mc > 0:
-        stage = "02  /  SADDLE MESH ACQUISITION"
-        cap = f"Altitude {z_gt:.2f} m — {mc} interior X-saddles lock alongside the coarse 8x8 pattern on ID #93."
+        cap = f"Single-code 450 mm CARACAL_M3 #93 descent at {z_gt:.2f} m altitude."
+    elif vc == 0:
+        stage = "04  /  ZERO-CORNER M3 LATTICE LOCK"
+        cap = f"0/4 outer corners visible — CARACAL_M3 local 66x66 lattice locks ID #93 ({pts_cnt} sub-px points, Z = {tz*100:.1f} cm)."
+    elif pts_cnt >= 100:
+        stage = "03  /  FULL 66x66 M3 LATTICE LOCK"
+        cap = f"CARACAL_M3 #93 resolves {pts_cnt} subpixel 66x66 lattice crossings — sub-millimeter 6-DoF pose (Z = {tz*100:.1f} cm)."
+    elif tier >= 3:
+        stage = "02  /  M3 2D-FFT + FWHT HANDOFF"
+        cap = f"At {z_gt:.2f} m, CARACAL_M3 #93 locks 66x66 carrier phase via 2D FFT + FWHT correlation (Z = {tz:.3f} m)."
+    elif z_gt < 3.5:
+        stage = "02  /  MID-RANGE PROJECTIVE M3 LOCK"
+        cap = f"At {z_gt:.2f} m, CARACAL_M3 #93 tracks all 4 outer guard corners + 8x8 Walsh coset (Z = {tz:.3f} m)."
     else:
-        stage = "01  /  FAR COARSE 8x8 LOCK"
-        cap = f"At {z_gt:.2f} m, the 420 mm tag spans {side_m*fx/z_gt:.1f} px — locked via coarse 8x8 Walsh coset (d = 24)."
+        stage = "01  /  FAR COARSE 8x8 WALSH LOCK"
+        cap = f"At {z_gt:.2f} m, the 450 mm M3 pad spans {side_m*fx/z_gt:.1f} px — locked via coarse 8x8 Walsh coset (d = 24)."
 
     badge = f"ALT {z_gt:5.2f} m  |  FRAME {f:02d}/83"
     subprocess.run([
@@ -105,7 +108,7 @@ for row in selected:
         "--right", str(hud_png),
         "--out", str(split_png),
         "--left-label", stage,
-        "--right-label", "BELLY CAM  /  CARACAL_GRID #93",
+        "--right-label", "BELLY CAM  /  CARACAL_M3 #93",
         "--badge", badge,
         "--caption", cap,
     ], check=True)
@@ -115,8 +118,8 @@ for row in selected:
 
     records.append({
         "frame": f, "z_gt": round(z_gt, 4), "detected": cnt > 0,
-        "id": d0["id"] if d0 else None, "vc": vc, "mesh_count": mc,
-        "tz_est": round(tz, 5) if d0 else None, "vtc_bits": round(vtc, 2),
+        "id": d0["id"] if d0 else None, "vc": vc, "tier": tier,
+        "mesh_count": pts_cnt, "tz_est": round(tz, 5) if d0 else None,
     })
 
 if args.keyframes_only:
@@ -127,12 +130,13 @@ summary = {
     "total_frames": len(TRAJ),
     "correct_id93_hits": hits,
     "wrong_id_hits": wrong_ids,
+    "tier3_lattice_frames": tier3_hits,
     "zero_corner_frames": zero_corner_hits,
     "hit_rate_pct": round(100.0 * hits / len(TRAJ), 2),
     "frames": records,
 }
 (OUT / "full_sequence_metrics.json").write_text(json.dumps(summary, indent=2) + "\n")
-print(f"=== FULL SEQUENCE SUMMARY: {hits}/{len(TRAJ)} ({summary['hit_rate_pct']}%) | wrong_ids={wrong_ids} | zero_corner_frames={zero_corner_hits} ===", flush=True)
+print(f"=== FULL SEQUENCE SUMMARY: {hits}/{len(TRAJ)} ({summary['hit_rate_pct']}%) | wrong_ids={wrong_ids} | tier3={tier3_hits} | zero_corner_frames={zero_corner_hits} ===", flush=True)
 
 mp4_path = ROOT / "renders" / "caracal_drone_landing_showcase.mp4"
 gif_path = ROOT / "renders" / "caracal_drone_landing_showcase.gif"
