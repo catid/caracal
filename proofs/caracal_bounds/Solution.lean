@@ -49,4 +49,18 @@ theorem sol_12_ms_rem_ub_suffix_pruning_exact : Challenge.stmt_12_ms_rem_ub_suff
 theorem sol_13_zhang_iac_homography_orthogonality : Challenge.stmt_13_zhang_iac_homography_orthogonality := by
   exact @CaracalBounds.zhang_iac_homography_orthogonality
 
+
+theorem sol_14_sparse_albedo_farfield_contrast_gain : Challenge.stmt_14_sparse_albedo_farfield_contrast_gain := by
+  exact @CaracalBounds.sparse_albedo_farfield_contrast_gain
+
+theorem sol_15_debruijn_gf8_3x3_dihedral_unique_torus_injectivity : Challenge.stmt_15_debruijn_gf8_3x3_dihedral_unique_torus_injectivity := by
+  exact @CaracalBounds.debruijn_gf8_3x3_dihedral_unique_torus_injectivity
+
+theorem sol_16_golden_angle_concentric_16ring_scale_coverage : Challenge.stmt_16_golden_angle_concentric_16ring_scale_coverage := by
+  exact @CaracalBounds.golden_angle_concentric_16ring_scale_coverage
+
+
+theorem sol_17_sc2_multi_window_consensus_and_sphere_packing_bound : Challenge.stmt_17_sc2_multi_window_consensus_and_sphere_packing_bound := by
+  exact @CaracalBounds.sc2_multi_window_consensus_and_sphere_packing_bound
+
 end Solution

@@ -24,6 +24,7 @@ pub enum Profile {
     Array16 = 2,
     M1 = 3,
     M3 = 4,
+    Sc2 = 5,
 }
 
 #[repr(u32)]
@@ -99,7 +100,7 @@ impl Detector {
                 return Err(Error(2));
             }
             let bytes = ffi::caracal_workspace_size(w, h);
-            if bytes == 0 || profile > 4 {
+            if bytes == 0 || profile > 5 {
                 return Err(Error(1));
             }
             let mut c = MaybeUninit::uninit();
@@ -286,6 +287,7 @@ fn enum_and_status_parity_with_c_header() {
             ("CARACAL_ARRAY16".into(), Profile::Array16 as i32),
             ("CARACAL_M1".into(), Profile::M1 as i32),
             ("CARACAL_M3".into(), Profile::M3 as i32),
+            ("CARACAL_SC2".into(), Profile::Sc2 as i32),
         ]
     );
     assert_eq!(

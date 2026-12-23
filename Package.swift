@@ -46,6 +46,7 @@ let package = Package(
                 "tools",
             ],
             sources: [
+                "src/caracal_sc2.cpp",
                 "src/caracal/api.cpp",
                 "src/caracal/position.cpp",
                 "src/caracal/calibrate.cpp",

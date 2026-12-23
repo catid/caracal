@@ -1,3 +1,4 @@
+#include "../caracal_sc2.hpp"
 #include "geometry.hpp"
 namespace caracal::geo {
 // Hartley centering and isotropic RMS scaling on both planes, followed
@@ -324,7 +325,7 @@ caracal_status_t caracal_localize_rig(const Cam *c, Ws ws, const Marker *m,
   int total = 0;
   for (int i = 0; i < count; i++) {
     T f = load(m[i].marker_to_rig);
-    if (!f.valid() || unsigned(m[i].profile) > 4 ||
+    if (!f.valid() || unsigned(m[i].profile) > CARACAL_SC2 ||
         unsigned(m[i].id) >= (m[i].profile == 2 ? 4096u : 3664u) ||
         !(m[i].side_m > 0 && m[i].side_m < 1e6) || !good(m[i].view, 1))
       return CARACAL_INVALID_ARGUMENT;
@@ -629,13 +630,24 @@ caracal_status_t caracal_extract_points(const caracal_config_t *cfg, Ws ws,
   if (cfg->abi_version != 1 || cfg->struct_size != sizeof(*cfg) ||
       d->abi_version != 1 || d->struct_size != sizeof(*d))
     return CARACAL_ABI_MISMATCH;
-  if (cfg->profile > 4 || unsigned(d->profile) != cfg->profile || d->id < 0 ||
-      !(cfg->side_m > 0 && cfg->side_m <= 1e6) || !camera(cfg->camera))
+  if (cfg->profile > CARACAL_SC2 || unsigned(d->profile) != cfg->profile ||
+      d->id < 0 || !(cfg->side_m > 0 && cfg->side_m <= 1e6) ||
+      !camera(cfg->camera))
     return CARACAL_INVALID_ARGUMENT;
   if (ws.bytes < caracal_calibration_workspace_size(1))
     return CARACAL_BUFFER_TOO_SMALL;
   auto pts = new (aligned(ws)) Point[CARACAL_MAX_POINTS];
-  *count = measure(*cfg, {gray, w, h, stride}, *d, pts);
+  if (cfg->profile == CARACAL_SC2) {
+    unsigned char *base = aligned(ws);
+    size_t pts_bytes = ((CARACAL_MAX_POINTS * sizeof(Point)) + 63u) & ~size_t(63u);
+    size_t avail = ws.bytes - size_t(base - static_cast<unsigned char *>(ws.data));
+    caracal_workspace_t sub_ws{pts_bytes < avail ? (base + pts_bytes) : nullptr,
+                               pts_bytes < avail ? (avail - pts_bytes) : 0};
+    *count = caracal::sc2_extract_points(*cfg, sub_ws, gray, w, h, stride, *d, pts,
+                                CARACAL_MAX_POINTS);
+  } else {
+    *count = measure(*cfg, {gray, w, h, stride}, *d, pts);
+  }
   if (cap < *count)
     return CARACAL_BUFFER_TOO_SMALL;
   std::copy_n(pts, *count, out);

@@ -1,4 +1,5 @@
 #include "fwht.hpp"
+#include "../caracal_sc2.hpp"
 #include "internal.hpp"
 #include "nested/types.hpp"
 #if defined(__x86_64__) || defined(__i386__)
@@ -254,6 +255,8 @@ CARACAL_EXPORT int caracal_score(const int8_t *y, int b, caracal_score_t *out) {
 CARACAL_EXPORT double caracal_print_width(int p) {
   if (p == CARACAL_M1 || p == CARACAL_M3)
     return 11;
+  if (p == CARACAL_SC2)
+    return 16;
   return p == CARACAL_GRID      ? 11
          : p == CARACAL_ARRAY16 ? 16
          : p == CARACAL_FAR     ? 12
@@ -262,6 +265,8 @@ CARACAL_EXPORT double caracal_print_width(int p) {
 
 CARACAL_EXPORT int caracal_ink(int p, int id, double w, double u, double v) {
   using namespace caracal;
+  if (p == CARACAL_SC2)
+    return sc2_ink(id, w, u, v);
   if (p == CARACAL_M1 || p == CARACAL_M3)
     return w == 0 || w == 11
                ? cms_ink({p == CARACAL_M1 ? CMS_M1 : CMS_M3, 0}, id, u, v)

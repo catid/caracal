@@ -83,6 +83,7 @@ assert.equal(apiScalar.available(Backend.WASM_SIMD128), false);
     CARACAL_ARRAY16: Profile.ARRAY16,
     CARACAL_M1: Profile.M1,
     CARACAL_M3: Profile.M3,
+    CARACAL_SC2: Profile.SC2,
   });
   assert.deepEqual(parseEnum('caracal_backend_t'), {
     CARACAL_AUTO: Backend.AUTO,
@@ -129,7 +130,7 @@ assert.equal(apiScalar.available(Backend.WASM_SIMD128), false);
   }
 }
 
-// 3. Bit-exact SIMD128 == Scalar parity across all 5 profiles + meshXy exposure (TB-C06)
+// 3. Bit-exact SIMD128 == Scalar parity across all 6 profiles + meshXy exposure (TB-C06)
 for (const profile of Object.values(Profile)) {
   const n = profile === Profile.ARRAY16 ? 240 : 275;
   const imgSimd = apiSimd.render(profile, 195, n);
@@ -235,7 +236,7 @@ for (const profile of [Profile.FAR, Profile.GRID]) {
   assert.throws(() => blk.free(), /double free/);
 
   // (e) Invalid selectors, non-finite camera values, and mismatched arguments
-  assert.throws(() => apiSimd.detect(validGray, n, n, {profile: 5}), RangeError);
+  assert.throws(() => apiSimd.detect(validGray, n, n, {profile: 6}), RangeError);
   assert.throws(() => apiSimd.detect(validGray, n, n, {backend: 6}), RangeError);
   assert.throws(() => apiSimd.detect(validGray, n, n, {flags: 256}), RangeError);
   assert.throws(() => apiSimd.detect(validGray, n, n, {stride: n - 1}), RangeError);
@@ -295,4 +296,4 @@ for (const profile of [Profile.FAR, Profile.GRID]) {
     globalThis.fetch = origFetch;
   }
 }
-console.log('PASS 5 profiles bit-exact SIMD128 == Scalar, 9-view geometry, and hostile WASM contract suite');
+console.log('PASS 6 profiles bit-exact SIMD128 == Scalar, 9-view geometry, and hostile WASM contract suite');

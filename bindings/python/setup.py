@@ -17,6 +17,7 @@ from setuptools.command.sdist import sdist as _sdist
 HERE = Path(__file__).resolve().parent
 
 BASE_SOURCES = [
+    "src/caracal_sc2.cpp",
     "src/caracal/position.cpp",
     "src/caracal/calibrate.cpp",
     "src/caracal/api.cpp",

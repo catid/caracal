@@ -17,8 +17,9 @@ Try walking toward a GRID marker. From far away you see a checker of large black
 | ARRAY16 | A borderless work surface and close-up crops | 0–4095 |
 | M1 | A landing pad with dense 88 × 88 fine detail | 0–3663 |
 | M3 | A landing pad with larger 66 × 66 fine cells | 0–3663 |
+| SC2 | A landing pad from 50 m down to 3 cm (1,667:1) | 0–3663 |
 
-Choose the same profile at both ends. A reader searches for one profile per call and can return multiple markers. M1 and M3 switch between a whole-square code and a local lattice on the same print.
+Choose the same profile at both ends. A reader searches for one profile per call and can return multiple markers. M1 and M3 switch between a whole-square code and a local lattice on the same print; SC2 layers sixteen golden-angle spot rings over two sparse micro-lattices.
 
 ## Quick start
 
@@ -34,17 +35,17 @@ build/caracal_gen --profile GRID --id 42 --pixels 800 grid.pgm
 
 Print the SVG at actual size. Measure the square excluding the added quiet zone, and use that measurement in meters for `side_m`. A scaling error on paper becomes a distance error in the result.
 
-The [usage guide](docs/USAGE.md) includes a complete C99 example, C++20 ownership, lens calibration, custom cutouts and language bindings. The [five-minute math guide](math.md), [chapter reference](math_details.md) and [13 Lean 4 formal proofs](proofs/caracal_bounds/README.md) show why a faint cell still gets a vote.
+The [usage guide](docs/USAGE.md) includes a complete C99 example, C++20 ownership, lens calibration, custom cutouts and language bindings. The [five-minute math guide](math.md), [chapter reference](math_details.md) and [17 Lean 4 formal proofs](proofs/caracal_bounds/README.md) show why a faint cell still gets a vote.
 
 ## Calibrate a camera or land on a pad
 
-Pick one of the [15 ready-to-print sheets](docs/printables/README.md) across US Letter, A4, A3, Tabloid and 500 mm landing-pad formats, and verify the 100 mm bar with a ruler. For calibration, take pictures at different tilts and move the pattern into the corners of the image. GRID and ARRAY16 can return measured points even when the outside of the square disappears.
+Pick one of the [15 ready-to-print sheets](docs/printables/README.md) or [calibrated SC2 targets](targets/README.md) across US Letter, A4, A3, Tabloid and 500 mm landing-pad formats, and verify the 100 mm bar with a ruler. For calibration, take pictures at different tilts and move the pattern into the corners of the image. GRID and ARRAY16 can return measured points even when the outside of the square disappears.
 
 Caracal fits pinhole, Brown–Conrady and wide-angle fisheye cameras. Check the coverage grid, per-view errors and parameter uncertainty before trying a new image. Two synchronized cameras can even see different parts of the same board.
 
 For robotics, combine several markers into a rigid 3D target or estimate the transform from a camera to a robot arm. Each pose includes a covariance estimate and a way to spot ambiguous planar views. Feed in the last pose to reduce flips or add camera velocity to compensate for rolling shutter. Add `CARACAL_FLAG_MOTION_BLUR` on high-speed platforms without an IMU to recover FAR, GRID and ARRAY16 targets through up to 40 px of shutter smear and rotor vibration.
 
-## One library for five profiles
+## One library for six profiles
 
 `libcaracal` exposes the `CARACAL_1.0` C ABI through [caracal.h](include/caracal/caracal.h). Allocate scratch storage once per concurrent reader. Detection, pose fitting, calibration and rendering use caller-owned memory.
 
@@ -61,6 +62,7 @@ These are single-thread medians on one Threadripper PRO 9985WX core. The benchma
 | ARRAY16 | 0.232 ms | 4,305 |
 | M1 | 1.111 ms | 900 |
 | M3 | 0.995 ms | 1,005 |
+| SC2 | 2.931 ms | 341 |
 
 The [benchmark notes](docs/BENCHMARKS.md) describe the inputs and accuracy checks. Image content, motion blur, lens correction and failed searches can change latency substantially. Test on your camera before choosing a frame budget.
 

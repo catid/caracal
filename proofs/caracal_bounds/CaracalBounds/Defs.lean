@@ -452,4 +452,158 @@ def applyKAdjInt (K : PinholeKInt) (h : Vec3Int) : Vec3Int :=
 def zhangIacBilin (K : PinholeKInt) (h1 h2 : Vec3Int) : Int :=
   vec3Dot (applyKAdjInt K h1) (applyKAdjInt K h2)
 
+
+/-! ### Pillar G (`CARACAL_2.0` / `Caracal-SC2`): Scale-Continuous `50 m -> 3 cm` Fiducial Definitions -/
+
+/-- Denominator-cleared far-field antipodal macro-cell contrast `2 * num - den` for interior white fill `num / den`. -/
+def scFarContrast (num den : Int) : Int :=
+  2 * num - den
+
+/-- Squared far-field correlation numerator `(2 * num - den)^2`. -/
+def scFarEnergyNum (num den : Int) : Int :=
+  scFarContrast num den * scFarContrast num den
+
+/-- `Z_3 x Z_3` asymmetric 3-cell L-triomino orientation & phase beacon (`mask = 0x00b`: `{(0,0), (1,0), (0,1)}`). -/
+def sc2OriBit (x y : Nat) : Nat :=
+  let u := x % 3
+  let v := y % 3
+  if (u == 0 && v == 0) || (u == 1 && v == 0) || (u == 0 && v == 1) then 1 else 0
+
+/-- 9-bit consecutive window word `[bitFn(i), ..., bitFn(i + 8)]` packed LSB-first into `0..511`. -/
+def sc2Word9 (bitFn : Nat → Nat) (i : Nat) : Nat :=
+  (bitFn i &&& 1) +
+  ((bitFn (i + 1) &&& 1) <<< 1) +
+  ((bitFn (i + 2) &&& 1) <<< 2) +
+  ((bitFn (i + 3) &&& 1) <<< 3) +
+  ((bitFn (i + 4) &&& 1) <<< 4) +
+  ((bitFn (i + 5) &&& 1) <<< 5) +
+  ((bitFn (i + 6) &&& 1) <<< 6) +
+  ((bitFn (i + 7) &&& 1) <<< 7) +
+  ((bitFn (i + 8) &&& 1) <<< 8)
+
+/-- Closed-form `GF(8)` (`Fin 8`, 3 bits/cell) `Caracal-SC2` surface micro-torus cell value at `(x, y)`. -/
+def sc2CellGF8 (bitFn : Nat → Nat) (x y : Nat) : Fin 8 :=
+  let b0 := sc2OriBit x y &&& 1
+  let b1 := bitFn (x + 3 * (y % 3)) &&& 1
+  let b2 := bitFn (y + 3 * (x % 3)) &&& 1
+  ⟨(b0 + 2 * b1 + 4 * b2) % 8, by omega⟩
+
+/-- A `3 x 3` observed micro-torus window over `GF(8)` (`Fin 8`). -/
+abbrev Sc2Win3x3 := Fin 3 → Fin 3 → Fin 8
+
+/-- Extract the unrotated `3 x 3` `GF(8)` micro-torus window anchored at `(x0, y0)`. -/
+def sc2Crop3x3 (bitFn : Nat → Nat) (x0 y0 : Nat) : Sc2Win3x3 :=
+  fun dx dy => sc2CellGF8 bitFn (x0 + dx.val) (y0 + dy.val)
+
+/-- `90`-degree rotation `(dx, dy) |-> (2 - dy, dx)` of a `3 x 3` `GF(8)` window. -/
+def sc2Rot90 (w : Sc2Win3x3) : Sc2Win3x3 :=
+  fun dx dy => w ⟨2 - dy.val, by omega⟩ dx
+
+/-- `C_4` cyclic rotation (`0, 90, 180, 270` deg) of a `3 x 3` `GF(8)` window. -/
+def sc2Rot3x3 (r : Fin 4) (w : Sc2Win3x3) : Sc2Win3x3 :=
+  match r.val with
+  | 0 => w
+  | 1 => sc2Rot90 w
+  | 2 => sc2Rot90 (sc2Rot90 w)
+  | _ => sc2Rot90 (sc2Rot90 (sc2Rot90 w))
+
+/-- Inverse `C_4` rotation index `(4 - r) mod 4`. -/
+def sc2RotInv (r : Fin 4) : Fin 4 :=
+  ⟨(4 - r.val) % 4, by omega⟩
+
+/-- Extract the 9-bit orientation/phase beacon mask (`bit 0` across `3 x 3`) from an observed window. -/
+def sc2OriMask9 (w : Sc2Win3x3) : Nat :=
+  ((w ⟨0, by decide⟩ ⟨0, by decide⟩).val &&& 1) +
+  (((w ⟨1, by decide⟩ ⟨0, by decide⟩).val &&& 1) <<< 1) +
+  (((w ⟨2, by decide⟩ ⟨0, by decide⟩).val &&& 1) <<< 2) +
+  (((w ⟨0, by decide⟩ ⟨1, by decide⟩).val &&& 1) <<< 3) +
+  (((w ⟨1, by decide⟩ ⟨1, by decide⟩).val &&& 1) <<< 4) +
+  (((w ⟨2, by decide⟩ ⟨1, by decide⟩).val &&& 1) <<< 5) +
+  (((w ⟨0, by decide⟩ ⟨2, by decide⟩).val &&& 1) <<< 6) +
+  (((w ⟨1, by decide⟩ ⟨2, by decide⟩).val &&& 1) <<< 7) +
+  (((w ⟨2, by decide⟩ ⟨2, by decide⟩).val &&& 1) <<< 8)
+
+/-- Pure `bit 0` canonical `3 x 3` beacon window for translation phase `(ux, uy) in Z_3 x Z_3`. -/
+def sc2BeaconWin (ux uy : Fin 3) : Sc2Win3x3 :=
+  fun dx dy => ⟨sc2OriBit (ux.val + dx.val) (uy.val + dy.val) % 8, by omega⟩
+
+/-- Single `x`-stream bit (`bit 1`) at step `k in 0..8` from unrotated window `w0` given `uy = y0 mod 3`. -/
+def sc2BitXAt (w0 : Sc2Win3x3) (uy : Fin 3) (k : Nat) : Nat :=
+  ((w0 ⟨k % 3, by omega⟩ ⟨(k / 3 + 3 - uy.val) % 3, by omega⟩).val >>> 1) &&& 1
+
+/-- Assemble 9 consecutive `x`-stream bits (`bit 1`) from unrotated window `w0` given `uy = y0 mod 3`. -/
+def sc2ExtractWordX (w0 : Sc2Win3x3) (uy : Fin 3) : Nat :=
+  sc2BitXAt w0 uy 0 + (sc2BitXAt w0 uy 1 <<< 1) + (sc2BitXAt w0 uy 2 <<< 2) +
+  (sc2BitXAt w0 uy 3 <<< 3) + (sc2BitXAt w0 uy 4 <<< 4) + (sc2BitXAt w0 uy 5 <<< 5) +
+  (sc2BitXAt w0 uy 6 <<< 6) + (sc2BitXAt w0 uy 7 <<< 7) + (sc2BitXAt w0 uy 8 <<< 8)
+
+/-- Single `y`-stream bit (`bit 2`) at step `k in 0..8` from unrotated window `w0` given `ux = x0 mod 3`. -/
+def sc2BitYAt (w0 : Sc2Win3x3) (ux : Fin 3) (k : Nat) : Nat :=
+  ((w0 ⟨(k / 3 + 3 - ux.val) % 3, by omega⟩ ⟨k % 3, by omega⟩).val >>> 2) &&& 1
+
+/-- Assemble 9 consecutive `y`-stream bits (`bit 2`) from unrotated window `w0` given `ux = x0 mod 3`. -/
+def sc2ExtractWordY (w0 : Sc2Win3x3) (ux : Fin 3) : Nat :=
+  sc2BitYAt w0 ux 0 + (sc2BitYAt w0 ux 1 <<< 1) + (sc2BitYAt w0 ux 2 <<< 2) +
+  (sc2BitYAt w0 ux 3 <<< 3) + (sc2BitYAt w0 ux 4 <<< 4) + (sc2BitYAt w0 ux 5 <<< 5) +
+  (sc2BitYAt w0 ux 6 <<< 6) + (sc2BitYAt w0 ux 7 <<< 7) + (sc2BitYAt w0 ux 8 <<< 8)
+
+/-- Complete `O(1)` closed-form `3 x 3` `GF(8)` decoder returning `some (x0, y0, r)`. -/
+def sc2Decode3x3 (invFn : Nat → Nat) (oriDec : Nat → Option (Fin 3 × Fin 3 × Fin 4))
+    (w : Sc2Win3x3) : Option (Nat × Nat × Fin 4) :=
+  match oriDec (sc2OriMask9 w) with
+  | none => none
+  | some (ux, uy, r) =>
+    let w0 := sc2Rot3x3 (sc2RotInv r) w
+    let x0 := invFn (sc2ExtractWordX w0 uy)
+    let y0 := invFn (sc2ExtractWordY w0 ux)
+    some (x0, y0, r)
+
+/-- Focal-plane annulus visibility predicate `loPx <= f * R_0 * (3/5)^j / zMm <= hiPx`. -/
+def sc2RingInAnnulus (loPx hiPx zMm : Nat) (j : Fin 16) : Prop :=
+  loPx * zMm * (5 ^ j.val) ≤ 1600000 * (3 ^ j.val) ∧
+  1600000 * (3 ^ j.val) ≤ hiPx * zMm * (5 ^ j.val)
+
+/-- Explicit dual-ring altitude selector covering `zMm in [6, 53333]`. -/
+def sc2SelectRingPair (zMm : Nat) : Fin 16 × Fin 16 :=
+  if 7112 ≤ zMm then (⟨0, by decide⟩, ⟨1, by decide⟩)
+  else if 4267 ≤ zMm then (⟨1, by decide⟩, ⟨2, by decide⟩)
+  else if 2560 ≤ zMm then (⟨2, by decide⟩, ⟨3, by decide⟩)
+  else if 1536 ≤ zMm then (⟨3, by decide⟩, ⟨4, by decide⟩)
+  else if 922 ≤ zMm then (⟨4, by decide⟩, ⟨5, by decide⟩)
+  else if 553 ≤ zMm then (⟨5, by decide⟩, ⟨6, by decide⟩)
+  else if 332 ≤ zMm then (⟨6, by decide⟩, ⟨7, by decide⟩)
+  else if 200 ≤ zMm then (⟨7, by decide⟩, ⟨8, by decide⟩)
+  else if 120 ≤ zMm then (⟨8, by decide⟩, ⟨9, by decide⟩)
+  else if 72 ≤ zMm then (⟨9, by decide⟩, ⟨10, by decide⟩)
+  else if 43 ≤ zMm then (⟨10, by decide⟩, ⟨11, by decide⟩)
+  else if 26 ≤ zMm then (⟨11, by decide⟩, ⟨12, by decide⟩)
+  else if 16 ≤ zMm then (⟨12, by decide⟩, ⟨13, by decide⟩)
+  else if 10 ≤ zMm then (⟨13, by decide⟩, ⟨14, by decide⟩)
+  else (⟨14, by decide⟩, ⟨15, by decide⟩)
+
+/-- Shortest circular angular distance in millidegrees modulo `period`. -/
+def sc2CyclicDistMdeg (period a b : Nat) : Nat :=
+  let d := if a ≤ b then (b - a) % period else (a - b) % period
+  if d ≤ period - d then d else period - d
+
+/-- Golden-angle ring phase `(j * 137.508 deg) mod 36.000 deg` in millidegrees. -/
+def sc2GoldenPhase10Mdeg (j : Fin 16) : Nat :=
+  (j.val * 137508) % 36000
+
+
+/-- Volume of a radius-`r` (`r in {0, 1, 2}`) Hamming ball in `[GF(q)]^9` (`n = 9` cells, alphabet size `q`). -/
+def sc2HammingBallVol9 (q r : Nat) : Nat :=
+  match r with
+  | 0 => 1
+  | 1 => 1 + 9 * (q - 1)
+  | _ => 1 + 9 * (q - 1) + 36 * (q - 1) * (q - 1)
+
+/-- Number of oriented torus keys `4 * nSide^2` on an `nSide x nSide` 4-rotation surface grid. -/
+def sc2OrientedKeyCount (nSide : Nat) : Nat :=
+  4 * nSide * nSide
+
+/-- Total uniform `[GF(8)]^m` joint sample-space cardinality `8^m` across `m` distinct observed cells. -/
+def sc2Gf8SpaceCard (distinctCells : Nat) : Nat :=
+  8 ^ distinctCells
+
 end CaracalBounds

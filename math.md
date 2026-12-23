@@ -2,7 +2,7 @@
 
 Think of a marker as a message printed twice. From across the room you see the average brightness of large cells. Move closer and the little patterns inside those cells start to carry useful information of their own.
 
-## Five ways to spend ink
+## Six ways to spend ink
 
 | Profile | Whole side | What the reader looks for |
 | --- | --- | --- |
@@ -11,6 +11,7 @@ Think of a marker as a message printed twice. From across the room you see the a
 | ARRAY16 | 16 pitches | A borderless 16 × 16 lattice with position-dependent offsets |
 | M1 | 11 coarse pitches | An 8 × 8 coarse word and an 88 × 88 fine lattice |
 | M3 | 11 coarse pitches | The same coarse geometry with a 66 × 66 fine lattice |
+| SC2 | Continuous pad | Sixteen golden-angle spot rings over two sparse 3 × 3 GF(8) De Bruijn micro-tori |
 
 The M profiles center the payload inside concentric square bands. Each coarse pitch spans eight M1 or six M3 fine cells. Every fine cell carries a synchronization dot and a data dot at separate positions along the rim. Opposite corners form a saddle. M1 also adjusts the central area to control average fill. A local crop can identify its place on the original sheet even when the guard is outside the image.
 
@@ -163,6 +164,18 @@ A X=X B,\quad A=F_i^{-1}F_j,\quad B=C_i C_j^{-1}.
 
 Park–Martin aligns rotation log vectors across motions. With this rotation, solve $`(R_A-I)t_X=R_X t_B-t_A`$ and refine both parts against the relative-motion residual. Motion around just one axis leaves a translation direction unconstrained.
 
+## From fifty meters to three centimeters
+
+Covering a `1,667:1` descent (`50 m` down to `3 cm` on a `4 m` pad) with one print hits two optical limits at once: dense nested checkerboards wash out macro contrast at `50 m`, while `180 mm` of lateral wind drift at `3 cm` leaves only a `32 × 24 mm` off-center patch inside the frustum with two outer pad corners behind the camera plane ($`Z \lt 0`$).
+
+`SC2` keeps `94.6%` of the pad pure white and layers two non-overlapping structures:
+
+```math
+u_r[j] = 0.460 \times (0.60)^j \quad (j = 0,\dots,15), \qquad b(i_x, i_y) = (2 i_x + 3 i_y) \bmod 12.
+```
+
+Sixteen concentric rings rotated by the golden angle $`137.51^\circ`$ carry ten jittered primary spots for single-ring yaw plus a `24`-slot differential sub-ring at $`0.78\, u_r[j]`$ for the `12`-bit ID, keeping at least two rings simultaneously readable across `34 m → 6 mm`. Across the white canvas outside ring guard halos, two sparse dot lattices (`64 × 64` Tier M at `20 mm` pitch and `256 × 256` Tier F at `2.6 mm` pitch) place an anchor disc at each cell center and a smaller satellite disc along one of eight `45°` directions ($`\mathrm{GF}(8)`$) at dual radius $`\{0.31\,P, 0.43\,P\}`$ encoding bit $`b(i_x, i_y)`$ of the pad ID. Every oriented `3 × 3` window across both tiers has pairwise Hamming distance $`d_{\mathrm{sym}} \ge 2`$, healing single-satellite erasures and preventing `±45°` phase collisions while recentering `SE(3)` Gauss–Newton PnP around the visible point centroid.
+
 ## Further reading and formal proofs
 
-The [five-chapter mathematical reference](math_details.md) derives the codebook distance bounds, window thresholds, spectral pruning rules and lens Jacobians in full detail. Thirteen core discrete and integer bounds are machine-checked in Zero-Mathlib Lean 4 under [proofs/caracal_bounds](proofs/caracal_bounds/README.md).
+The [six-chapter mathematical reference](math_details.md) derives the codebook distance bounds, window thresholds, spectral pruning rules, lens Jacobians and scale-continuous `SC2` guarantees in full detail. Seventeen core discrete, integer and scale-coverage bounds are machine-checked in Zero-Mathlib Lean 4 under [proofs/caracal_bounds](proofs/caracal_bounds/README.md).

@@ -6,7 +6,7 @@ import caracal
 
 class TestCaracal(unittest.TestCase):
     def test_markers(self):
-        for profile in range(5):
+        for profile in range(6):
             pixels = 240 if profile == 2 else 275
             reader = caracal.Detector(pixels, pixels, profile)
             camera = reader.config.camera
@@ -107,6 +107,7 @@ class TestCaracal(unittest.TestCase):
             "CARACAL_ARRAY16": caracal.ARRAY16,
             "CARACAL_M1": caracal.M1,
             "CARACAL_M3": caracal.M3,
+            "CARACAL_SC2": caracal.SC2,
         })
         self.assertEqual(parse_enum("caracal_model_t"), {
             "CARACAL_PINHOLE": caracal.PINHOLE,

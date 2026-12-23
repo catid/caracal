@@ -11,7 +11,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n) {
   caracal_detection_t d;
   caracal_detection_init(&d);
   int w = 64, h = 64, s = 64, count;
-  c.profile = data[0] % 5;
+  c.profile = data[0] % 6;
   switch (data[0] % 12) {
   case 0:
     memcpy(&c, data, std::min(n, sizeof c));

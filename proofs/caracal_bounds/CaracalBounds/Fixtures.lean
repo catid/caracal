@@ -635,4 +635,1671 @@ def kD4SelfFreeLift : Fin 8 → Fin 16 → BitVec 16 := fun g b =>
   | _, 14 => 0x4008#16
   | _, _ => 0x8000#16
 
+
+/-! ### `CARACAL_2.0` (`Caracal-SC2`) Pinned `548`-Byte Order-9 De Bruijn & `Z_3 x Z_3` L-Triomino Fixtures -/
+
+/-- Pinned 8 x 64-bit `BitVec 64` chunks of the 512-bit Order-9 binary De Bruijn cycle (`x^9 + x^4 + 1` + `0^9`). -/
+def kSc2Db9ChunkBv : Nat → BitVec 64
+  | 0 => 0x3b2f61aa72188401#64
+  | 1 => 0xcac9fb4937e5a851#64
+  | 2 => 0x9ae345fd2c53180c#64
+  | 3 => 0xbeb41bb6b05df1e6#64
+  | 4 => 0x5e4b9c0ee9ea502a#64
+  | 5 => 0x87b859b7a1cc2457#64
+  | 6 => 0xc5b94826747de0ff#64
+  | 7 => 0x1191d5b1c4a8d9f3#64
+  | _ => 0#64
+
+/-- O(1) bit extraction `D_9[idx mod 512] in {0, 1}` via `BitVec 64` shift. -/
+def kSc2Db9Bit (idx : Nat) : Nat :=
+  let i := idx % 512
+  if ((kSc2Db9ChunkBv (i / 64) >>> (i % 64)) &&& 1#64) == 1#64 then 1 else 0
+
+/-- O(log 512 = 9-step) balanced binary-tree inverse table mapping every 9-bit De Bruijn word `w in 0..511` to `0..511`. -/
+def kSc2Db9Inv (w0 : Nat) : Nat :=
+  let w := w0 % 512
+  if w ≤ 255 then
+    if w ≤ 127 then
+      if w ≤ 63 then
+        if w ≤ 31 then
+          if w ≤ 15 then
+            if w ≤ 7 then
+              if w ≤ 3 then
+                if w ≤ 1 then
+                  if w ≤ 0 then
+                    1
+                  else
+                    0
+                else
+                  if w ≤ 2 then
+                    511
+                  else
+                    130
+              else
+                if w ≤ 5 then
+                  if w ≤ 4 then
+                    510
+                  else
+                    259
+                else
+                  if w ≤ 6 then
+                    129
+                  else
+                    289
+            else
+              if w ≤ 11 then
+                if w ≤ 9 then
+                  if w ≤ 8 then
+                    509
+                  else
+                    418
+                else
+                  if w ≤ 10 then
+                    258
+                  else
+                    211
+              else
+                if w ≤ 13 then
+                  if w ≤ 12 then
+                    128
+                  else
+                    233
+                else
+                  if w ≤ 14 then
+                    288
+                  else
+                    388
+          else
+            if w ≤ 23 then
+              if w ≤ 19 then
+                if w ≤ 17 then
+                  if w ≤ 16 then
+                    6
+                  else
+                    508
+                else
+                  if w ≤ 18 then
+                    329
+                  else
+                    417
+              else
+                if w ≤ 21 then
+                  if w ≤ 20 then
+                    66
+                  else
+                    257
+                else
+                  if w ≤ 22 then
+                    362
+                  else
+                    210
+            else
+              if w ≤ 27 then
+                if w ≤ 25 then
+                  if w ≤ 24 then
+                    16
+                  else
+                    127
+                else
+                  if w ≤ 26 then
+                    36
+                  else
+                    232
+              else
+                if w ≤ 29 then
+                  if w ≤ 28 then
+                    340
+                  else
+                    287
+                else
+                  if w ≤ 30 then
+                    374
+                  else
+                    387
+        else
+          if w ≤ 47 then
+            if w ≤ 39 then
+              if w ≤ 35 then
+                if w ≤ 33 then
+                  if w ≤ 32 then
+                    5
+                  else
+                    10
+                else
+                  if w ≤ 34 then
+                    507
+                  else
+                    503
+              else
+                if w ≤ 37 then
+                  if w ≤ 36 then
+                    328
+                  else
+                    469
+                else
+                  if w ≤ 38 then
+                    416
+                  else
+                    59
+            else
+              if w ≤ 43 then
+                if w ≤ 41 then
+                  if w ≤ 40 then
+                    65
+                  else
+                    145
+                else
+                  if w ≤ 42 then
+                    256
+                  else
+                    321
+              else
+                if w ≤ 45 then
+                  if w ≤ 44 then
+                    361
+                  else
+                    437
+                else
+                  if w ≤ 46 then
+                    209
+                  else
+                    165
+          else
+            if w ≤ 55 then
+              if w ≤ 51 then
+                if w ≤ 49 then
+                  if w ≤ 48 then
+                    135
+                  else
+                    15
+                else
+                  if w ≤ 50 then
+                    499
+                  else
+                    126
+              else
+                if w ≤ 53 then
+                  if w ≤ 52 then
+                    172
+                  else
+                    35
+                else
+                  if w ≤ 54 then
+                    458
+                  else
+                    231
+            else
+              if w ≤ 59 then
+                if w ≤ 57 then
+                  if w ≤ 56 then
+                    475
+                  else
+                    339
+                else
+                  if w ≤ 58 then
+                    491
+                  else
+                    286
+              else
+                if w ≤ 61 then
+                  if w ≤ 60 then
+                    195
+                  else
+                    373
+                else
+                  if w ≤ 62 then
+                    401
+                  else
+                    386
+      else
+        if w ≤ 95 then
+          if w ≤ 79 then
+            if w ≤ 71 then
+              if w ≤ 67 then
+                if w ≤ 65 then
+                  if w ≤ 64 then
+                    4
+                  else
+                    421
+                else
+                  if w ≤ 66 then
+                    9
+                  else
+                    19
+              else
+                if w ≤ 69 then
+                  if w ≤ 68 then
+                    506
+                  else
+                    324
+                else
+                  if w ≤ 70 then
+                    502
+                  else
+                    494
+            else
+              if w ≤ 75 then
+                if w ≤ 73 then
+                  if w ≤ 72 then
+                    327
+                  else
+                    93
+                else
+                  if w ≤ 74 then
+                    468
+                  else
+                    304
+              else
+                if w ≤ 77 then
+                  if w ≤ 76 then
+                    415
+                  else
+                    90
+                else
+                  if w ≤ 78 then
+                    58
+                  else
+                    109
+          else
+            if w ≤ 87 then
+              if w ≤ 83 then
+                if w ≤ 81 then
+                  if w ≤ 80 then
+                    264
+                  else
+                    64
+                else
+                  if w ≤ 82 then
+                    426
+                  else
+                    144
+              else
+                if w ≤ 85 then
+                  if w ≤ 84 then
+                    465
+                  else
+                    255
+                else
+                  if w ≤ 86 then
+                    117
+                  else
+                    320
+            else
+              if w ≤ 91 then
+                if w ≤ 89 then
+                  if w ≤ 88 then
+                    151
+                  else
+                    360
+                else
+                  if w ≤ 90 then
+                    76
+                  else
+                    436
+              else
+                if w ≤ 93 then
+                  if w ≤ 92 then
+                    301
+                  else
+                    208
+                else
+                  if w ≤ 94 then
+                    47
+                  else
+                    164
+        else
+          if w ≤ 111 then
+            if w ≤ 103 then
+              if w ≤ 99 then
+                if w ≤ 97 then
+                  if w ≤ 96 then
+                    134
+                  else
+                    333
+                else
+                  if w ≤ 98 then
+                    14
+                  else
+                    139
+              else
+                if w ≤ 101 then
+                  if w ≤ 100 then
+                    498
+                  else
+                    121
+                else
+                  if w ≤ 102 then
+                    125
+                  else
+                    412
+            else
+              if w ≤ 107 then
+                if w ≤ 105 then
+                  if w ≤ 104 then
+                    171
+                  else
+                    188
+                else
+                  if w ≤ 106 then
+                    34
+                  else
+                    182
+              else
+                if w ≤ 109 then
+                  if w ≤ 108 then
+                    457
+                  else
+                    354
+                else
+                  if w ≤ 110 then
+                    230
+                  else
+                    87
+          else
+            if w ≤ 119 then
+              if w ≤ 115 then
+                if w ≤ 113 then
+                  if w ≤ 112 then
+                    294
+                  else
+                    474
+                else
+                  if w ≤ 114 then
+                    24
+                  else
+                    338
+              else
+                if w ≤ 117 then
+                  if w ≤ 116 then
+                    408
+                  else
+                    490
+                else
+                  if w ≤ 118 then
+                    55
+                  else
+                    285
+            else
+              if w ≤ 123 then
+                if w ≤ 121 then
+                  if w ≤ 120 then
+                    443
+                  else
+                    194
+                else
+                  if w ≤ 122 then
+                    274
+                  else
+                    372
+              else
+                if w ≤ 125 then
+                  if w ≤ 124 then
+                    450
+                  else
+                    400
+                else
+                  if w ≤ 126 then
+                    106
+                  else
+                    385
+    else
+      if w ≤ 191 then
+        if w ≤ 159 then
+          if w ≤ 143 then
+            if w ≤ 135 then
+              if w ≤ 131 then
+                if w ≤ 129 then
+                  if w ≤ 128 then
+                    3
+                  else
+                    261
+                else
+                  if w ≤ 130 then
+                    420
+                  else
+                    235
+              else
+                if w ≤ 133 then
+                  if w ≤ 132 then
+                    8
+                  else
+                    68
+                else
+                  if w ≤ 134 then
+                    18
+                  else
+                    342
+            else
+              if w ≤ 139 then
+                if w ≤ 137 then
+                  if w ≤ 136 then
+                    505
+                  else
+                    61
+                else
+                  if w ≤ 138 then
+                    323
+                  else
+                    167
+              else
+                if w ≤ 141 then
+                  if w ≤ 140 then
+                    501
+                  else
+                    460
+                else
+                  if w ≤ 142 then
+                    493
+                  else
+                    403
+          else
+            if w ≤ 151 then
+              if w ≤ 147 then
+                if w ≤ 145 then
+                  if w ≤ 144 then
+                    423
+                  else
+                    326
+                else
+                  if w ≤ 146 then
+                    95
+                  else
+                    92
+              else
+                if w ≤ 149 then
+                  if w ≤ 148 then
+                    266
+                  else
+                    467
+                else
+                  if w ≤ 150 then
+                    153
+                  else
+                    303
+            else
+              if w ≤ 155 then
+                if w ≤ 153 then
+                  if w ≤ 152 then
+                    141
+                  else
+                    414
+                else
+                  if w ≤ 154 then
+                    184
+                  else
+                    89
+              else
+                if w ≤ 157 then
+                  if w ≤ 156 then
+                    26
+                  else
+                    57
+                else
+                  if w ≤ 158 then
+                    276
+                  else
+                    108
+        else
+          if w ≤ 175 then
+            if w ≤ 167 then
+              if w ≤ 163 then
+                if w ≤ 161 then
+                  if w ≤ 160 then
+                    263
+                  else
+                    70
+                else
+                  if w ≤ 162 then
+                    63
+                  else
+                    462
+              else
+                if w ≤ 165 then
+                  if w ≤ 164 then
+                    425
+                  else
+                    268
+                else
+                  if w ≤ 166 then
+                    143
+                  else
+                    28
+            else
+              if w ≤ 171 then
+                if w ≤ 169 then
+                  if w ≤ 168 then
+                    464
+                  else
+                    30
+                else
+                  if w ≤ 170 then
+                    254
+                  else
+                    252
+              else
+                if w ≤ 173 then
+                  if w ≤ 172 then
+                    116
+                  else
+                    485
+                else
+                  if w ≤ 174 then
+                    319
+                  else
+                    250
+          else
+            if w ≤ 183 then
+              if w ≤ 179 then
+                if w ≤ 177 then
+                  if w ≤ 176 then
+                    216
+                  else
+                    150
+                else
+                  if w ≤ 178 then
+                    114
+                  else
+                    359
+              else
+                if w ≤ 181 then
+                  if w ≤ 180 then
+                    240
+                  else
+                    75
+                else
+                  if w ≤ 182 then
+                    483
+                  else
+                    435
+            else
+              if w ≤ 187 then
+                if w ≤ 185 then
+                  if w ≤ 184 then
+                    178
+                  else
+                    300
+                else
+                  if w ≤ 186 then
+                    317
+                  else
+                    207
+              else
+                if w ≤ 189 then
+                  if w ≤ 188 then
+                    311
+                  else
+                    46
+                else
+                  if w ≤ 190 then
+                    248
+                  else
+                    163
+      else
+        if w ≤ 223 then
+          if w ≤ 207 then
+            if w ≤ 199 then
+              if w ≤ 195 then
+                if w ≤ 193 then
+                  if w ≤ 192 then
+                    133
+                  else
+                    214
+                else
+                  if w ≤ 194 then
+                    332
+                  else
+                    39
+              else
+                if w ≤ 197 then
+                  if w ≤ 196 then
+                    13
+                  else
+                    148
+                else
+                  if w ≤ 198 then
+                    138
+                  else
+                    478
+            else
+              if w ≤ 203 then
+                if w ≤ 201 then
+                  if w ≤ 200 then
+                    497
+                  else
+                    112
+                else
+                  if w ≤ 202 then
+                    120
+                  else
+                    50
+              else
+                if w ≤ 205 then
+                  if w ≤ 204 then
+                    124
+                  else
+                    357
+                else
+                  if w ≤ 206 then
+                    411
+                  else
+                    453
+          else
+            if w ≤ 215 then
+              if w ≤ 211 then
+                if w ≤ 209 then
+                  if w ≤ 208 then
+                    238
+                  else
+                    170
+                else
+                  if w ≤ 210 then
+                    98
+                  else
+                    187
+              else
+                if w ≤ 213 then
+                  if w ≤ 212 then
+                    73
+                  else
+                    33
+                else
+                  if w ≤ 214 then
+                    219
+                  else
+                    181
+            else
+              if w ≤ 219 then
+                if w ≤ 217 then
+                  if w ≤ 216 then
+                    481
+                  else
+                    456
+                else
+                  if w ≤ 218 then
+                    222
+                  else
+                    353
+              else
+                if w ≤ 221 then
+                  if w ≤ 220 then
+                    433
+                  else
+                    229
+                else
+                  if w ≤ 222 then
+                    350
+                  else
+                    86
+        else
+          if w ≤ 239 then
+            if w ≤ 231 then
+              if w ≤ 227 then
+                if w ≤ 225 then
+                  if w ≤ 224 then
+                    293
+                  else
+                    366
+                else
+                  if w ≤ 226 then
+                    473
+                  else
+                    176
+              else
+                if w ≤ 229 then
+                  if w ≤ 228 then
+                    23
+                  else
+                    430
+                else
+                  if w ≤ 230 then
+                    337
+                  else
+                    298
+            else
+              if w ≤ 235 then
+                if w ≤ 233 then
+                  if w ≤ 232 then
+                    407
+                  else
+                    280
+                else
+                  if w ≤ 234 then
+                    489
+                  else
+                    315
+              else
+                if w ≤ 237 then
+                  if w ≤ 236 then
+                    54
+                  else
+                    226
+                else
+                  if w ≤ 238 then
+                    284
+                  else
+                    205
+          else
+            if w ≤ 247 then
+              if w ≤ 243 then
+                if w ≤ 241 then
+                  if w ≤ 240 then
+                    393
+                  else
+                    442
+                else
+                  if w ≤ 242 then
+                    309
+                  else
+                    193
+              else
+                if w ≤ 245 then
+                  if w ≤ 244 then
+                    347
+                  else
+                    273
+                else
+                  if w ≤ 246 then
+                    44
+                  else
+                    371
+            else
+              if w ≤ 251 then
+                if w ≤ 249 then
+                  if w ≤ 248 then
+                    201
+                  else
+                    449
+                else
+                  if w ≤ 250 then
+                    246
+                  else
+                    399
+              else
+                if w ≤ 253 then
+                  if w ≤ 252 then
+                    83
+                  else
+                    105
+                else
+                  if w ≤ 254 then
+                    161
+                  else
+                    384
+  else
+    if w ≤ 383 then
+      if w ≤ 319 then
+        if w ≤ 287 then
+          if w ≤ 271 then
+            if w ≤ 263 then
+              if w ≤ 259 then
+                if w ≤ 257 then
+                  if w ≤ 256 then
+                    2
+                  else
+                    131
+                else
+                  if w ≤ 258 then
+                    260
+                  else
+                    290
+              else
+                if w ≤ 261 then
+                  if w ≤ 260 then
+                    419
+                  else
+                    212
+                else
+                  if w ≤ 262 then
+                    234
+                  else
+                    389
+            else
+              if w ≤ 267 then
+                if w ≤ 265 then
+                  if w ≤ 264 then
+                    7
+                  else
+                    330
+                else
+                  if w ≤ 266 then
+                    67
+                  else
+                    363
+              else
+                if w ≤ 269 then
+                  if w ≤ 268 then
+                    17
+                  else
+                    37
+                else
+                  if w ≤ 270 then
+                    341
+                  else
+                    375
+          else
+            if w ≤ 279 then
+              if w ≤ 275 then
+                if w ≤ 273 then
+                  if w ≤ 272 then
+                    11
+                  else
+                    504
+                else
+                  if w ≤ 274 then
+                    470
+                  else
+                    60
+              else
+                if w ≤ 277 then
+                  if w ≤ 276 then
+                    146
+                  else
+                    322
+                else
+                  if w ≤ 278 then
+                    438
+                  else
+                    166
+            else
+              if w ≤ 283 then
+                if w ≤ 281 then
+                  if w ≤ 280 then
+                    136
+                  else
+                    500
+                else
+                  if w ≤ 282 then
+                    173
+                  else
+                    459
+              else
+                if w ≤ 285 then
+                  if w ≤ 284 then
+                    476
+                  else
+                    492
+                else
+                  if w ≤ 286 then
+                    196
+                  else
+                    402
+        else
+          if w ≤ 303 then
+            if w ≤ 295 then
+              if w ≤ 291 then
+                if w ≤ 289 then
+                  if w ≤ 288 then
+                    422
+                  else
+                    20
+                else
+                  if w ≤ 290 then
+                    325
+                  else
+                    495
+              else
+                if w ≤ 293 then
+                  if w ≤ 292 then
+                    94
+                  else
+                    305
+                else
+                  if w ≤ 294 then
+                    91
+                  else
+                    110
+            else
+              if w ≤ 299 then
+                if w ≤ 297 then
+                  if w ≤ 296 then
+                    265
+                  else
+                    427
+                else
+                  if w ≤ 298 then
+                    466
+                  else
+                    118
+              else
+                if w ≤ 301 then
+                  if w ≤ 300 then
+                    152
+                  else
+                    77
+                else
+                  if w ≤ 302 then
+                    302
+                  else
+                    48
+          else
+            if w ≤ 311 then
+              if w ≤ 307 then
+                if w ≤ 305 then
+                  if w ≤ 304 then
+                    334
+                  else
+                    140
+                else
+                  if w ≤ 306 then
+                    122
+                  else
+                    413
+              else
+                if w ≤ 309 then
+                  if w ≤ 308 then
+                    189
+                  else
+                    183
+                else
+                  if w ≤ 310 then
+                    355
+                  else
+                    88
+            else
+              if w ≤ 315 then
+                if w ≤ 313 then
+                  if w ≤ 312 then
+                    295
+                  else
+                    25
+                else
+                  if w ≤ 314 then
+                    409
+                  else
+                    56
+              else
+                if w ≤ 317 then
+                  if w ≤ 316 then
+                    444
+                  else
+                    275
+                else
+                  if w ≤ 318 then
+                    451
+                  else
+                    107
+      else
+        if w ≤ 351 then
+          if w ≤ 335 then
+            if w ≤ 327 then
+              if w ≤ 323 then
+                if w ≤ 321 then
+                  if w ≤ 320 then
+                    262
+                  else
+                    236
+                else
+                  if w ≤ 322 then
+                    69
+                  else
+                    343
+              else
+                if w ≤ 325 then
+                  if w ≤ 324 then
+                    62
+                  else
+                    168
+                else
+                  if w ≤ 326 then
+                    461
+                  else
+                    404
+            else
+              if w ≤ 331 then
+                if w ≤ 329 then
+                  if w ≤ 328 then
+                    424
+                  else
+                    96
+                else
+                  if w ≤ 330 then
+                    267
+                  else
+                    154
+              else
+                if w ≤ 333 then
+                  if w ≤ 332 then
+                    142
+                  else
+                    185
+                else
+                  if w ≤ 334 then
+                    27
+                  else
+                    277
+          else
+            if w ≤ 343 then
+              if w ≤ 339 then
+                if w ≤ 337 then
+                  if w ≤ 336 then
+                    71
+                  else
+                    463
+                else
+                  if w ≤ 338 then
+                    269
+                  else
+                    29
+              else
+                if w ≤ 341 then
+                  if w ≤ 340 then
+                    31
+                  else
+                    253
+                else
+                  if w ≤ 342 then
+                    486
+                  else
+                    251
+            else
+              if w ≤ 347 then
+                if w ≤ 345 then
+                  if w ≤ 344 then
+                    217
+                  else
+                    115
+                else
+                  if w ≤ 346 then
+                    241
+                  else
+                    484
+              else
+                if w ≤ 349 then
+                  if w ≤ 348 then
+                    179
+                  else
+                    318
+                else
+                  if w ≤ 350 then
+                    312
+                  else
+                    249
+        else
+          if w ≤ 367 then
+            if w ≤ 359 then
+              if w ≤ 355 then
+                if w ≤ 353 then
+                  if w ≤ 352 then
+                    215
+                  else
+                    40
+                else
+                  if w ≤ 354 then
+                    149
+                  else
+                    479
+              else
+                if w ≤ 357 then
+                  if w ≤ 356 then
+                    113
+                  else
+                    51
+                else
+                  if w ≤ 358 then
+                    358
+                  else
+                    454
+            else
+              if w ≤ 363 then
+                if w ≤ 361 then
+                  if w ≤ 360 then
+                    239
+                  else
+                    99
+                else
+                  if w ≤ 362 then
+                    74
+                  else
+                    220
+              else
+                if w ≤ 365 then
+                  if w ≤ 364 then
+                    482
+                  else
+                    223
+                else
+                  if w ≤ 366 then
+                    434
+                  else
+                    351
+          else
+            if w ≤ 375 then
+              if w ≤ 371 then
+                if w ≤ 369 then
+                  if w ≤ 368 then
+                    367
+                  else
+                    177
+                else
+                  if w ≤ 370 then
+                    431
+                  else
+                    299
+              else
+                if w ≤ 373 then
+                  if w ≤ 372 then
+                    281
+                  else
+                    316
+                else
+                  if w ≤ 374 then
+                    227
+                  else
+                    206
+            else
+              if w ≤ 379 then
+                if w ≤ 377 then
+                  if w ≤ 376 then
+                    394
+                  else
+                    310
+                else
+                  if w ≤ 378 then
+                    348
+                  else
+                    45
+              else
+                if w ≤ 381 then
+                  if w ≤ 380 then
+                    202
+                  else
+                    247
+                else
+                  if w ≤ 382 then
+                    84
+                  else
+                    162
+    else
+      if w ≤ 447 then
+        if w ≤ 415 then
+          if w ≤ 399 then
+            if w ≤ 391 then
+              if w ≤ 387 then
+                if w ≤ 385 then
+                  if w ≤ 384 then
+                    132
+                  else
+                    291
+                else
+                  if w ≤ 386 then
+                    213
+                  else
+                    390
+              else
+                if w ≤ 389 then
+                  if w ≤ 388 then
+                    331
+                  else
+                    364
+                else
+                  if w ≤ 390 then
+                    38
+                  else
+                    376
+            else
+              if w ≤ 395 then
+                if w ≤ 393 then
+                  if w ≤ 392 then
+                    12
+                  else
+                    471
+                else
+                  if w ≤ 394 then
+                    147
+                  else
+                    439
+              else
+                if w ≤ 397 then
+                  if w ≤ 396 then
+                    137
+                  else
+                    174
+                else
+                  if w ≤ 398 then
+                    477
+                  else
+                    197
+          else
+            if w ≤ 407 then
+              if w ≤ 403 then
+                if w ≤ 401 then
+                  if w ≤ 400 then
+                    21
+                  else
+                    496
+                else
+                  if w ≤ 402 then
+                    306
+                  else
+                    111
+              else
+                if w ≤ 405 then
+                  if w ≤ 404 then
+                    428
+                  else
+                    119
+                else
+                  if w ≤ 406 then
+                    78
+                  else
+                    49
+            else
+              if w ≤ 411 then
+                if w ≤ 409 then
+                  if w ≤ 408 then
+                    335
+                  else
+                    123
+                else
+                  if w ≤ 410 then
+                    190
+                  else
+                    356
+              else
+                if w ≤ 413 then
+                  if w ≤ 412 then
+                    296
+                  else
+                    410
+                else
+                  if w ≤ 414 then
+                    445
+                  else
+                    452
+        else
+          if w ≤ 431 then
+            if w ≤ 423 then
+              if w ≤ 419 then
+                if w ≤ 417 then
+                  if w ≤ 416 then
+                    237
+                  else
+                    344
+                else
+                  if w ≤ 418 then
+                    169
+                  else
+                    405
+              else
+                if w ≤ 421 then
+                  if w ≤ 420 then
+                    97
+                  else
+                    155
+                else
+                  if w ≤ 422 then
+                    186
+                  else
+                    278
+            else
+              if w ≤ 427 then
+                if w ≤ 425 then
+                  if w ≤ 424 then
+                    72
+                  else
+                    270
+                else
+                  if w ≤ 426 then
+                    32
+                  else
+                    487
+              else
+                if w ≤ 429 then
+                  if w ≤ 428 then
+                    218
+                  else
+                    242
+                else
+                  if w ≤ 430 then
+                    180
+                  else
+                    313
+          else
+            if w ≤ 439 then
+              if w ≤ 435 then
+                if w ≤ 433 then
+                  if w ≤ 432 then
+                    41
+                  else
+                    480
+                else
+                  if w ≤ 434 then
+                    52
+                  else
+                    455
+              else
+                if w ≤ 437 then
+                  if w ≤ 436 then
+                    100
+                  else
+                    221
+                else
+                  if w ≤ 438 then
+                    224
+                  else
+                    352
+            else
+              if w ≤ 443 then
+                if w ≤ 441 then
+                  if w ≤ 440 then
+                    368
+                  else
+                    432
+                else
+                  if w ≤ 442 then
+                    282
+                  else
+                    228
+              else
+                if w ≤ 445 then
+                  if w ≤ 444 then
+                    395
+                  else
+                    349
+                else
+                  if w ≤ 446 then
+                    203
+                  else
+                    85
+      else
+        if w ≤ 479 then
+          if w ≤ 463 then
+            if w ≤ 455 then
+              if w ≤ 451 then
+                if w ≤ 449 then
+                  if w ≤ 448 then
+                    292
+                  else
+                    391
+                else
+                  if w ≤ 450 then
+                    365
+                  else
+                    377
+              else
+                if w ≤ 453 then
+                  if w ≤ 452 then
+                    472
+                  else
+                    440
+                else
+                  if w ≤ 454 then
+                    175
+                  else
+                    198
+            else
+              if w ≤ 459 then
+                if w ≤ 457 then
+                  if w ≤ 456 then
+                    22
+                  else
+                    307
+                else
+                  if w ≤ 458 then
+                    429
+                  else
+                    79
+              else
+                if w ≤ 461 then
+                  if w ≤ 460 then
+                    336
+                  else
+                    191
+                else
+                  if w ≤ 462 then
+                    297
+                  else
+                    446
+          else
+            if w ≤ 471 then
+              if w ≤ 467 then
+                if w ≤ 465 then
+                  if w ≤ 464 then
+                    345
+                  else
+                    406
+                else
+                  if w ≤ 466 then
+                    156
+                  else
+                    279
+              else
+                if w ≤ 469 then
+                  if w ≤ 468 then
+                    271
+                  else
+                    488
+                else
+                  if w ≤ 470 then
+                    243
+                  else
+                    314
+            else
+              if w ≤ 475 then
+                if w ≤ 473 then
+                  if w ≤ 472 then
+                    42
+                  else
+                    53
+                else
+                  if w ≤ 474 then
+                    101
+                  else
+                    225
+              else
+                if w ≤ 477 then
+                  if w ≤ 476 then
+                    369
+                  else
+                    283
+                else
+                  if w ≤ 478 then
+                    396
+                  else
+                    204
+        else
+          if w ≤ 495 then
+            if w ≤ 487 then
+              if w ≤ 483 then
+                if w ≤ 481 then
+                  if w ≤ 480 then
+                    392
+                  else
+                    378
+                else
+                  if w ≤ 482 then
+                    441
+                  else
+                    199
+              else
+                if w ≤ 485 then
+                  if w ≤ 484 then
+                    308
+                  else
+                    80
+                else
+                  if w ≤ 486 then
+                    192
+                  else
+                    447
+            else
+              if w ≤ 491 then
+                if w ≤ 489 then
+                  if w ≤ 488 then
+                    346
+                  else
+                    157
+                else
+                  if w ≤ 490 then
+                    272
+                  else
+                    244
+              else
+                if w ≤ 493 then
+                  if w ≤ 492 then
+                    43
+                  else
+                    102
+                else
+                  if w ≤ 494 then
+                    370
+                  else
+                    397
+          else
+            if w ≤ 503 then
+              if w ≤ 499 then
+                if w ≤ 497 then
+                  if w ≤ 496 then
+                    379
+                  else
+                    200
+                else
+                  if w ≤ 498 then
+                    81
+                  else
+                    448
+              else
+                if w ≤ 501 then
+                  if w ≤ 500 then
+                    158
+                  else
+                    245
+                else
+                  if w ≤ 502 then
+                    103
+                  else
+                    398
+            else
+              if w ≤ 507 then
+                if w ≤ 505 then
+                  if w ≤ 504 then
+                    380
+                  else
+                    82
+                else
+                  if w ≤ 506 then
+                    159
+                  else
+                    104
+              else
+                if w ≤ 509 then
+                  if w ≤ 508 then
+                    381
+                  else
+                    160
+                else
+                  if w ≤ 510 then
+                    382
+                  else
+                    383
+
+/-- O(log 36 = 6-step) balanced binary-tree `Z_3 x Z_3` L-triomino (`0x00b`) orientation & phase decoder. -/
+def kSc2OriDecode (mask9 : Nat) : Option (Fin 3 × Fin 3 × Fin 4) :=
+  if mask9 ≤ 134 then
+    if mask9 ≤ 41 then
+      if mask9 ≤ 22 then
+        if mask9 ≤ 13 then
+          if mask9 ≤ 11 then
+            if mask9 == 11 then some (⟨0, by decide⟩, ⟨0, by decide⟩, ⟨0, by decide⟩) else none
+          else
+            if mask9 == 13 then some (⟨0, by decide⟩, ⟨1, by decide⟩, ⟨3, by decide⟩) else none
+        else
+          if mask9 ≤ 19 then
+            if mask9 == 19 then some (⟨0, by decide⟩, ⟨2, by decide⟩, ⟨3, by decide⟩) else none
+          else
+            if mask9 == 22 then some (⟨2, by decide⟩, ⟨0, by decide⟩, ⟨0, by decide⟩) else none
+      else
+        if mask9 ≤ 26 then
+          if mask9 ≤ 25 then
+            if mask9 == 25 then some (⟨2, by decide⟩, ⟨0, by decide⟩, ⟨1, by decide⟩) else none
+          else
+            if mask9 == 26 then some (⟨2, by decide⟩, ⟨2, by decide⟩, ⟨2, by decide⟩) else none
+        else
+          if mask9 ≤ 37 then
+            if mask9 == 37 then some (⟨1, by decide⟩, ⟨0, by decide⟩, ⟨0, by decide⟩) else none
+          else
+            if mask9 ≤ 38 then
+              if mask9 == 38 then some (⟨0, by decide⟩, ⟨0, by decide⟩, ⟨3, by decide⟩) else none
+            else
+              if mask9 == 41 then some (⟨1, by decide⟩, ⟨2, by decide⟩, ⟨2, by decide⟩) else none
+    else
+      if mask9 ≤ 67 then
+        if mask9 ≤ 50 then
+          if mask9 ≤ 44 then
+            if mask9 == 44 then some (⟨2, by decide⟩, ⟨1, by decide⟩, ⟨1, by decide⟩) else none
+          else
+            if mask9 == 50 then some (⟨2, by decide⟩, ⟨2, by decide⟩, ⟨1, by decide⟩) else none
+        else
+          if mask9 ≤ 52 then
+            if mask9 == 52 then some (⟨0, by decide⟩, ⟨2, by decide⟩, ⟨2, by decide⟩) else none
+          else
+            if mask9 == 67 then some (⟨1, by decide⟩, ⟨0, by decide⟩, ⟨1, by decide⟩) else none
+      else
+        if mask9 ≤ 88 then
+          if mask9 ≤ 69 then
+            if mask9 == 69 then some (⟨1, by decide⟩, ⟨1, by decide⟩, ⟨2, by decide⟩) else none
+          else
+            if mask9 == 88 then some (⟨0, by decide⟩, ⟨2, by decide⟩, ⟨0, by decide⟩) else none
+        else
+          if mask9 ≤ 104 then
+            if mask9 == 104 then some (⟨2, by decide⟩, ⟨1, by decide⟩, ⟨3, by decide⟩) else none
+          else
+            if mask9 ≤ 131 then
+              if mask9 == 131 then some (⟨2, by decide⟩, ⟨1, by decide⟩, ⟨2, by decide⟩) else none
+            else
+              if mask9 == 134 then some (⟨1, by decide⟩, ⟨2, by decide⟩, ⟨1, by decide⟩) else none
+  else
+    if mask9 ≤ 296 then
+      if mask9 ≤ 194 then
+        if mask9 ≤ 176 then
+          if mask9 ≤ 152 then
+            if mask9 == 152 then some (⟨2, by decide⟩, ⟨2, by decide⟩, ⟨3, by decide⟩) else none
+          else
+            if mask9 == 176 then some (⟨2, by decide⟩, ⟨2, by decide⟩, ⟨0, by decide⟩) else none
+        else
+          if mask9 ≤ 193 then
+            if mask9 == 193 then some (⟨0, by decide⟩, ⟨1, by decide⟩, ⟨0, by decide⟩) else none
+          else
+            if mask9 == 194 then some (⟨1, by decide⟩, ⟨2, by decide⟩, ⟨3, by decide⟩) else none
+      else
+        if mask9 ≤ 208 then
+          if mask9 ≤ 200 then
+            if mask9 == 200 then some (⟨0, by decide⟩, ⟨0, by decide⟩, ⟨1, by decide⟩) else none
+          else
+            if mask9 == 208 then some (⟨2, by decide⟩, ⟨0, by decide⟩, ⟨2, by decide⟩) else none
+        else
+          if mask9 ≤ 261 then
+            if mask9 == 261 then some (⟨1, by decide⟩, ⟨1, by decide⟩, ⟨1, by decide⟩) else none
+          else
+            if mask9 ≤ 262 then
+              if mask9 == 262 then some (⟨0, by decide⟩, ⟨1, by decide⟩, ⟨2, by decide⟩) else none
+            else
+              if mask9 == 296 then some (⟨1, by decide⟩, ⟨2, by decide⟩, ⟨0, by decide⟩) else none
+    else
+      if mask9 ≤ 328 then
+        if mask9 ≤ 321 then
+          if mask9 ≤ 304 then
+            if mask9 == 304 then some (⟨2, by decide⟩, ⟨0, by decide⟩, ⟨3, by decide⟩) else none
+          else
+            if mask9 == 321 then some (⟨1, by decide⟩, ⟨1, by decide⟩, ⟨3, by decide⟩) else none
+        else
+          if mask9 ≤ 324 then
+            if mask9 == 324 then some (⟨1, by decide⟩, ⟨1, by decide⟩, ⟨0, by decide⟩) else none
+          else
+            if mask9 == 328 then some (⟨1, by decide⟩, ⟨0, by decide⟩, ⟨2, by decide⟩) else none
+      else
+        if mask9 ≤ 386 then
+          if mask9 ≤ 352 then
+            if mask9 == 352 then some (⟨0, by decide⟩, ⟨1, by decide⟩, ⟨1, by decide⟩) else none
+          else
+            if mask9 == 386 then some (⟨2, by decide⟩, ⟨1, by decide⟩, ⟨0, by decide⟩) else none
+        else
+          if mask9 ≤ 388 then
+            if mask9 == 388 then some (⟨1, by decide⟩, ⟨0, by decide⟩, ⟨3, by decide⟩) else none
+          else
+            if mask9 ≤ 400 then
+              if mask9 == 400 then some (⟨0, by decide⟩, ⟨2, by decide⟩, ⟨1, by decide⟩) else none
+            else
+              if mask9 == 416 then some (⟨0, by decide⟩, ⟨0, by decide⟩, ⟨2, by decide⟩) else none
+
 end CaracalBounds

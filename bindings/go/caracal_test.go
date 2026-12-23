@@ -8,7 +8,7 @@ import (
 )
 
 func TestBlank(t *testing.T) {
-	for p := Far; p <= M3; p++ {
+	for p := Far; p <= SC2; p++ {
 		d, err := New(96, 96, p)
 		if err != nil {
 			t.Fatal(err)
@@ -24,7 +24,7 @@ func TestBlank(t *testing.T) {
 }
 
 func TestMetrology(t *testing.T) {
-	for p := Far; p <= M3; p++ {
+	for p := Far; p <= SC2; p++ {
 		d, err := New(275, 275, p)
 		if err != nil {
 			t.Fatal(err)

@@ -10,7 +10,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n) {
                          (data[1] & 1) ? sizeof mem - 1 : size_t(data[0])};
   caracal_config_t cfg;
   caracal_config_init(&cfg);
-  cfg.profile = data[0] % 5;
+  cfg.profile = data[0] % 6;
   auto &c = cfg.camera;
   c.fx = c.fy = 350;
   c.cx = c.cy = 32;

@@ -19,6 +19,7 @@ const (
 	Array16
 	M1
 	M3
+	SC2
 )
 
 const (
@@ -106,7 +107,7 @@ type Detector struct {
 }
 
 func New(w, h, profile int) (*Detector, error) {
-	if w < 32 || h < 32 || w > 16384 || h > 16384 || profile < 0 || profile > 4 || C.caracal_abi_version() != 1 {
+	if w < 32 || h < 32 || w > 16384 || h > 16384 || profile < 0 || profile > 5 || C.caracal_abi_version() != 1 {
 		return nil, errors.New("invalid detector or ABI")
 	}
 	n := C.caracal_workspace_size(C.int(w), C.int(h))
@@ -212,7 +213,7 @@ func (r *Detector) DetectWithOptions(gray []byte, stride int, camera Camera, sid
 
 // Render returns an antialiased square print with the default quiet zone.
 func Render(profile, id, pixels int) ([]byte, error) {
-	if profile < Far || profile > M3 || id < 0 || id > 4095 || pixels < 16 || pixels > 16384 {
+	if profile < Far || profile > SC2 || id < 0 || id > 4095 || pixels < 16 || pixels > 16384 {
 		return nil, errors.New("invalid marker")
 	}
 	var o C.caracal_render_options_t

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const BASE_TUS: &[&str] = &[
+    "src/caracal_sc2.cpp",
     "src/caracal/position.cpp",
     "src/caracal/calibrate.cpp",
     "src/caracal/api.cpp",

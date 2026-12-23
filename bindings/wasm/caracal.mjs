@@ -7,7 +7,7 @@ export const Status = Object.freeze({
   DEGENERATE: 5,
   NO_CONVERGENCE: 6,
 });
-export const Profile = Object.freeze({FAR: 0, GRID: 1, ARRAY16: 2, M1: 3, M3: 4});
+export const Profile = Object.freeze({FAR: 0, GRID: 1, ARRAY16: 2, M1: 3, M3: 4, SC2: 5});
 export const Backend = Object.freeze({
   AUTO: 0,
   SCALAR: 1,
@@ -172,12 +172,12 @@ export async function createCaracal(binary) {
     },
     printWidth(profile) {
       ensureAlive();
-      integer(profile, 0, 4, 'profile');
+      integer(profile, 0, 5, 'profile');
       return e.caracal_print_width(profile);
     },
     ink(profile, id, width, u, v) {
       ensureAlive();
-      integer(profile, 0, 4, 'profile');
+      integer(profile, 0, 5, 'profile');
       integer(id, 0, 4095, 'id');
       return e.caracal_ink(
         profile,
@@ -232,7 +232,7 @@ export async function createCaracal(binary) {
       }
       const v = ensureBytes(arenaStart);
       e.caracal_render_options_init(config >>> 0);
-      v.setUint32(config + 8, integer(options.profile ?? 0, 0, 4, 'profile'), true);
+      v.setUint32(config + 8, integer(options.profile ?? 0, 0, 5, 'profile'), true);
       v.setUint32(config + 12, integer(options.id ?? 0, 0, 4095, 'id'), true);
       v.setUint32(config + 28, integer(options.logo ?? 0, 0, 2, 'logo'), true);
       if (options.logo_width !== undefined) {
@@ -301,7 +301,7 @@ export async function createCaracal(binary) {
       if (end > MAX_WASM_ALLOC) throw new RangeError('render arena overflow');
       const v = ensureBytes(end);
       e.caracal_render_options_init(config >>> 0);
-      v.setUint32(config + 8, integer(profile, 0, 4, 'profile'), true);
+      v.setUint32(config + 8, integer(profile, 0, 5, 'profile'), true);
       v.setUint32(config + 12, integer(id, 0, 4095, 'id'), true);
       v.setUint32(config + 16, pixels, true);
       v.setFloat64(config + 40, finite(quiet, 'quiet'), true);
@@ -313,7 +313,7 @@ export async function createCaracal(binary) {
       const base = userBump >>> 0;
       let v = ensureBytes(base + 16);
       e.caracal_render_options_init(config >>> 0);
-      v.setUint32(config + 8, integer(profile, 0, 4, 'profile'), true);
+      v.setUint32(config + 8, integer(profile, 0, 5, 'profile'), true);
       v.setUint32(config + 12, integer(id, 0, 4095, 'id'), true);
       v.setFloat64(config + 32, finite(side_mm, 'side_mm'), true);
       v.setFloat64(config + 40, finite(quiet, 'quiet'), true);
@@ -386,7 +386,7 @@ export async function createCaracal(binary) {
       const v = ensureBytes(totalEnd);
 
       e.caracal_config_init(config >>> 0);
-      v.setUint32(config + 8, integer(profile, 0, 4, 'profile'), true);
+      v.setUint32(config + 8, integer(profile, 0, 5, 'profile'), true);
       v.setUint32(config + 12, integer(backend, 0, 5, 'backend'), true);
       v.setUint32(config + 16, integer(flags, 0, 127, 'flags'), true);
       v.setFloat64(config + 24, finite(side_m, 'side_m'), true);

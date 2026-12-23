@@ -1,6 +1,6 @@
-# `caracal_bounds` — Zero-Mathlib Lean 4 Formal Verification Suite for `CARACAL_1.0`
+# `caracal_bounds` — Zero-Mathlib Lean 4 Formal Verification Suite for `CARACAL_1.0` & `CARACAL_2.0` (`Caracal-SC2`)
 
-`caracal_bounds` is a self-contained, **Zero-Mathlib (`Init`-only)** Lean 4 (`leanprover/lean4:v4.35.0-rc2`) formal proof package verifying all **13** foundational algebraic, combinatorial, fixed-point SIMD, statistical false-alarm, multi-scale branch-and-bound, and planar-homography camera-calibration theorems underlying `CARACAL_1.0`.
+`caracal_bounds` is a self-contained, **Zero-Mathlib (`Init`-only)** Lean 4 (`leanprover/lean4:v4.35.0-rc2`) formal proof package verifying all **17** foundational algebraic, combinatorial, fixed-point SIMD, statistical false-alarm, multi-scale branch-and-bound, planar-homography camera-calibration (`01..13`, `CARACAL_1.0`), and scale-continuous `50 m -> 3 cm` `Caracal-SC2` sparse-albedo contrast, `3 × 3` `GF(8)` rotation-unique De Bruijn micro-torus, `16`-ring golden-angle coverage, and `[GF(8)]^9` sphere-packing / `min_win_votes >= 2` `H0` consensus theorems (`14..17`, `CARACAL_2.0`).
 
 Every theorem is checked with **`0` external dependencies** (`packages = []` in [lake-manifest.json](lake-manifest.json)), **`0` `sorry`**, **`0` custom axioms** (only Lean's standard kernel foundations `{propext, Quot.sound, Classical.choice}`), and **`0` compiler-trust reductions** (`0` `native_decide` / `Lean.ofReduceBool` / `Lean.trustCompiler`), and is independently verified by `leanchecker`, `con-ron`, and `nanoda_bin`.
 
@@ -19,14 +19,15 @@ Every theorem is checked with **`0` external dependencies** (`packages = []` in 
 | [CaracalBounds/VtcH0.lean](CaracalBounds/VtcH0.lean) | **Pillar D (Theorems `08..09`):** `+1/+1` bit `ALLOW_MIRRORED` / `ALLOW_INVERTED` prior-debit invariance & VTC $`H_0`$ union-bound false-accept guarantee ($`P_{H_0}(\text{FA}) \le 2^{-\tau}`$) |
 | [CaracalBounds/MultiScale.lean](CaracalBounds/MultiScale.lean) | **Pillar E (Theorems `10..12`):** Multi-scale `M1`/`M3` 2D prefix row-wrap prevention, $`q`$-ary ($`q \in \{4, 8\}`$) Walsh pip inversion & zero-slack `rem_ub` suffix pruning |
 | [CaracalBounds/Calibration.lean](CaracalBounds/Calibration.lean) | **Pillar F (Theorem `13`):** Zhang (2000) planar-homography Image-of-the-Absolute-Conic (`IAC`) orthogonality, equal-norm constraints & positive-definiteness |
-| [Challenge.lean](Challenge.lean) | Definition-only specification ledger (`stmt_01 .. stmt_13`), importing `CaracalBounds.Defs` and `CaracalBounds.Fixtures` **only** |
-| [Solution.lean](Solution.lean) | Direct `isDefEq` theorem bindings (`sol_01 .. sol_13`) exported for external multi-kernel verification via [comparator.json](comparator.json) |
-| [AxiomAudit.lean](AxiomAudit.lean) | Fail-closed compile-time metaprogramming audit enforcing 6 kernel invariants + **13/13** unconditional ground non-vacuity witnesses (`witness_01 .. witness_13`) |
+| [CaracalBounds/ScaleContinuousSc2.lean](CaracalBounds/ScaleContinuousSc2.lean) | **Pillar G (Theorems `14..17`, `Caracal-SC2`):** Sparse micro-lattice `+3.28 dB` far-field contrast gain over `0.80`-fill `M1`, closed-form `512 × 512 × 4` `3 × 3` `GF(8)` rotation-unique De Bruijn micro-torus left-inverse & injectivity, `16`-ring `0.60^j` golden-angle continuous dual-ring coverage (`53.33 m -> 6 mm`, incl. `50 m -> 3 cm`), and `[GF(8)]^9` Hamming sphere-packing impossibility + `min_win_votes >= 2` `H0` consensus bound |
+| [Challenge.lean](Challenge.lean) | Definition-only specification ledger (`stmt_01 .. stmt_17`), importing `CaracalBounds.Defs` and `CaracalBounds.Fixtures` **only** |
+| [Solution.lean](Solution.lean) | Direct `isDefEq` theorem bindings (`sol_01 .. sol_17`) exported for external multi-kernel verification via [comparator.json](comparator.json) |
+| [AxiomAudit.lean](AxiomAudit.lean) | Fail-closed compile-time metaprogramming audit enforcing 6 kernel invariants + **17/17** unconditional ground non-vacuity witnesses (`witness_01 .. witness_17`) |
 | [formalization.yaml](formalization.yaml) | Machine-readable `formalization.yaml` (`v0.4`) declaration manifest synchronized with [comparator.json](comparator.json) |
 
 ---
 
-## 2. Complete Theorem Ledger (`01..13`)
+## 2. Complete Theorem Ledger (`01..17`)
 
 | ID | Theorem (`CaracalBounds.*`) | Module | Core Verified Guarantee |
 | :-: | :--- | :--- | :--- |
@@ -43,6 +44,10 @@ Every theorem is checked with **`0` external dependencies** (`packages = []` in 
 | `11` | `ms_walsh_pip_identity_and_pmax` | `MultiScale` | Exact $`q`$-ary ($`q = 4`$ `M1`, $`q = 8`$ `M3`) boolean-cube Walsh pip inversion $`\sum_{j \lt q} (-1)^{\mathrm{popcount}((\mathrm{pip} \oplus \mathrm{bias}) \mathbin{\&} j)} v_j = q \cdot p[\mathrm{pip}]`$ and $`T(a,\mathrm{id}) \le q \cdot \mathrm{ub\_raw}`$ |
 | `12` | `ms_rem_ub_suffix_pruning_exact` | `MultiScale` | Monotone checkpoint envelope $`\mathrm{ub\_raw}(\mathrm{full}) \le \mathrm{ub\_raw}(k) + \mathrm{rem\_ub}[k+1]`$, zero-slack equivalence $`q \cdot u \le \theta \leftrightarrow u \le \lfloor \theta / q \rfloor`$, and lossless branch-and-bound pruning |
 | `13` | `zhang_iac_homography_orthogonality` | `Calibration` | Exact adjugate inversion $`\mathrm{adj}(K)(Kr) = (f_x f_y d)\,r`$, Zhang's IAC homography constraints ($`h_1^\top B h_2 = 0`$, $`h_1^\top B h_1 = h_2^\top B h_2`$), symmetry, and strict positive-definiteness of $`B`$ |
+| `14` | `sparse_albedo_farfield_contrast_gain` | `ScaleContinuousSc2` | Monotonicity of far-field antipodal macro-cell contrast $`(2 n - d) / d`$ and exact `> 2x` (`+3.28 dB`) energy gain of `15/16`-fill (`4900 > 2 × 2304`) and `94.6%`-white `Caracal-SC2` (`< 0.50 dB` cost vs unmodulated white) over `4/5`-fill `Caracal M1` |
+| `15` | `debruijn_gf8_3x3_dihedral_unique_torus_injectivity` | `ScaleContinuousSc2` | `C_4` rotation inversion on `3 × 3` `GF(8)` windows, `36/36` `Z_3 × Z_3` L-triomino (`0x00b`) orientation-phase decoding, `512/512` Order-9 De Bruijn word inversion, closed-form `O(1)` left-inverse recovery across all `512 × 512 × 4 = 1,048,576` oriented windows (covering `64 × 64` Tier M & `256 × 256` Tier F), and universal zero-collision injectivity |
+| `16` | `golden_angle_concentric_16ring_scale_coverage` | `ScaleContinuousSc2` | Explicit dual-ring (`>= 52` fiducial spots) `[18 px, 225 px]` focal-plane annulus selector across every millimeter $`z_{\mathrm{mm}} \in [6, 53{,}333]`$ (strictly covering `50.00 m -> 3.0 cm`), plus $`\ge 6{,}492\text{ mdeg}`$ adjacent and $`\ge 588\text{ mdeg}`$ all-pairs golden-angle separation modulo the `36,000 mdeg` 10-spot period |
+| `17` | `sc2_multi_window_consensus_and_sphere_packing_bound` | `ScaleContinuousSc2` | On $`[\mathrm{GF}(8)]^9`$ ($`8^9 = 134{,}217{,}728`$), `N = 256` (`262,144` windows) packs radius-1 balls at `12.5%` ($`16{,}777{,}216 \le 8^9`$, permitting $`d_{\mathrm{sym}} \ge 2`$) while radius-2 balls overflow ($`262{,}144 \times 1{,}828 = 479{,}199{,}232 \gt 8^9`$), and `min_win_votes >= 2` cuts uniform $`H_0`$ pair match mass from $`1 / 512`$ (`9` cells) to $`1 / 262{,}144`$ (`12` overlapping cells) and $`1 / 2^{36}`$ (`18` disjoint cells) |
 
 ---
 
@@ -95,6 +100,10 @@ lake env leanexport Solution -- \
   Solution.sol_10_ms_prefix_2d_no_row_wrap \
   Solution.sol_11_ms_walsh_pip_identity_and_pmax \
   Solution.sol_12_ms_rem_ub_suffix_pruning_exact \
-  Solution.sol_13_zhang_iac_homography_orthogonality > /tmp/caracal_cone.export
+  Solution.sol_13_zhang_iac_homography_orthogonality \
+  Solution.sol_14_sparse_albedo_farfield_contrast_gain \
+  Solution.sol_15_debruijn_gf8_3x3_dihedral_unique_torus_injectivity \
+  Solution.sol_16_golden_angle_concentric_16ring_scale_coverage \
+  Solution.sol_17_sc2_multi_window_consensus_and_sphere_packing_bound > /tmp/caracal_cone.export
 lake env con-ron --verified /tmp/caracal_cone.export
 ```

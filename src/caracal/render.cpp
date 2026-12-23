@@ -1,3 +1,4 @@
+#include "../caracal_sc2.hpp"
 #include "caracal/caracal.h"
 #include <algorithm>
 #include <bit>
@@ -13,7 +14,7 @@ caracal_status_t caracal_logo_mask(const Options *o, uint64_t *mask) {
     return CARACAL_INVALID_ARGUMENT;
   if (o->abi_version != 1 || o->struct_size != sizeof(*o))
     return CARACAL_ABI_MISMATCH;
-  if (o->profile > 4 || o->id >= (o->profile == 2 ? 4096u : 3664u) ||
+  if (o->profile > CARACAL_SC2 || o->id >= (o->profile == 2 ? 4096u : 3664u) ||
       o->pixels < 16 || o->pixels > 16384 || o->white > 255 ||
       o->black >= o->white ||
       !(o->side_mm >= .001 && o->side_mm <= 100000 && o->quiet >= 0 &&
@@ -103,6 +104,8 @@ int boundary(int p, int i, bool vertical) {
 } // namespace
 caracal_status_t caracal_render_gray(const Options *o, uint8_t *gray,
                                      int stride, size_t bytes) {
+  if (o && o->profile == CARACAL_SC2)
+    return caracal::sc2_render_gray(o, gray, stride, bytes);
   uint64_t mask;
   auto status = caracal_logo_mask(o, &mask);
   if (status)
@@ -133,6 +136,8 @@ caracal_status_t caracal_render_svg(const Options *o, char *buf, size_t bytes,
                                     size_t *required) {
   if (!required)
     return CARACAL_INVALID_ARGUMENT;
+  if (o && o->profile == CARACAL_SC2)
+    return caracal::sc2_render_svg(o, buf, bytes, required);
   uint64_t mask;
   auto status = caracal_logo_mask(o, &mask);
   if (status)

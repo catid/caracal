@@ -35,7 +35,8 @@ typedef enum {
   CARACAL_GRID,
   CARACAL_ARRAY16,
   CARACAL_M1,
-  CARACAL_M3
+  CARACAL_M3,
+  CARACAL_SC2
 } caracal_profile_t;
 typedef enum {
   CARACAL_AUTO,

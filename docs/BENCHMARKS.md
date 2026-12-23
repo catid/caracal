@@ -13,6 +13,7 @@ The machine for this run was an AMD Ryzen Threadripper PRO 9985WX with Linux log
 | ARRAY16 | 232.305 | 230.634–254.498 | 4,304.68 |
 | M1 | 1,110.502 | 1,058.773–1,119.268 | 900.49 |
 | M3 | 994.698 | 916.192–1,039.685 | 1,005.33 |
+| SC2 | 2,930.702 | 2,899.914–3,080.089 | 341.22 |
 
 The timed region includes search, decoding, refinement and pose. Frame creation and workspace allocation happen before timing. Throughput is the reciprocal of the median latency. These warm-cache results describe one easy target per profile. Negative frames, heavy distortion, multiple prints and partial views can cost much more.
 
@@ -74,6 +75,17 @@ On borderless ARRAY16 sheets, 10 px of smear plus 4.0 px vibration erases local 
 | 40 px | `CARACAL_FLAG_MOTION_BLUR` | 43.8% (28/64) | 2.1 mm | 7.0 mm | 0.53° | 14.62 ms |
 
 Across 120 motion-blurred impostor frames spanning random checkerboards, QR-like binary grids, stripe patterns and noise, both GRID and ARRAY16 recorded zero false accepts (`0 / 120`), zero dynamic heap allocations and identical decoded poses across scalar, AVX2 and AVX-512BW backends.
+
+## Scale-continuous 50 m to 3 cm descent (`CARACAL_SC2`)
+
+Run `ctest --test-dir build -V -R test_caracal_sc2`. An independent perspective subpixel renderer projects a 4.0 m `CARACAL_SC2` pad into 640 × 480 frames (`f = 600 px`) across full `360°` yaw, random 3D tilt and fixed-focus `f/2` defocus $`\sigma_{\mathrm{px}}(z) = \sqrt{0.81^2 + (0.030 / z)^2}`$, using zero heap allocations (`--wrap=malloc`) inside the existing `caracal_workspace_size(640, 480)` arena.
+
+| Regime | Altitude & Conditions | Lock Rate | `3 cm` Z RMS |
+| --- | --- | ---: | ---: |
+| Centered blind descent | `50.0 m → 0.030 m` (`12` altitudes × `8` poses, IDs `0..3663`) | `100.0%` (`96 / 96`) | `1.03 µm` (`33.89 mm` @ `50 m`) |
+| `180 mm` wind-drift blind descent | `0.50 m → 0.030 m` (`14°` tilt, full `360°` yaw, clean) | `100.0%` (`96 / 96`; `16 / 16` @ `3 cm`) | `2.66 µm` |
+| `15%` dirt + `20°` tilt + `180 mm` drift | Cold-start @ `15 cm` → tracked `10 → 7 → 5 → 3 cm` | `100.0%` (`32 / 32` @ `15 cm`) → `96.9%` (`31 / 32` @ `3 cm`) | `< 1.0 mm` |
+| Clutter & random `GF(8)` lattices | `150` tarmac + `150` checker + `150` gravel + `200` random `GF(8)` | `0 / 650` false accepts | — |
 
 ## Stress and rejection
 

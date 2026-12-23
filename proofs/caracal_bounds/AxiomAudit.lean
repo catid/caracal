@@ -208,6 +208,48 @@ theorem witness_13 :
             kAuditK { x := 1, y := 0, z := 0 }).2
             (by decide) (by decide) (by decide) (by decide)⟩
 
+
+/-- Witness 14: Live ground instantiation of `sparse_albedo_farfield_contrast_gain` comparing
+    `15/16`-fill `Caracal-SC` and `946/1000`-fill `Caracal-SC2` against `4/5`-fill `Caracal M1`. -/
+theorem witness_14 :
+    scFarContrast 4 5 * 16 ≤ scFarContrast 15 16 * 5 ∧
+    2 * (scFarEnergyNum 4 5 * (16 * 16)) < scFarEnergyNum 15 16 * (5 * 5) ∧
+    2 * (scFarEnergyNum 4 5 * (1000 * 1000)) < scFarEnergyNum 946 1000 * (5 * 5) := by
+  have h := CaracalBounds.sparse_albedo_farfield_contrast_gain
+  exact ⟨h.1 4 5 15 16 (by decide) (by decide) (by decide), h.2.1.2.2, h.2.2.1⟩
+
+/-- Witness 15: Live ground instantiation of `debruijn_gf8_3x3_dihedral_unique_torus_injectivity`
+    at `180 mm` off-center Tier-F coordinates `(x0 = 187, y0 = 213)` rotated by `270 deg` (`r = 3`). -/
+theorem witness_15 :
+    sc2Decode3x3 kSc2Db9Inv kSc2OriDecode
+      (sc2Rot3x3 ⟨3, by decide⟩ (sc2Crop3x3 kSc2Db9Bit 187 213)) =
+      some (187, 213, ⟨3, by decide⟩) := by
+  exact CaracalBounds.debruijn_gf8_3x3_dihedral_unique_torus_injectivity.2.2.2.1
+    187 213 ⟨3, by decide⟩ (by decide) (by decide)
+
+/-- Witness 16: Live ground instantiation of `golden_angle_concentric_16ring_scale_coverage` at
+    both extremes (`z = 50,000 mm = 50 m` and `z = 30 mm = 3 cm`) plus golden-angle separation. -/
+theorem witness_16 :
+    sc2RingInAnnulus 18 225 50000 (sc2SelectRingPair 50000).1 ∧
+    sc2RingInAnnulus 18 225 30 (sc2SelectRingPair 30).2 ∧
+    588 ≤ sc2CyclicDistMdeg 36000 (sc2GoldenPhase10Mdeg ⟨0, by decide⟩) (sc2GoldenPhase10Mdeg ⟨13, by decide⟩) := by
+  have h := CaracalBounds.golden_angle_concentric_16ring_scale_coverage
+  have h50 := h.2.1 50000 (by decide) (by decide)
+  have h03 := h.2.1 30 (by decide) (by decide)
+  have hGa := h.2.2.2 ⟨0, by decide⟩ ⟨13, by decide⟩ (by decide)
+  exact ⟨h50.2.1, h03.2.2, hGa⟩
+
+
+/-- Witness 17: Live ground instantiation of `sc2_multi_window_consensus_and_sphere_packing_bound`
+    verifying radius-2 sphere-packing overflow (`8^9 < 262,144 * 1,828`) and 2-window `H0` false-accept
+    suppression (`262,144 * 262,144 = 8^{12}`). -/
+theorem witness_17 :
+    sc2Gf8SpaceCard 9 < sc2OrientedKeyCount 256 * sc2HammingBallVol9 8 2 ∧
+    sc2OrientedKeyCount 256 * 262144 = sc2Gf8SpaceCard 12 ∧
+    sc2OrientedKeyCount 64 ≤ sc2Gf8SpaceCard 12 := by
+  have h := CaracalBounds.sc2_multi_window_consensus_and_sphere_packing_bound
+  exact ⟨h.1.2.2.2.2.2, h.2.1.2.1, (h.2.2 64 12 10 (by decide) (by decide)).2⟩
+
 /-! ### 2. Audited Obligations & Mandatory Witness Tables -/
 
 structure AuditedObligation where
@@ -229,7 +271,19 @@ def allMilestoneObligations : List AuditedObligation := [
   ⟨10, `CaracalBounds.ms_prefix_2d_no_row_wrap,           `Challenge.stmt_10_ms_prefix_2d_no_row_wrap,           `Solution.sol_10_ms_prefix_2d_no_row_wrap⟩,
   ⟨11, `CaracalBounds.ms_walsh_pip_identity_and_pmax,     `Challenge.stmt_11_ms_walsh_pip_identity_and_pmax,     `Solution.sol_11_ms_walsh_pip_identity_and_pmax⟩,
   ⟨12, `CaracalBounds.ms_rem_ub_suffix_pruning_exact,     `Challenge.stmt_12_ms_rem_ub_suffix_pruning_exact,     `Solution.sol_12_ms_rem_ub_suffix_pruning_exact⟩,
-  ⟨13, `CaracalBounds.zhang_iac_homography_orthogonality, `Challenge.stmt_13_zhang_iac_homography_orthogonality, `Solution.sol_13_zhang_iac_homography_orthogonality⟩
+  ⟨13, `CaracalBounds.zhang_iac_homography_orthogonality, `Challenge.stmt_13_zhang_iac_homography_orthogonality, `Solution.sol_13_zhang_iac_homography_orthogonality⟩,
+  ⟨14, `CaracalBounds.sparse_albedo_farfield_contrast_gain,
+       `Challenge.stmt_14_sparse_albedo_farfield_contrast_gain,
+       `Solution.sol_14_sparse_albedo_farfield_contrast_gain⟩,
+  ⟨15, `CaracalBounds.debruijn_gf8_3x3_dihedral_unique_torus_injectivity,
+       `Challenge.stmt_15_debruijn_gf8_3x3_dihedral_unique_torus_injectivity,
+       `Solution.sol_15_debruijn_gf8_3x3_dihedral_unique_torus_injectivity⟩,
+  ⟨16, `CaracalBounds.golden_angle_concentric_16ring_scale_coverage,
+       `Challenge.stmt_16_golden_angle_concentric_16ring_scale_coverage,
+       `Solution.sol_16_golden_angle_concentric_16ring_scale_coverage⟩,
+  ⟨17, `CaracalBounds.sc2_multi_window_consensus_and_sphere_packing_bound,
+       `Challenge.stmt_17_sc2_multi_window_consensus_and_sphere_packing_bound,
+       `Solution.sol_17_sc2_multi_window_consensus_and_sphere_packing_bound⟩
 ]
 
 structure AuditedWitness where
@@ -238,7 +292,7 @@ structure AuditedWitness where
   witnessName : Name
 
 def mandatoryWitnessLedgerIds : List Nat := [
-  1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13
+  1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17
 ]
 
 def auditedWitnesses : List AuditedWitness := [
@@ -254,7 +308,11 @@ def auditedWitnesses : List AuditedWitness := [
   ⟨10, `CaracalBounds.ms_prefix_2d_no_row_wrap,           `CaracalBounds.AxiomAudit.witness_10⟩,
   ⟨11, `CaracalBounds.ms_walsh_pip_identity_and_pmax,     `CaracalBounds.AxiomAudit.witness_11⟩,
   ⟨12, `CaracalBounds.ms_rem_ub_suffix_pruning_exact,     `CaracalBounds.AxiomAudit.witness_12⟩,
-  ⟨13, `CaracalBounds.zhang_iac_homography_orthogonality, `CaracalBounds.AxiomAudit.witness_13⟩
+  ⟨13, `CaracalBounds.zhang_iac_homography_orthogonality, `CaracalBounds.AxiomAudit.witness_13⟩,
+  ⟨14, `CaracalBounds.sparse_albedo_farfield_contrast_gain, `CaracalBounds.AxiomAudit.witness_14⟩,
+  ⟨15, `CaracalBounds.debruijn_gf8_3x3_dihedral_unique_torus_injectivity, `CaracalBounds.AxiomAudit.witness_15⟩,
+  ⟨16, `CaracalBounds.golden_angle_concentric_16ring_scale_coverage, `CaracalBounds.AxiomAudit.witness_16⟩,
+  ⟨17, `CaracalBounds.sc2_multi_window_consensus_and_sphere_packing_bound, `CaracalBounds.AxiomAudit.witness_17⟩
 ]
 
 /-! ### 3. Fail-Closed Compile-Time Metaprogramming Audit -/
@@ -558,7 +616,7 @@ def scanAllProjectModules : CommandElabM Unit := do
 
 elab "#run_caracal_axiom_audit" : command => do
   verifyChallengeImports
-  verifyObligations allMilestoneObligations 13
+  verifyObligations allMilestoneObligations 17
   verifyNonVacuousWitnesses allMilestoneObligations auditedWitnesses mandatoryWitnessLedgerIds
   scanAllProjectModules
 

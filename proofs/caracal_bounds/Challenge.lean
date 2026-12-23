@@ -322,4 +322,68 @@ def stmt_13_zhang_iac_homography_orthogonality : Prop :=
       (K.fx ≠ 0 → K.fy ≠ 0 → K.d ≠ 0 → h ≠ { x := 0, y := 0, z := 0 } →
         0 < zhangIacBilin K h h))
 
+
+/-- Ledger 14 (Pillar G): Sparse Micro-Lattice Albedo Far-Field Correlation Monotonicity and `+3.28 dB` (`> 2x` Energy) Gain over `0.80`-Fill `Caracal M1` -/
+def stmt_14_sparse_albedo_farfield_contrast_gain : Prop :=
+    (∀ (n1 d1 n2 d2 : Int),
+      0 < d1 → 0 < d2 → n1 * d2 ≤ n2 * d1 →
+      scFarContrast n1 d1 * d2 ≤ scFarContrast n2 d2 * d1) ∧
+    (scFarEnergyNum 15 16 * (5 * 5) = 4900 ∧
+     scFarEnergyNum 4 5 * (16 * 16) = 2304 ∧
+     2 * (scFarEnergyNum 4 5 * (16 * 16)) < scFarEnergyNum 15 16 * (5 * 5)) ∧
+    (2 * (scFarEnergyNum 4 5 * (1000 * 1000)) < scFarEnergyNum 946 1000 * (5 * 5) ∧
+     89 * (1000 * 1000) < 100 * (946 * 946))
+
+/-- Ledger 15 (Pillar G): Closed-Form `512 x 512 x 4` (`1,048,576` Oriented Windows, Covering `64 x 64` Tier M & `256 x 256` Tier F) `3 x 3` `GF(8)` Rotation-Unique De Bruijn Micro-Torus Left-Inverse & Injectivity -/
+def stmt_15_debruijn_gf8_3x3_dihedral_unique_torus_injectivity : Prop :=
+    (∀ (r : Fin 4) (w : Sc2Win3x3), sc2Rot3x3 (sc2RotInv r) (sc2Rot3x3 r w) = w) ∧
+    (∀ (ux uy : Fin 3) (r : Fin 4),
+      kSc2OriDecode (sc2OriMask9 (sc2Rot3x3 r (sc2BeaconWin ux uy))) = some (ux, uy, r)) ∧
+    (∀ i : Fin 512, kSc2Db9Inv (sc2Word9 kSc2Db9Bit i.val) = i.val) ∧
+    (∀ (x0 y0 : Nat) (r : Fin 4),
+      x0 < 512 → y0 < 512 →
+      sc2Decode3x3 kSc2Db9Inv kSc2OriDecode (sc2Rot3x3 r (sc2Crop3x3 kSc2Db9Bit x0 y0)) =
+        some (x0, y0, r)) ∧
+    (∀ (x1 y1 x2 y2 : Nat) (r1 r2 : Fin 4),
+      x1 < 512 → y1 < 512 → x2 < 512 → y2 < 512 →
+      sc2Rot3x3 r1 (sc2Crop3x3 kSc2Db9Bit x1 y1) = sc2Rot3x3 r2 (sc2Crop3x3 kSc2Db9Bit x2 y2) →
+      x1 = x2 ∧ y1 = y2 ∧ r1 = r2)
+
+/-- Ledger 16 (Pillar G): `16`-Ring `0.60^j` Golden-Angle Concentric Tower Continuous Dual-Ring Coverage (`50 m -> 3 cm`, `1,667:1`) & All-Pairs Angular Non-Collinearity -/
+def stmt_16_golden_angle_concentric_16ring_scale_coverage : Prop :=
+    (∀ zMm : Nat, 6 ≤ zMm → zMm ≤ 53333 →
+      let pair := sc2SelectRingPair zMm
+      pair.1.val < pair.2.val ∧
+      sc2RingInAnnulus 18 225 zMm pair.1 ∧
+      sc2RingInAnnulus 18 225 zMm pair.2) ∧
+    (∀ zMm : Nat, 30 ≤ zMm → zMm ≤ 50000 →
+      let pair := sc2SelectRingPair zMm
+      pair.1.val < pair.2.val ∧
+      sc2RingInAnnulus 18 225 zMm pair.1 ∧
+      sc2RingInAnnulus 18 225 zMm pair.2) ∧
+    (∀ j : Fin 15,
+      6492 ≤ sc2CyclicDistMdeg 36000
+        (sc2GoldenPhase10Mdeg ⟨j.val, by omega⟩)
+        (sc2GoldenPhase10Mdeg ⟨j.val + 1, by omega⟩)) ∧
+    (∀ j1 j2 : Fin 16, j1 ≠ j2 →
+      588 ≤ sc2CyclicDistMdeg 36000 (sc2GoldenPhase10Mdeg j1) (sc2GoldenPhase10Mdeg j2))
+
+
+/-- Ledger 17 (Pillar G): `[GF(8)]^9` Hamming Sphere-Packing Impossibility of `d_sym >= 5` at `N = 256` & `min_win_votes >= 2` Multi-Window Consensus `H0` False-Accept Bound -/
+def stmt_17_sc2_multi_window_consensus_and_sphere_packing_bound : Prop :=
+    (sc2Gf8SpaceCard 9 = 134217728 ∧
+     sc2OrientedKeyCount 256 = 262144 ∧
+     sc2HammingBallVol9 8 1 = 64 ∧
+     sc2HammingBallVol9 8 2 = 1828 ∧
+     sc2OrientedKeyCount 256 * sc2HammingBallVol9 8 1 * 8 = sc2Gf8SpaceCard 9 ∧
+     sc2Gf8SpaceCard 9 < sc2OrientedKeyCount 256 * sc2HammingBallVol9 8 2) ∧
+    (sc2OrientedKeyCount 256 * 512 = sc2Gf8SpaceCard 9 ∧
+     sc2OrientedKeyCount 256 * 262144 = sc2Gf8SpaceCard 12 ∧
+     sc2OrientedKeyCount 256 * 68719476736 = sc2Gf8SpaceCard 18) ∧
+    (∀ (nSide distinctCells numPairs : Nat),
+      9 ≤ distinctCells →
+      sc2OrientedKeyCount nSide * (8 ^ (distinctCells - 9)) ≤ sc2Gf8SpaceCard 9 →
+      numPairs * sc2OrientedKeyCount nSide ≤ numPairs * sc2Gf8SpaceCard 9 ∧
+      sc2OrientedKeyCount nSide ≤ sc2Gf8SpaceCard distinctCells)
+
 end Challenge

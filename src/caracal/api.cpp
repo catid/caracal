@@ -1,3 +1,4 @@
+#include "../caracal_sc2.hpp"
 #include "geometry.hpp"
 #include "nested/types.hpp"
 #include <cstring>
@@ -212,7 +213,7 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
       !(abs(cfg->offset_x_px) < 1e7 && abs(cfg->offset_y_px) < 1e7))
     return CARACAL_INVALID_ARGUMENT;
   bool nested = cfg->profile >= CARACAL_M1;
-  if (cfg->reserved || cfg->profile > CARACAL_M3 || cfg->backend > 5 ||
+  if (cfg->reserved || cfg->profile > CARACAL_SC2 || cfg->backend > 5 ||
       (f & ~255u) || !valid(c) || !(cfg->side_m > 0 && cfg->side_m <= 1e6) ||
       popcount(cfg->erasure_mask) > 16 ||
       (cfg->profile >= CARACAL_ARRAY16 && cfg->erasure_mask))
@@ -299,6 +300,126 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
       out[i].tier = out[i].mesh_count ? 3 : 1;
       out[i].confidence = out[i].vtc_bits;
     }
+  } else if (cfg->profile == CARACAL_SC2) {
+    caracal_camera_t rcam = c;
+    rcam.model = CARACAL_PINHOLE;
+    if (shifted) {
+      rcam.cx -= cfg->offset_x_px;
+      rcam.cy -= cfg->offset_y_px;
+    }
+    unsigned char *abase = geo::aligned(ws);
+    size_t pad = size_t(abase - static_cast<unsigned char *>(ws.data));
+    constexpr size_t kScratchHdr = 16384;
+    if (ws.bytes <= pad + kScratchHdr)
+      return CARACAL_BUFFER_TOO_SMALL;
+    auto *obj_xy = reinterpret_cast<double *>(abase);
+    auto *view_pts = reinterpret_cast<caracal_point_t *>(abase + 4096);
+    auto *cand_ptr = reinterpret_cast<caracal_detection_t *>(abase + 11520);
+    caracal_workspace_t sc2_ws{abase + kScratchHdr, ws.bytes - pad - kScratchHdr};
+
+    for (int attempt = 0; attempt < capacity + 4 && n < capacity; attempt++) {
+      caracal_detection_init(cand_ptr);
+      int got = sc2_detect_one(*cfg, rcam, sc2_ws, gray, w, h, stride,
+                               *cand_ptr, obj_xy);
+      if (got < 0)
+        return CARACAL_BUFFER_TOO_SMALL;
+      if (got == 0)
+        break;
+      Quad q_rect;
+      for (int j = 0; j < 4; j++)
+        q_rect[j] = {cand_ptr->corners[2 * j], cand_ptr->corners[2 * j + 1]};
+
+      if (shifted) {
+        for (int j = 0; j < 4; j++) {
+          cand_ptr->corners[2 * j] += cfg->offset_x_px;
+          cand_ptr->corners[2 * j + 1] += cfg->offset_y_px;
+        }
+        for (int j = 0; j < cand_ptr->mesh_count; j++) {
+          cand_ptr->mesh_xy[2 * j] += cfg->offset_x_px;
+          cand_ptr->mesh_xy[2 * j + 1] += cfg->offset_y_px;
+        }
+        cand_ptr->board_h[0] += cfg->offset_x_px * cand_ptr->board_h[6];
+        cand_ptr->board_h[1] += cfg->offset_x_px * cand_ptr->board_h[7];
+        cand_ptr->board_h[2] += cfg->offset_x_px;
+        cand_ptr->board_h[3] += cfg->offset_y_px * cand_ptr->board_h[6];
+        cand_ptr->board_h[4] += cfg->offset_y_px * cand_ptr->board_h[7];
+        cand_ptr->board_h[5] += cfg->offset_y_px;
+      }
+
+      if (c.model) {
+        const double max_span = 6.0 * std::max(c.fx, c.fy);
+        bool corners_near = true;
+        for (int j = 0; j < 4; j++) {
+          if (std::abs(cand_ptr->corners[2 * j] - c.cx) > max_span ||
+              std::abs(cand_ptr->corners[2 * j + 1] - c.cy) > max_span)
+            corners_near = false;
+        }
+        if (corners_near) {
+          for (int j = 0; j < 4; j++) {
+            auto p = distort(c, {cand_ptr->corners[2 * j],
+                                 cand_ptr->corners[2 * j + 1]});
+            cand_ptr->corners[2 * j] = p.x;
+            cand_ptr->corners[2 * j + 1] = p.y;
+          }
+        }
+        for (int j = 0; j < cand_ptr->mesh_count; j++) {
+          auto p = distort(c, {cand_ptr->mesh_xy[2 * j],
+                               cand_ptr->mesh_xy[2 * j + 1]});
+          cand_ptr->mesh_xy[2 * j] = p.x;
+          cand_ptr->mesh_xy[2 * j + 1] = p.y;
+        }
+      }
+
+      bool accept = (!cand_ptr->mirrored || (f & CARACAL_FLAG_ALLOW_MIRRORED)) &&
+                    (!cand_ptr->inverted || (f & CARACAL_FLAG_ALLOW_INVERTED));
+      if (duplicate(out, n, cand_ptr->id, cand_ptr->corners))
+        accept = false;
+
+      if (accept) {
+        cand_ptr->abi_version = 1;
+        cand_ptr->struct_size = sizeof(*cand_ptr);
+        cand_ptr->profile = CARACAL_SC2;
+        if ((f & CARACAL_FLAG_POSE) && cand_ptr->mesh_count >= 4) {
+          const double mir_s = cand_ptr->mirrored ? -1.0 : 1.0;
+          for (int j = 0; j < cand_ptr->mesh_count; j++) {
+            view_pts[j] = {mir_s * obj_xy[2 * j], obj_xy[2 * j + 1],
+                           cand_ptr->mesh_xy[2 * j],
+                           cand_ptr->mesh_xy[2 * j + 1]};
+          }
+          caracal_rig_marker_t rig_m{
+              cand_ptr->id,
+              CARACAL_SC2,
+              cfg->side_m,
+              {{1, 0, 0, 0, 1, 0, 0, 0, 1}, {0, 0, 0}},
+              {view_pts, cand_ptr->mesh_count}};
+          caracal_pose_t pose_out{};
+          if (caracal_localize_rig(&c, sc2_ws, &rig_m, 1, &opt, &pose_out) ==
+              CARACAL_OK) {
+            cand_ptr->pose_valid = 1;
+            cand_ptr->covariance_valid = pose_out.covariance_valid;
+            cand_ptr->pose_ambiguity = pose_out.pose_ambiguity;
+            cand_ptr->reproj_err_px = pose_out.reproj_err_px;
+            copy_n(pose_out.pose.rotation, 9, cand_ptr->rotation);
+            copy_n(pose_out.pose.translation, 3, cand_ptr->translation);
+            copy_n(pose_out.pose_cov, 36, cand_ptr->pose_cov);
+          } else {
+            cand_ptr->pose_valid = 0;
+          }
+        }
+        out[n++] = *cand_ptr;
+      }
+      if (n == capacity)
+        break;
+      if (gray != buffer) {
+        for (int y = 0; y < h; y++)
+          memcpy(buffer + ptrdiff_t(w) * y, gray + ptrdiff_t(stride) * y,
+                 size_t(w));
+        gray = buffer;
+        stride = w;
+      }
+      if (!suppress(buffer, w, h, q_rect))
+        break;
+    }
   } else {
     cms_config mc{{cfg->profile == CARACAL_M1 ? CMS_M1 : CMS_M3, 0, backend},
                   c.fx,
@@ -342,6 +463,12 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
     }
   }
   for (int i = 0; i < n; i++) {
+    if (cfg->profile == CARACAL_SC2) {
+      for (double v : out[i].corners)
+        if (!isfinite(v))
+          return CARACAL_INVALID_ARGUMENT;
+      continue;
+    }
     if (shifted) {
       auto shift = [&](double *a, int n) {
         for (int k = 0; k < n; k++) {

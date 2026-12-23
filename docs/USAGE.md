@@ -78,7 +78,7 @@ The corner order follows the printed design clockwise from top left. Integer coo
 
 Only use pose and `reproj_err_px` when `pose_valid` is set. This error is the root mean square distance in sensor pixels between the observations and the pose prediction. The ordinary detector uses the four fitted corners. Row compensation uses visible measured points. Occluded corners may be extrapolated. A low residual alone cannot validate a focal length or a physical side.
 
-Tier 1 denotes a coarse read and tier 3 a local lattice. Confidence is a profile-specific ranking signal. FAR, GRID and ARRAY16 also populate evidence and margin fields. A zero in an unavailable field carries no quality guarantee.
+Tier 1 denotes a coarse or concentric-ring read, tier 2 the SC2 mid-range micro-torus, and tier 3 a fine local lattice. Confidence is a profile-specific ranking signal. FAR, GRID, ARRAY16 and SC2 also populate evidence and margin fields. A zero in an unavailable field carries no quality guarantee.
 
 ## Camera and search options
 
@@ -104,6 +104,7 @@ Choose a [prepared page](printables/README.md) or generate one with `build/carac
 
 ```sh
 build/caracal_gen --profile M3 --id 27 --side-mm 500 --quiet 0.08 pad.svg
+build/caracal_gen --profile SC2 --id 195 --side-mm 4000 --quiet 0.02 helipad_4m.svg
 build/caracal_gen --profile GRID --id 42 --pixels 1600 --rect 0.16x0.10 label.pgm
 build/caracal_gen --profile FAR --id 17 --circle 0.12 badge.svg
 ```
@@ -112,7 +113,7 @@ The side includes the profileâ€™s own guard and rim. Extra quiet space is a frac
 
 For SVG, call `caracal_render_svg` with a null buffer and zero bytes. Allocate the reported byte count, then call again. Save all but the trailing NUL. For raster output, supply at least `pixels` writable bytes per row.
 
-Cutouts are centered. Set both dimensions to the diameter for a circle. For FAR and GRID, call `caracal_logo_mask` and copy the returned bit mask to `cfg.erasure_mask`. At most 16 payload cells may be affected and each dimension is capped at 0.32. ARRAY16, M1 and M3 allow a small blank area up to 0.125 per dimension and return a zero mask. They rely on neighboring visible cells. Test the final artwork at the intended scale.
+Cutouts are centered. Set both dimensions to the diameter for a circle. For FAR and GRID, call `caracal_logo_mask` and copy the returned bit mask to `cfg.erasure_mask`. At most 16 payload cells may be affected and each dimension is capped at 0.32. ARRAY16, M1, M3 and SC2 allow a small blank area up to 0.125 per dimension and return a zero mask. They rely on neighboring visible cells. Test the final artwork at the intended scale.
 
 ## C++20
 
@@ -163,7 +164,7 @@ Keep a `geometry = caracal.Geometry(64)` for up to 64 views. Append each frameâ€
 
 Keep the original grayscale image, the detection and the exact config used for that image. Pass them to `caracal_extract_points`. Each `caracal_point_t` pairs marker-centered `obj_x, obj_y` in meters with `img_x, img_y` in raw pixels. A mirrored hit already has its object x reflected. No extra undistortion is needed.
 
-Use ARRAY16 for up to 225 interior intersections, or GRID for up to 49. Each point goes through its own subpixel contrast check. Cropped and occluded areas can produce fewer points, including zero. The four reported print corners can lie outside the image. Keep only measured points for calibration. FAR provides black guard corners. M1 and M3 can also contribute visible fine intersections when sufficiently resolved.
+Use ARRAY16 for up to 225 interior intersections, or GRID for up to 49. Each point goes through its own subpixel contrast check. Cropped and occluded areas can produce fewer points, including zero. The four reported print corners can lie outside the image. Keep only measured points for calibration. FAR provides black guard corners. M1, M3 and SC2 can also contribute visible ring spots or local lattice anchors when sufficiently resolved. Ready-to-print calibrated SC2 sheets with a 100 mm verification bar live under `targets/`.
 
 This C99 helper can run immediately after detection. The view borrows the array. Give each retained view its own point storage and keep every array intact until calibration finishes. Reusing the same buffer for the next capture would overwrite the previous observations.
 

@@ -14,7 +14,11 @@
     "CaracalBounds.ms_prefix_2d_no_row_wrap",
     "CaracalBounds.ms_walsh_pip_identity_and_pmax",
     "CaracalBounds.ms_rem_ub_suffix_pruning_exact",
-    "CaracalBounds.zhang_iac_homography_orthogonality"
+    "CaracalBounds.zhang_iac_homography_orthogonality",
+    "CaracalBounds.sparse_albedo_farfield_contrast_gain",
+    "CaracalBounds.debruijn_gf8_3x3_dihedral_unique_torus_injectivity",
+    "CaracalBounds.golden_angle_concentric_16ring_scale_coverage",
+    "CaracalBounds.sc2_multi_window_consensus_and_sphere_packing_bound"
   ],
   "permitted_axioms": [
     "propext",

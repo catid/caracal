@@ -6,7 +6,7 @@ import threading
 
 OK, INVALID_ARGUMENT, ABI_MISMATCH, BUFFER_TOO_SMALL, UNSUPPORTED_BACKEND, DEGENERATE, NO_CONVERGENCE = range(7)
 AUTO, SCALAR, AVX2, AVX512BW, NEON, WASM_SIMD128 = range(6)
-FAR, GRID, ARRAY16, M1, M3 = range(5)
+FAR, GRID, ARRAY16, M1, M3, SC2 = range(6)
 PINHOLE, BROWN_CONRADY, KANNALA_BRANDT = range(3)
 MIRRORED, INVERTED, POSE, REFINE, MULTIPLE, UNDISTORT, FAST, MOTION_BLUR = (1 << i for i in range(8))
 U, D, I, S, P = C.c_uint32, C.c_double, C.c_int, C.c_size_t, C.c_void_p
@@ -125,7 +125,7 @@ def _check(status):
 
 
 def render(profile, marker_id, pixels=512, quiet=0.125):
-    if not (16 <= pixels <= 16384 and 0 <= profile <= 4 and 0 <= marker_id <= 4095):
+    if not (16 <= pixels <= 16384 and 0 <= profile <= 5 and 0 <= marker_id <= 4095):
         raise ValueError("invalid marker")
     options = RenderOptions()
     _render_init(C.byref(options))
@@ -137,7 +137,7 @@ def render(profile, marker_id, pixels=512, quiet=0.125):
 
 class Detector:
     def __init__(self, width, height, profile=FAR):
-        if not (32 <= width <= 16384 and 32 <= height <= 16384 and 0 <= profile <= 4):
+        if not (32 <= width <= 16384 and 32 <= height <= 16384 and 0 <= profile <= 5):
             raise ValueError("invalid detector dimensions or profile")
         self._width, self._height = width, height
         self._scratch = C.create_string_buffer(_size(width, height))
@@ -272,7 +272,7 @@ class Geometry:
         n = self._count(markers)
         data = (_Marker*n)()
         for i, (marker_id, profile, side, transform, points) in enumerate(markers):
-            if not (0 <= marker_id <= 4095 and 0 <= profile <= 4):
+            if not (0 <= marker_id <= 4095 and 0 <= profile <= 5):
                 raise ValueError("invalid marker")
             data[i] = _Marker(marker_id, profile, side, transform, _view(points))
         result = Pose()

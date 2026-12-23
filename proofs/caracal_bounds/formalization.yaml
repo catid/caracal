@@ -87,6 +87,24 @@ formalizations:
         module: "CaracalBounds.Calibration"
         status: "proved"
 
+      - source: "Ledger 14 (Pillar G): Sparse Micro-Lattice Albedo Far-Field Correlation Monotonicity and +3.28 dB (> 2x Energy) Gain over 0.80-Fill Caracal M1"
+        lean: "CaracalBounds.sparse_albedo_farfield_contrast_gain"
+        module: "CaracalBounds.ScaleContinuousSc2"
+        status: "proved"
+      - source: "Ledger 15 (Pillar G): Closed-Form 512 x 512 x 4 (1,048,576 Oriented Windows, Covering 64 x 64 Tier M & 256 x 256 Tier F) 3 x 3 GF(8) Rotation-Unique De Bruijn Micro-Torus Left-Inverse & Injectivity"
+        lean: "CaracalBounds.debruijn_gf8_3x3_dihedral_unique_torus_injectivity"
+        module: "CaracalBounds.ScaleContinuousSc2"
+        status: "proved"
+      - source: "Ledger 16 (Pillar G): 16-Ring 0.60^j Golden-Angle Concentric Tower Continuous Dual-Ring Coverage (50 m -> 3 cm, 1,667:1) & All-Pairs Angular Non-Collinearity"
+        lean: "CaracalBounds.golden_angle_concentric_16ring_scale_coverage"
+        module: "CaracalBounds.ScaleContinuousSc2"
+        status: "proved"
+
+      - source: "Ledger 17 (Pillar G): [GF(8)]^9 Hamming Sphere-Packing Impossibility of d_sym >= 5 at N = 256 & min_win_votes >= 2 Multi-Window Consensus H0 False-Accept Bound"
+        lean: "CaracalBounds.sc2_multi_window_consensus_and_sphere_packing_bound"
+        module: "CaracalBounds.ScaleContinuousSc2"
+        status: "proved"
+
 acknowledgements: >-
   Built strictly on Lean 4 core (v4.35.0-rc2) with zero external dependencies,
   structured for independent multi-kernel verification via comparator.json.

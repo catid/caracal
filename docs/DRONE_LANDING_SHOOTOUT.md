@@ -32,6 +32,9 @@ Caracal **`M1`** (`88 × 88` fine cells) and **`M3`** (`66 × 66` fine cells) el
 
 ---
 
+> [!NOTE]
+> **`CARACAL_SC2` (`50 m → 3 cm`, `1,667:1` Production Profile):** Beyond the `30 m → 5 cm` (`600:1`) `500 mm` checkerboard study below, `CARACAL_SC2` (`caracal_profile_t = 5`, [Ch. 6 Math Reference](math/06-scale-continuous-sc2.md)) combines `16` golden-angle concentric spot constellations with a `94.6%`-white 2-tier $`d_{\mathrm{sym}} \ge 2`$ `3 × 3` $`\mathrm{GF}(8)`$ De Bruijn micro-torus (`64 × 64` + `256 × 256`), achieving `96 / 96` (`100.0%`) blind centered lock from `50.0 m` to `0.030 m` (`1.03 μm` Z RMS), `96 / 96` (`100.0%`, `16 / 16` at `3 cm`, `2.66 μm` Z RMS) blind lock under `180 mm` wind drift + `14°` tilt + `f/2` defocus, `31 / 32` (`96.9%`) `15 cm → 3 cm` tracked handoff under `15%` mud/dirt + `20°` tilt, and `0 / 650` $`H_0`$ false accepts (`tests/test_caracal_sc2.cpp`).
+
 ## 2. Evaluated `500 × 500 mm` Pad Geometries
 
 Every layout is printed within an identical `500 × 500 mm` outer square (`12–235 DN` reflectance, no ground-truth scale or crop hints supplied to any reader):
