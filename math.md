@@ -112,6 +112,24 @@ Q_i=\exp(-[\omega]_\times\Delta t)(RP_i+t-u\Delta t).
 
 Project $`Q_i`$ in the same residual and differentiate through the row transform. The pose is referenced to the middle row.
 
+## Motion blur without an IMU
+
+Long exposure smear and high-frequency rotor vibration convolve the print with an unknown point-spread function $`h`$:
+
+```math
+I = h * (B_{\mathrm{coarse}} + \Delta_{\mathrm{pip}}) + \eta.
+```
+
+Here $`B_{\mathrm{coarse}}`$ is the piecewise-constant coarse cell payload and $`\Delta_{\mathrm{pip}}`$ holds the small rim pips. Because a pip flips exactly one of the eight perimeter subpixels inside a cell, the expected rim reflectance of a cell with body sign $`b_i \in \{\pm 1\}`$ is $`\tfrac{7 - 1}{8} b_i = 0.75\, b_i`$. Unmixing $`\hat{b}_i`$ by damped Landweber iteration under $`1.0`$ interior and $`0.75`$ rim weights and subtracting $`\hat{h} * \hat{B}_{\mathrm{coarse}}`$ cancels coarse neighbor bleed before reading any pips.
+
+On the residual $`R_{\mathrm{pip}} = I - \hat{h} * \hat{B}_{\mathrm{coarse}}`$, the eight blurred slot templates $`T_1, \dots, T_8`$ of a cell overlap through the $`8 \times 8`$ Gram matrix $`G_{jk} = \langle T_j, T_k \rangle`$. The regularized Linear-MMSE aperture
+
+```math
+\hat{\delta}_i = (G + \mu I_8)^{-1} T_i^{\mathsf{T}} R_{\mathrm{pip}}
+```
+
+unmixes the eight perimeter votes so the four-term Walsh transform and five-axis clutter gate run unchanged. Once the marker ID is verified, the binary artwork $`M_{\mathrm{id}}`$ becomes a known pilot pattern. Alternating a sparse centrosymmetric PSF solve for $`\hat{h}`$ with projective Gauss–Newton alignment of $`I`$ against $`\hat{h} * M_{\mathrm{id}}`$, then projecting onto $`\mathrm{SE}(3)`$, recovers corner and pose accuracy without ill-posed image deconvolution.
+
 ## Learning a lens and a stereo baseline
 
 Center both point clouds and scale to RMS radius $`\sqrt{2}`$ before fitting each homography. With zero skew, Zhang’s constraints on its first two columns determine the intrinsic matrix up to the scale of $`B`$.

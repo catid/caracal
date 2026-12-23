@@ -94,7 +94,7 @@ func TestEnumAndStatusParityWithCHeader(t *testing.T) {
 		t.Fatalf("backend enum mismatch: %v", be)
 	}
 	fl := parseCEnum(t, hdr, "caracal_detect_flags_t")
-	if fl["CARACAL_FLAG_FAST"] != FlagFast || fl["CARACAL_FLAG_UNDISTORT"] != FlagUndistort {
+	if fl["CARACAL_FLAG_FAST"] != FlagFast || fl["CARACAL_FLAG_UNDISTORT"] != FlagUndistort || fl["CARACAL_FLAG_MOTION_BLUR"] != FlagMotionBlur {
 		t.Fatalf("flags mismatch: %v", fl)
 	}
 	for s := StatusOK; s <= StatusNoConvergence; s++ {

@@ -276,6 +276,12 @@ bool verifySmall(Image im, Layout l, Hit &hit);
 void refine(Image im, Layout l, Hit &hit);
 void pose(const ReaderConfig &cfg, Layout l, const Hit &hit,
           caracal_detection_t &out);
+double estimateMotionBlurLength(Image im, double &theta_out);
+Hit detectMotionBlur(Image im, Layout l, uint8_t *arena, size_t arena_bytes,
+                     const caracal_detection_t *known = nullptr,
+                     int known_count = 0);
+bool superResolveHitMotionBlur(Image im, Layout l, uint8_t *arena,
+                               size_t arena_bytes, double blur_len, Hit &hit);
 #if defined(CARACAL_WASM_SIMD128_ENABLED)
 void wasm_segment_4tiles(const uint8_t *r0, const uint8_t *r1,
                          const uint8_t *r2, const uint8_t *r3, bool invert,

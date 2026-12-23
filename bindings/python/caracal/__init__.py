@@ -8,7 +8,7 @@ OK, INVALID_ARGUMENT, ABI_MISMATCH, BUFFER_TOO_SMALL, UNSUPPORTED_BACKEND, DEGEN
 AUTO, SCALAR, AVX2, AVX512BW, NEON, WASM_SIMD128 = range(6)
 FAR, GRID, ARRAY16, M1, M3 = range(5)
 PINHOLE, BROWN_CONRADY, KANNALA_BRANDT = range(3)
-MIRRORED, INVERTED, POSE, REFINE, MULTIPLE, UNDISTORT, FAST = (1 << i for i in range(7))
+MIRRORED, INVERTED, POSE, REFINE, MULTIPLE, UNDISTORT, FAST, MOTION_BLUR = (1 << i for i in range(8))
 U, D, I, S, P = C.c_uint32, C.c_double, C.c_int, C.c_size_t, C.c_void_p
 def _load_caracal_lib():
     from pathlib import Path

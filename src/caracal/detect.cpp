@@ -1130,6 +1130,92 @@ static int detectImpl(const ReaderConfig *cfg, caracal_workspace_t ws,
       hit.mesh[i].x = wm1 - hit.mesh[i].x;
     hit.mirrored = 1;
   };
+  const bool blur_enabled = (l.flags & CARACAL_FLAG_MOTION_BLUR) != 0;
+  double blur_theta = 0.0;
+  const double blur_len =
+      (blur_enabled && !l.sheet)
+          ? estimateMotionBlurLength(Image{data, w, h, stride}, blur_theta)
+          : 0.0;
+
+  auto project_hit_se3 = [&](Hit &hit) -> bool {
+    if (!(l.flags & CARACAL_FLAG_POSE) || !isfinite(cfg->fx) ||
+        !isfinite(cfg->fy) || !isfinite(cfg->cx) || !isfinite(cfg->cy) ||
+        !isfinite(cfg->side_m) || !(cfg->fx > 0 && cfg->fy > 0 &&
+                                    cfg->side_m > 0))
+      return true;
+    const auto *ws_b = static_cast<const uint8_t *>(ws.data);
+    const size_t sc_off = size_t(l.scratch - ws_b);
+    double R_se3[9]{}, tr_se3[3]{};
+    bool have_se3 = false;
+    H ph = hit.mirrored ? hit.h.flipX() : hit.h;
+    if (sc_off < ws.bytes) {
+      auto *pts81 = reinterpret_cast<caracal_point_t *>(l.scratch);
+      const size_t pts_bytes = 81 * sizeof(caracal_point_t);
+      const size_t rem_ws = ws.bytes - sc_off;
+      if (rem_ws > pts_bytes + caracal_calibration_workspace_size(1)) {
+        const double cell_step = l.cells() * 0.125;
+        const double m_per_cell = cfg->side_m / l.width;
+        int np = 0;
+        for (int iy = -4; iy <= 4; ++iy) {
+          for (int ix = -4; ix <= 4; ++ix) {
+            double cu = ix * cell_step, cv = iy * cell_step;
+            P ip = ph(cu, cv);
+            if (isfinite(ip.x) && isfinite(ip.y))
+              pts81[np++] = {cu * m_per_cell, cv * m_per_cell, ip.x, ip.y};
+          }
+        }
+        if (np >= 16) {
+          caracal_camera_t cam{};
+          caracal_camera_init(&cam);
+          cam.fx = cfg->fx;
+          cam.fy = cfg->fy;
+          cam.cx = cfg->cx;
+          cam.cy = cfg->cy;
+          caracal_pose_t p_se3{};
+          caracal_workspace_t pws{l.scratch + pts_bytes, rem_ws - pts_bytes};
+          if (caracal_estimate_pose(&cam, pws, {pts81, np}, nullptr, &p_se3) ==
+                  CARACAL_OK &&
+              p_se3.pose.translation[2] > 1e-6) {
+            memcpy(R_se3, p_se3.pose.rotation, sizeof(R_se3));
+            memcpy(tr_se3, p_se3.pose.translation, sizeof(tr_se3));
+            have_se3 = true;
+          }
+        }
+      }
+    }
+    if (!have_se3) {
+      ReaderConfig rc_pose = *cfg;
+      rc_pose.pose = true;
+      caracal_detection_t tmp{};
+      pose(rc_pose, l, hit, tmp);
+      if (tmp.pose_valid && tmp.translation[2] > 1e-6) {
+        memcpy(R_se3, tmp.rotation, sizeof(R_se3));
+        memcpy(tr_se3, tmp.translation, sizeof(tr_se3));
+        have_se3 = true;
+      }
+    }
+    if (!have_se3)
+      return false;
+    const double sc = cfg->side_m / (l.width * tr_se3[2]);
+    H ph_se3{(cfg->fx * R_se3[0] + cfg->cx * R_se3[6]) * sc,
+             (cfg->fx * R_se3[1] + cfg->cx * R_se3[7]) * sc,
+             cfg->fx * (tr_se3[0] / tr_se3[2]) + cfg->cx,
+             (cfg->fy * R_se3[3] + cfg->cy * R_se3[6]) * sc,
+             (cfg->fy * R_se3[4] + cfg->cy * R_se3[7]) * sc,
+             cfg->fy * (tr_se3[1] / tr_se3[2]) + cfg->cy,
+             R_se3[6] * sc,
+             R_se3[7] * sc};
+    hit.h = hit.mirrored ? ph_se3.flipX() : ph_se3;
+    if (hit.count > 0 && l.sheet) {
+      const double hc = 0.5 * l.cells();
+      int mc = 0;
+      for (int vy = 1; vy < l.cells(); ++vy)
+        for (int vx = 1; vx < l.cells(); ++vx)
+          hit.mesh[mc++] = hit.h(double(vx) - hc, double(vy) - hc);
+    }
+    return true;
+  };
+
   auto commit_on = [&](Hit &&hit, Image active_im) {
     if (hit.id < 0)
       return false;
@@ -1151,8 +1237,51 @@ static int detectImpl(const ReaderConfig *cfg, caracal_workspace_t ws,
           max(abs(j_in_hit.x), abs(j_in_hit.y)) <= l.width * .525)
         return false;
     }
-    if (cfg->refine)
-      refine(active_im, l, hit);
+    if (cfg->refine) {
+      const auto *ws_base = static_cast<const uint8_t *>(ws.data);
+      const size_t scratch_off = size_t(l.scratch - ws_base);
+      bool edge_blurred = (blur_len >= 7.0);
+      if (blur_enabled && !l.sheet && !edge_blurred) {
+        // Direct 4-side +-2.5 px normal-slope check on hit.h's outer border:
+        // sharp 0 px frames jump ~190 DN across 5 px on all 4 sides; >= 8 px blur
+        // drops at least two sides below 135 DN even on sparse CARACAL_FAR tags!
+        const double er = l.edge;
+        const P mids[4] = {{0, -er}, {er, 0}, {0, er}, {-er, 0}};
+        const P nrms[4] = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
+        double min_jump = 255.0;
+        int valid_sides = 0;
+        for (int s = 0; s < 4; ++s) {
+          P pm = hit.h(mids[s].x, mids[s].y);
+          P pn = (hit.h(mids[s].x + nrms[s].x * 0.25,
+                        mids[s].y + nrms[s].y * 0.25) -
+                  pm)
+                     .unit();
+          double v_out = active_im(pm + pn * 2.5);
+          double v_in = active_im(pm - pn * 2.5);
+          if (v_out >= 0 && v_in >= 0) {
+            min_jump = min(min_jump, abs(v_out - v_in));
+            ++valid_sides;
+          }
+        }
+        if (valid_sides >= 3 && min_jump < 135.0)
+          edge_blurred = true;
+      }
+      if (blur_enabled && !l.sheet && edge_blurred &&
+          scratch_off < ws.bytes) {
+        // Save outer-pass scratch header? Note: l.scratch[0..131072] is unused by Scene/pts/t/comps!
+        // Only superResolveHitMotionBlur uses BlurFixedScratch (~240 KiB), so if multiple == false we can use l.scratch directly;
+        // even when multiple == true, Scene/t/comps sit AFTER pts (l.scratch + 131072 + 393216 = +524 KiB >> sizeof(BlurFixedScratch))!
+        H saved_h = hit.h;
+        if (!superResolveHitMotionBlur(active_im, l, l.scratch,
+                                       ws.bytes - scratch_off, blur_len, hit) ||
+            !project_hit_se3(hit)) {
+          hit.h = saved_h;
+          refine(active_im, l, hit);
+        }
+      } else {
+        refine(active_im, l, hit);
+      }
+    }
     pose(*cfg, l, hit, out[found++]);
     return !cfg->multiple || found >= capacity;
   };
@@ -1178,11 +1307,70 @@ static int detectImpl(const ReaderConfig *cfg, caracal_workspace_t ws,
     }
     return found > 0 && (!cfg->multiple || found >= capacity);
   };
+  auto commit_blur = [&](Hit &&hit) {
+    if (hit.id < 0)
+      return false;
+    if (found >= capacity)
+      return true;
+    for (int j = 0; j < found; j++) {
+      Quad qj;
+      P cj{};
+      for (int i = 0; i < 4; i++) {
+        qj[i] = {out[j].corners[2 * i], out[j].corners[2 * i + 1]};
+        cj = cj + qj[i] * .25;
+      }
+      P uv_in_j = fromQuad(qj, 1).inv()(hit.h().x, hit.h().y);
+      if (isfinite(uv_in_j.x) && isfinite(uv_in_j.y) &&
+          max(abs(uv_in_j.x), abs(uv_in_j.y)) <= 1.05)
+        return false;
+      P j_in_hit = hit.h.inv()(cj.x, cj.y);
+      if (isfinite(j_in_hit.x) && isfinite(j_in_hit.y) &&
+          max(abs(j_in_hit.x), abs(j_in_hit.y)) <= l.width * .525)
+        return false;
+    }
+    if (!project_hit_se3(hit))
+      return false;
+    pose(*cfg, l, hit, out[found++]);
+    return !cfg->multiple || found >= capacity;
+  };
+  auto run_blur_modes = [&](bool inv_mode) {
+    const auto *ws_base = static_cast<const uint8_t *>(ws.data);
+    const size_t scratch_off = size_t(l.scratch - ws_base);
+    if (scratch_off >= ws.bytes)
+      return false;
+    uint8_t *blur_mem = l.scratch;
+    const size_t blur_bytes = ws.bytes - scratch_off;
+    for (int mir_mode = 0; mir_mode < (allow_mir ? 2 : 1); ++mir_mode) {
+      if (found >= capacity || (found && !cfg->multiple))
+        return true;
+      Image mim{data, w, h, stride, mir_mode != 0, inv_mode};
+      do {
+        int before = found;
+        Hit bh = detectMotionBlur(mim, l, blur_mem, blur_bytes,
+                                  cfg->multiple ? out : nullptr, found);
+        if (bh.id < 0)
+          break;
+        if (mir_mode)
+          unflip_hit(bh);
+        if (inv_mode)
+          bh.inverted = 1;
+        if (commit_blur(std::move(bh)) || before == found)
+          break;
+      } while (cfg->multiple && found < capacity);
+    }
+    return found > 0 && (!cfg->multiple || found >= capacity);
+  };
   if (l.sheet) {
     if (run_mesh_modes(false))
       return found;
-    if (allow_inv)
-      run_mesh_modes(true);
+    if (allow_inv && run_mesh_modes(true))
+      return found;
+    if (blur_enabled) {
+      if (run_blur_modes(false))
+        return found;
+      if (allow_inv)
+        run_blur_modes(true);
+    }
     return found;
   }
   auto run_outer_pass = [&](bool inv_mode) -> bool {
@@ -1383,8 +1571,12 @@ static int detectImpl(const ReaderConfig *cfg, caracal_workspace_t ws,
       break;
     if (run_outer_pass(pass_inv != 0))
       return found;
-    if (!l.mask && l.grid && (!found || cfg->multiple)) {
+    if (!l.mask && l.grid && !(blur_enabled && blur_len >= 14.0) && (!found || cfg->multiple)) {
       if (run_mesh_modes(pass_inv != 0))
+        return found;
+    }
+    if (blur_enabled && (!found || cfg->multiple)) {
+      if (run_blur_modes(pass_inv != 0))
         return found;
     }
   }

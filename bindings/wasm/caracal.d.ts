@@ -26,6 +26,7 @@ export const Flag: Readonly<{
   MULTIPLE: 16;
   UNDISTORT: 32;
   FAST: 64;
+  MOTION_BLUR: 128;
 }>;
 export const Logo: Readonly<{NONE: 0; RECT: 1; CIRCLE: 2}>;
 export const HandMode: Readonly<{EYE_IN_HAND: 0; EYE_TO_HAND: 1}>;

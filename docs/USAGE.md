@@ -94,6 +94,8 @@ Use the model your calibration tool fitted. The calibration must be one-to-one t
 
 The default flags enable pose, refinement and undistortion. Clear `CARACAL_FLAG_POSE` for identification alone. Clear `CARACAL_FLAG_REFINE` to skip optional final fitting. `CARACAL_FLAG_FAST` skips some recovery searches. Add `CARACAL_FLAG_ALLOW_MIRRORED` or `CARACAL_FLAG_ALLOW_INVERTED` only for those capture conditions. Some highly cropped or inverted targets may be missed.
 
+Add `CARACAL_FLAG_MOTION_BLUR` when shutter smear or platform vibration washes out fine cell edges on FAR, GRID or ARRAY16 targets. Without IMU telemetry or extra workspace allocation, the reader subtracts blurred coarse cell bleed, unmixes perimeter pips through an 8 × 8 linear MMSE soft aperture and refines the pose against the decoded template PSF. Sharp frames exit through the normal path with little or no added latency.
+
 Use `CARACAL_AUTO` for normal dispatch. `caracal_available_backends()` reports scoring kernels by bit position. `caracal_active_backend(cfg.backend)` resolves the requested kernel. An unavailable override produces `CARACAL_UNSUPPORTED_BACKEND`. Baseline pixel processing may still use platform instructions such as SSE2.
 
 ## Printing and logos

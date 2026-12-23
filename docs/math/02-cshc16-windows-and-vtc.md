@@ -99,3 +99,31 @@ E_{\mathrm{bit}}(x) = 1 - \log_2\bigl(1 + e^{-2x}\bigr).
 ```
 
 Summing independent evidence minus the log-cardinality of the active hypothesis space yields `vtc_bits`. Enabling `CARACAL_FLAG_ALLOW_MIRRORED` doubles candidate orientations ($`\times 2`$) and enabling `CARACAL_FLAG_ALLOW_INVERTED` doubles candidate polarities ($`\times 2`$), so Caracal debits **$`-1.0\text{ bit}`$ per enabled flag** (`prior_debit = 1.0 * allow_mir + 1.0 * allow_inv`), preserving the exact union-bound false-accept ceiling (`0 / 120,000` full-frame $`H_0`$ clutter frames and `0 / 48,000` adversarial `4 px/cell` windows).
+
+---
+
+## 2.5 Zero-IMU Motion-Blur Background Cancellation, $`8 \times 8`$ LMMSE Aperture & Pilot-PSF Super-Resolution
+
+When `CARACAL_FLAG_MOTION_BLUR` is enabled, the observed subpixel lattice $`I_{\mathrm{sub}}`$ on the $`4 \times 4`$-subpixel cell grid is modeled as a planar convolution with an unknown blur-plus-vibration kernel $`h`$ supported on $`\{-5, \dots, +5\}^2`$:
+
+```math
+I_{\mathrm{sub}} = h * \bigl(B_{\mathrm{coarse}} + \Delta_{\mathrm{pip}}\bigr) + \eta.
+```
+
+1. **Zero-Bias Coarse Background Cancellation:** Over the `4` uniformly distributed pip slots of either sync parity, `7` of the `8` non-corner rim subpixels match body sign $`b_i \in \{\pm 1\}`$ and `1` opposes it, giving exact conditional expectation $`\mathbb{E}[M(x) \mid b_i] = 1.0\, b_i`$ on the `2 × 2` cell core and $`\tfrac{7(+1) + 1(-1)}{8} b_i = 0.75\, b_i`$ on the `8` rim slots (`0` corner expectation on `GRID`). Fitting continuous body amplitudes $`\hat{b} \in [-1, +1]^{N}`$ by `9 + 4` damped Landweber steps against the directional ramp kernel $`h_{\mathrm{dir}}(\hat{\theta}, \hat{L})`$ and then fitting a `61`-parameter centrosymmetric kernel $`h(-z) = h(z)`$ ($`\sum_z h(z) = 1`$, $`h(z) \ge 0`$) on the cell-phase-balanced subpixel mask
+
+```math
+\mathcal{P} = \bigl\{(s_x, s_y) : \bigl(\lfloor s_x / 4 \rfloor + \lfloor s_y / 4 \rfloor + s_x + s_y\bigr) \bmod 2 = 0\bigr\}
+```
+
+   samples all `16` subpixel phases uniformly at `50%` density (avoiding period-4 corner aliasing) and isolates the pip residual $`R_{\mathrm{pip}} = I_{\mathrm{sub}} - \hat{h} * \hat{B}_{\mathrm{coarse}}`$.
+2. **OTF Phase-Inversion Branch & `VTC` Debit:** A linear smear of length $`L`$ has optical transfer function $`\widehat{h}(\xi) = \operatorname{sinc}(\xi L)`$, which flips sign ($`\widehat{h}(\xi) \lt 0`$) inside sidelobes $`\xi L \in (1, 2) \cup (3, 4)`$. When `CARACAL_GRID` alternating corner saddles fall in an inverted OTF lobe, the `90°`-rotated parity branch is tested with an explicit $`-1.0\text{ bit}`$ `VTC` prior debit.
+3. **$`8 \times 8`$ Linear-MMSE Intra-Cell Pip Unmixing:** Let $`T_{i,s}`$ denote the unit impulse at perimeter slot $`s \in \{0, \dots, 7\}`$ convolved with $`\hat{h}`$, and let $`G_{\mathrm{pip}} \in \mathbb{R}^{8 \times 8}`$ be the correlation matrix
+
+```math
+(G_{\mathrm{pip}})_{s_1, s_2} = \sum_{z \in \{-5, \dots, 5\}^2} \hat{h}(z)\, \hat{h}\bigl(z - (q_{s_2} - q_{s_1})\bigr), \qquad \mu = \max\bigl(10^{-4},\; 0.14\, (G_{\mathrm{pip}})_{0,0}\bigr).
+```
+
+   Unmixing the `8`-slot matched-filter vector $`m_{i,s} = \langle T_{i,s}, R_{\mathrm{pip}} \rangle`$ via $`\hat{\delta}_i = (G_{\mathrm{pip}} + \mu I_8)^{-1} m_i`$ yields soft slot estimates $`\tilde{z}_{i,s} = \operatorname{clamp}(0.75\, \bar{b}_i + \hat{\delta}_{i,s}, -1.25, 1.25)`$. Clamping $`F_i(s, p) = \operatorname{clamp}((S_i - 2\tilde{z}_{i,\sigma(s,p)}) / 12, -1, 1)`$ keeps $`\lvert F_i(s, p) \rvert \le 1`$, preserving Theorem 2.2's exact `int16_t` `FWHT` non-overflow bounds (`scale = 90` on `GRID`, `scale = 30` on `ARRAY16`).
+4. **Decision-Directed Pilot-PSF $`\mathrm{SE}(3)`$ Super-Resolution:** Once `FWHT` + the five-axis `VTC` gate verify `id`, the binary print $`M_{\mathrm{id}}`$ is `100%` known. Pre-aligning the homography $`H`$ against zero-phase $`h_{\mathrm{dir}} * M_{\mathrm{id}}`$ removes the $`+L/2`$ outer-threshold offset (preventing symmetric double-peak $`\tfrac{1}{2}\delta(+L/2) + \tfrac{1}{2}\delta(-L/2)`$ traps), after which two alternating outer steps refit the `61`-tap centrosymmetric Pilot-PSF $`\hat{h}`$ and projective Gauss–Newton warp $`H`$, followed by `81`-point projection onto the rigid $`\mathrm{SE}(3)`$ camera manifold.
+

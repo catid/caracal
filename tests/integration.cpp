@@ -115,7 +115,9 @@ void check_api() {
             (caracal_available(b) ? CARACAL_OK : CARACAL_UNSUPPORTED_BACKEND));
   }
   c.backend = 0;
-  c.detect_flags = 128;
+  c.detect_flags = CARACAL_FLAG_MOTION_BLUR;
+  REQUIRE(run() == CARACAL_OK);
+  c.detect_flags = 256;
   REQUIRE(run() == CARACAL_INVALID_ARGUMENT);
   c.detect_flags = 0;
   s.pop_back();

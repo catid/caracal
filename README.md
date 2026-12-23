@@ -42,7 +42,7 @@ Pick one of the [15 ready-to-print sheets](docs/printables/README.md) across US 
 
 Caracal fits pinhole, Brown–Conrady and wide-angle fisheye cameras. Check the coverage grid, per-view errors and parameter uncertainty before trying a new image. Two synchronized cameras can even see different parts of the same board.
 
-For robotics, combine several markers into a rigid 3D target or estimate the transform from a camera to a robot arm. Each pose includes a covariance estimate and a way to spot ambiguous planar views. Feed in the last pose to reduce flips or add camera velocity to compensate for rolling shutter.
+For robotics, combine several markers into a rigid 3D target or estimate the transform from a camera to a robot arm. Each pose includes a covariance estimate and a way to spot ambiguous planar views. Feed in the last pose to reduce flips or add camera velocity to compensate for rolling shutter. Add `CARACAL_FLAG_MOTION_BLUR` on high-speed platforms without an IMU to recover FAR, GRID and ARRAY16 targets through up to 40 px of shutter smear and rotor vibration.
 
 ## One library for five profiles
 

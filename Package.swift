@@ -61,6 +61,7 @@ let package = Package(
                 "src/caracal/nested/neon.cpp",
                 "src/caracal/code.cpp",
                 "src/caracal/detect.cpp",
+                "src/caracal/blur.cpp",
                 "src/caracal/mesh.cpp",
                 "src/caracal/pose.cpp",
                 "src/caracal/fwht_scalar.cpp",

@@ -23,6 +23,7 @@ BASE_SOURCES = [
     "src/caracal/render.cpp",
     "src/caracal/code.cpp",
     "src/caracal/detect.cpp",
+    "src/caracal/blur.cpp",
     "src/caracal/mesh.cpp",
     "src/caracal/pose.cpp",
     "src/caracal/fwht_scalar.cpp",

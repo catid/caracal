@@ -213,7 +213,7 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
     return CARACAL_INVALID_ARGUMENT;
   bool nested = cfg->profile >= CARACAL_M1;
   if (cfg->reserved || cfg->profile > CARACAL_M3 || cfg->backend > 5 ||
-      (f & ~127u) || !valid(c) || !(cfg->side_m > 0 && cfg->side_m <= 1e6) ||
+      (f & ~255u) || !valid(c) || !(cfg->side_m > 0 && cfg->side_m <= 1e6) ||
       popcount(cfg->erasure_mask) > 16 ||
       (cfg->profile >= CARACAL_ARRAY16 && cfg->erasure_mask))
     return CARACAL_INVALID_ARGUMENT;

@@ -49,6 +49,7 @@ const (
 	FlagMultiple      = 16
 	FlagUndistort     = 32
 	FlagFast          = 64
+	FlagMotionBlur    = 128
 )
 
 func StatusString(status int) string {

@@ -45,6 +45,36 @@ A 19 ms rolling-shutter render used 2.5 rad/s yaw and camera motion along x and 
 
 In 600 noisy trials on a tilted board, empirical mean squared tangent errors divided by predicted variances ranged from 0.920 to 1.013. The near-front-facing sweep counted 35 changes of projected normal sign over 80 frames without history and zero with a prior initialized on the correct branch. This tests branch continuity on a trajectory where the true sign remains constant.
 
+## Shutter blur and vibration
+
+Run `ctest --test-dir build -V -R motion_blur` for the regression gate, or `build/motion_blur --bench` on an isolated core for the full 64-trial sweep. An independent perspective ray tracer projects a 300 mm print into 800 × 800 frames across random 3D tilts up to 24°, random motion azimuths, linear shutter smear from 0 to 40 px, 4.0 px peak-to-peak two-axis vibration and 3.5 DN Gaussian sensor noise. No IMU telemetry or blur-vector prior is supplied to the detector.
+
+| GRID blur | Flags | Lock rate | Median pos err | p90 pos err | Median angle err | Mean 1T time |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 0 px | Default | 100.0% (64/64) | 0.0 mm | 0.1 mm | 0.02° | 3.50 ms |
+| 0 px | `CARACAL_FLAG_MOTION_BLUR` | 100.0% (64/64) | 0.0 mm | 0.1 mm | 0.02° | 4.03 ms |
+| 10 px | Default | 100.0% (64/64) | 0.2 mm | 0.6 mm | 0.09° | 5.28 ms |
+| 10 px | `CARACAL_FLAG_MOTION_BLUR` | 100.0% (64/64) | 0.5 mm | 4.0 mm | 0.14° | 7.31 ms |
+| 20 px | Default | 100.0% (64/64) | 4.1 mm | 7.4 mm | 0.75° | 5.05 ms |
+| 20 px | `CARACAL_FLAG_MOTION_BLUR` | 100.0% (64/64) | 2.3 mm | 4.3 mm | 0.25° | 6.35 ms |
+| 30 px | Default | 39.1% (25/64) | 10.5 mm | 13.0 mm | 1.44° | 5.43 ms |
+| 30 px | `CARACAL_FLAG_MOTION_BLUR` | 100.0% (64/64) | 3.5 mm | 7.5 mm | 0.45° | 7.18 ms |
+| 40 px | Default | 21.9% (14/64) | 20.9 mm | 56.2 mm | 2.40° | 6.51 ms |
+| 40 px | `CARACAL_FLAG_MOTION_BLUR` | 100.0% (64/64) | 3.2 mm | 8.0 mm | 0.66° | 7.71 ms |
+
+On borderless ARRAY16 sheets, 10 px of smear plus 4.0 px vibration erases local saddle crossings completely for the sharp detector (`0 / 256` across 10–40 px). Enabling `CARACAL_FLAG_MOTION_BLUR` recovers sub-millimeter to two-millimeter median 3D pose from the same caller-owned workspace.
+
+| ARRAY16 blur | Flags | Lock rate | Median pos err | p90 pos err | Median angle err | Mean 1T time |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 0 px | Default | 98.4% (63/64) | 0.0 mm | 0.1 mm | 0.01° | 4.28 ms |
+| 0 px | `CARACAL_FLAG_MOTION_BLUR` | 98.4% (63/64) | 0.0 mm | 0.1 mm | 0.01° | 4.26 ms |
+| 10 px | `CARACAL_FLAG_MOTION_BLUR` | 81.2% (52/64) | 0.4 mm | 1.0 mm | 0.11° | 15.13 ms |
+| 20 px | `CARACAL_FLAG_MOTION_BLUR` | 84.4% (54/64) | 0.6 mm | 1.2 mm | 0.16° | 15.15 ms |
+| 30 px | `CARACAL_FLAG_MOTION_BLUR` | 60.9% (39/64) | 1.0 mm | 3.1 mm | 0.38° | 14.91 ms |
+| 40 px | `CARACAL_FLAG_MOTION_BLUR` | 43.8% (28/64) | 2.1 mm | 7.0 mm | 0.53° | 14.62 ms |
+
+Across 120 motion-blurred impostor frames spanning random checkerboards, QR-like binary grids, stripe patterns and noise, both GRID and ARRAY16 recorded zero false accepts (`0 / 120`), zero dynamic heap allocations and identical decoded poses across scalar, AVX2 and AVX-512BW backends.
+
 ## Stress and rejection
 
 Each profile passed nine independent challenges with ID 195. The tests apply a Gaussian-like 3 × 3 filter, a horizontal motion filter, noise with a brightness gradient, a saturated spot, a rectangular occlusion, rectangular and circular cutouts, and two tilts of 33° and 65°. Each profile also recovered four distinct IDs in one frame and two copies of one ID in another.

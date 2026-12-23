@@ -106,6 +106,7 @@ assert.equal(apiScalar.available(Backend.WASM_SIMD128), false);
     CARACAL_FLAG_MULTIPLE: Flag.MULTIPLE,
     CARACAL_FLAG_UNDISTORT: Flag.UNDISTORT,
     CARACAL_FLAG_FAST: Flag.FAST,
+    CARACAL_FLAG_MOTION_BLUR: Flag.MOTION_BLUR,
   });
   assert.deepEqual(parseEnum('caracal_logo_t'), {
     CARACAL_LOGO_NONE: Logo.NONE,

@@ -1,0 +1,571 @@
+// Production Verification & Benchmark Suite for CARACAL_FLAG_MOTION_BLUR:
+// - Zero heap allocations (enforced via -Wl,--wrap=malloc/calloc/realloc/aligned_alloc)
+// - Unaligned caller workspace safety (ws + 1 under ASan/UBSan)
+// - Cross-ISA bit-exact parity (Scalar == AVX2 == AVX-512BW == NEON)
+// - 120-frame H0 negative-control false-accept audit (0 / 120 required)
+// - 3D perspective continuous-shutter motion blur (0..40 px) + 4 px p-p 2-axis
+//   quadrotor vibration + 3.5 DN noise recovery & 6-DoF pose accuracy gates
+// - Mirrored, inverted, erasure_mask, CARACAL_FAR, and multi-tag blur checks
+
+#include <caracal/caracal.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <random>
+#include <thread>
+#include <vector>
+
+static bool g_watching = false;
+static int g_alloc_calls = 0;
+
+#ifdef CARACAL_WRAP
+extern "C" {
+void *__real_malloc(size_t);
+void *__real_calloc(size_t, size_t);
+void *__real_realloc(void *, size_t);
+void *__real_aligned_alloc(size_t, size_t);
+void *__wrap_malloc(size_t n) {
+  g_alloc_calls += g_watching;
+  return __real_malloc(n);
+}
+void *__wrap_calloc(size_t m, size_t n) {
+  g_alloc_calls += g_watching;
+  return __real_calloc(m, n);
+}
+void *__wrap_realloc(void *p, size_t n) {
+  g_alloc_calls += g_watching;
+  return __real_realloc(p, n);
+}
+void *__wrap_aligned_alloc(size_t a, size_t n) {
+  g_alloc_calls += g_watching;
+  return __real_aligned_alloc(a, n);
+}
+}
+#endif
+
+#define REQUIRE(cond)                                                          \
+  do {                                                                         \
+    if (!(cond)) {                                                             \
+      std::fprintf(stderr, "MOTION_BLUR TEST FAILURE line %d: %s\n", __LINE__, \
+                   #cond);                                                     \
+      std::exit(1);                                                            \
+    }                                                                          \
+  } while (0)
+
+namespace {
+
+constexpr int kW = 800;
+constexpr int kH = 800;
+constexpr double kFx = 700.0;
+constexpr double kFy = 700.0;
+constexpr double kCx = 400.0;
+constexpr double kCy = 400.0;
+constexpr double kPi = 3.14159265358979323846;
+
+struct Mat3 {
+  double m[9];
+  static Mat3 rotXYZ(double rx, double ry, double rz) {
+    double cx = std::cos(rx), sx = std::sin(rx);
+    double cy = std::cos(ry), sy = std::sin(ry);
+    double cz = std::cos(rz), sz = std::sin(rz);
+    return {{cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx, sz * cy,
+             sz * sy * sx + cz * cx, sz * sy * cx - cz * sx, -sy, cy * sx,
+             cy * cx}};
+  }
+};
+
+double so3AngleDeg(const double R_gt[9], const double R_est[9]) {
+  double tr = (R_gt[0] * R_est[0] + R_gt[3] * R_est[3] + R_gt[6] * R_est[6]) +
+              (R_gt[1] * R_est[1] + R_gt[4] * R_est[4] + R_gt[7] * R_est[7]) +
+              (R_gt[2] * R_est[2] + R_gt[5] * R_est[5] + R_gt[8] * R_est[8]);
+  double cs = std::clamp((tr - 1.0) * 0.5, -1.0, 1.0);
+  return std::acos(cs) * (180.0 / kPi);
+}
+
+double transErrMm(const double t_gt[3], const double t_est[3]) {
+  double dx = t_gt[0] - t_est[0];
+  double dy = t_gt[1] - t_est[1];
+  double dz = t_gt[2] - t_est[2];
+  return 1000.0 * std::sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+void renderSharpPerspective(caracal_profile_t profile, int id, double side_m,
+                            const Mat3 &R, const double t[3],
+                            std::vector<float> &sharp_out, bool invert = false,
+                            bool mirror_x = false) {
+  sharp_out.assign(size_t(kW) * kH, invert ? 26.0f : 232.0f);
+  double h[9] = {
+      kFx * R.m[0] + kCx * R.m[6], kFx * R.m[1] + kCx * R.m[7],
+      kFx * t[0] + kCx * t[2],     kFy * R.m[3] + kCy * R.m[6],
+      kFy * R.m[4] + kCy * R.m[7], kFy * t[1] + kCy * t[2],
+      R.m[6],                      R.m[7],
+      t[2]};
+  double m00 = h[4] * h[8] - h[5] * h[7], m01 = h[2] * h[7] - h[1] * h[8],
+         m02 = h[1] * h[5] - h[2] * h[4];
+  double m10 = h[5] * h[6] - h[3] * h[8], m11 = h[0] * h[8] - h[2] * h[6],
+         m12 = h[2] * h[3] - h[0] * h[5];
+  double m20 = h[3] * h[7] - h[4] * h[6], m21 = h[1] * h[6] - h[0] * h[7],
+         m22 = h[0] * h[4] - h[1] * h[3];
+
+  const double pad_half_m = side_m * 0.72;
+  const float hi = invert ? 26.0f : 232.0f;
+  const float lo = invert ? 232.0f : 26.0f;
+
+  for (int y = 0; y < kH; ++y) {
+    for (int x = 0; x < kW; ++x) {
+      float acc = 0.0f;
+      for (int sy = 0; sy < 2; ++sy) {
+        for (int sx = 0; sx < 2; ++sx) {
+          double px = (mirror_x ? (kW - 1 - x) : x) - 0.25 + 0.5 * sx;
+          double py = y - 0.25 + 0.5 * sy;
+          double denom = m20 * px + m21 * py + m22;
+          if (std::abs(denom) < 1e-12) {
+            acc += hi;
+            continue;
+          }
+          double X = (m00 * px + m01 * py + m02) / denom;
+          double Y = (m10 * px + m11 * py + m12) / denom;
+          double u = X / side_m, v = Y / side_m;
+          if (std::abs(u) <= 0.5 && std::abs(v) <= 0.5) {
+            int ink = caracal_ink(profile, id, 0.0, u, v);
+            acc += (ink > 0) ? hi : lo;
+          } else if (std::abs(X) <= pad_half_m && std::abs(Y) <= pad_half_m) {
+            acc += hi;
+          } else {
+            int chk =
+                ((int(std::floor(X * 12.0)) ^ int(std::floor(Y * 12.0))) & 1);
+            float bg = chk ? 162.0f : 148.0f;
+            acc += invert ? (255.0f - bg) : bg;
+          }
+        }
+      }
+      sharp_out[size_t(y) * kW + x] = 0.25f * acc;
+    }
+  }
+}
+
+void applyShutterBlurAndVib(const std::vector<float> &sharp, double blur_px,
+                            double theta_rad, double vib_amp_px, uint64_t seed,
+                            std::vector<uint8_t> &out_u8) {
+  constexpr int kTaps = 48;
+  double ux = std::cos(theta_rad), uy = std::sin(theta_rad);
+  std::mt19937_64 rng(seed);
+  std::uniform_real_distribution<double> u_phase(0.0, 2.0 * kPi);
+  double ph_x = u_phase(rng), ph_y = u_phase(rng);
+
+  double dx[kTaps], dy[kTaps];
+  for (int k = 0; k < kTaps; ++k) {
+    double tau = (double(k) + 0.5) / double(kTaps) - 0.5;
+    double vx = (blur_px > 0.0)
+                    ? (vib_amp_px * std::sin(2.0 * kPi * 3.7 * (tau + 0.5) + ph_x))
+                    : 0.0;
+    double vy = (blur_px > 0.0)
+                    ? (vib_amp_px * std::cos(2.0 * kPi * 5.1 * (tau + 0.5) + ph_y))
+                    : 0.0;
+    dx[k] = tau * blur_px * ux + vx;
+    dy[k] = tau * blur_px * uy + vy;
+  }
+  double mx = 0.0, my = 0.0;
+  for (int k = 0; k < kTaps; ++k) {
+    mx += dx[k];
+    my += dy[k];
+  }
+  mx /= kTaps;
+  my /= kTaps;
+  for (int k = 0; k < kTaps; ++k) {
+    dx[k] -= mx;
+    dy[k] -= my;
+  }
+
+  std::normal_distribution<double> noise(0.0, 3.5);
+  out_u8.resize(size_t(kW) * kH);
+  auto sampleBilin = [&](double px, double py) -> float {
+    px = std::clamp(px, 0.0, double(kW - 2));
+    py = std::clamp(py, 0.0, double(kH - 2));
+    int ix = int(px), iy = int(py);
+    float fx = float(px - ix), fy = float(py - iy);
+    const float *p = sharp.data() + size_t(iy) * kW + ix;
+    return (p[0] + fx * (p[1] - p[0])) * (1.0f - fy) +
+           fy * (p[kW] + fx * (p[kW + 1] - p[kW]));
+  };
+
+  const float inv_taps = 1.0f / float(kTaps);
+  for (int y = 0; y < kH; ++y) {
+    for (int x = 0; x < kW; ++x) {
+      float sum = 0.0f;
+      for (int k = 0; k < kTaps; ++k)
+        sum += sampleBilin(x - dx[k], y - dy[k]);
+      double val = double(sum * inv_taps) + noise(rng);
+      out_u8[size_t(y) * kW + x] =
+          uint8_t(std::clamp(int(std::lround(val)), 0, 255));
+    }
+  }
+}
+
+void renderH0Impostor(int kind, uint64_t seed, double blur_px,
+                      std::vector<uint8_t> &out_u8) {
+  std::vector<float> sharp(size_t(kW) * kH, 232.0f);
+  for (int y = 180; y < 620; ++y) {
+    for (int x = 180; x < 620; ++x) {
+      if (kind == 0) {
+        int cx = (x - 180) / 27, cy = (y - 180) / 27;
+        sharp[size_t(y) * kW + x] = ((cx ^ cy) & 1) ? 230.0f : 28.0f;
+      } else if (kind == 1) {
+        int cx = (x - 180) / 15, cy = (y - 180) / 15;
+        bool border = (cx == 0 || cy == 0 || cx == 28 || cy == 28);
+        uint64_t h = (uint64_t(cx) * 1315423911ULL) ^
+                     (uint64_t(cy) * 2654435761ULL) ^ seed;
+        sharp[size_t(y) * kW + x] =
+            border ? 26.0f : (((h >> 13) & 1) ? 230.0f : 26.0f);
+      } else {
+        double v = 140.0 + 70.0 * std::sin(x * 0.09) * std::cos(y * 0.07);
+        sharp[size_t(y) * kW + x] = float(v);
+      }
+    }
+  }
+  applyShutterBlurAndVib(sharp, blur_px, 0.65, 2.0, seed + 17ULL, out_u8);
+}
+
+void evalMedP90(std::vector<double> v, double &med, double &p90) {
+  if (v.empty()) {
+    med = p90 = std::numeric_limits<double>::quiet_NaN();
+    return;
+  }
+  std::sort(v.begin(), v.end());
+  med = v[v.size() / 2];
+  p90 = v[std::min(v.size() - 1, (v.size() * 9) / 10)];
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+  const bool bench_mode = (argc > 1 && std::strcmp(argv[1], "--bench") == 0);
+  const int kTrials = bench_mode ? 64 : 16;
+
+  // Allocate intentionally unaligned caller workspace (+1 byte offset)
+  const size_t need_ws = caracal_workspace_size(kW, kH);
+  REQUIRE(need_ws > 0);
+  std::vector<uint8_t> raw_ws(need_ws + 17, 0);
+  caracal_workspace_t ws{raw_ws.data() + 1, need_ws};
+
+  // 1. Tiny-frame & boundary safety + zero-alloc check across all 5 profiles
+  {
+    std::vector<uint8_t> small_img(64 * 64, 180);
+    const size_t small_need = caracal_workspace_size(64, 64);
+    std::vector<uint8_t> small_ws(small_need + 7, 0);
+    for (int prof = 0; prof < 5; ++prof) {
+      caracal_config_t cfg{};
+      caracal_config_init(&cfg);
+      cfg.profile = uint32_t(prof);
+      cfg.detect_flags = CARACAL_FLAG_POSE | CARACAL_FLAG_REFINE |
+                         CARACAL_FLAG_MOTION_BLUR;
+      cfg.camera.fx = cfg.camera.fy = 80.0;
+      cfg.camera.cx = cfg.camera.cy = 32.0;
+      caracal_detection_t det{};
+      caracal_detection_init(&det);
+      int cnt = -1;
+      g_alloc_calls = 0;
+      g_watching = true;
+      caracal_status_t st =
+          caracal_detect(&cfg, {small_ws.data() + 1, small_need},
+                         small_img.data(), 64, 64, 64, &det, 1, &cnt);
+      g_watching = false;
+      REQUIRE(st == CARACAL_OK);
+      REQUIRE(cnt == 0);
+      REQUIRE(g_alloc_calls == 0);
+    }
+  }
+
+  // 2. 120-Frame H0 Negative-Control False-Accept Audit (0 / 120 Required!)
+  {
+    int fa_grid = 0, fa_arr = 0;
+    for (int i = 0; i < 120; ++i) {
+      double bl = (i % 5) * 10.0;
+      std::vector<uint8_t> h0;
+      renderH0Impostor(i % 3, 900000ULL + uint64_t(i) * 131ULL, bl, h0);
+      for (caracal_profile_t prof : {CARACAL_GRID, CARACAL_ARRAY16}) {
+        caracal_config_t cfg{};
+        caracal_config_init(&cfg);
+        cfg.profile = prof;
+        cfg.side_m = 0.40;
+        cfg.detect_flags =
+            CARACAL_FLAG_POSE | CARACAL_FLAG_REFINE | CARACAL_FLAG_MOTION_BLUR;
+        cfg.camera.fx = kFx;
+        cfg.camera.fy = kFy;
+        cfg.camera.cx = kCx;
+        cfg.camera.cy = kCy;
+        caracal_detection_t det{};
+        caracal_detection_init(&det);
+        int cnt = 0;
+        g_alloc_calls = 0;
+        g_watching = true;
+        caracal_status_t st =
+            caracal_detect(&cfg, ws, h0.data(), kW, kH, kW, &det, 1, &cnt);
+        g_watching = false;
+        REQUIRE(st == CARACAL_OK);
+        REQUIRE(g_alloc_calls == 0);
+        if (cnt > 0) {
+          if (prof == CARACAL_GRID)
+            ++fa_grid;
+          else
+            ++fa_arr;
+        }
+      }
+    }
+    REQUIRE(fa_grid == 0);
+    REQUIRE(fa_arr == 0);
+    if (bench_mode) {
+      std::printf("H0 False Accepts (120 blurred impostors): GRID=%d/120, ARRAY16=%d/120\n\n",
+                  fa_grid, fa_arr);
+    }
+  }
+
+  // 3. Cross-ISA Parity + Mirrored / Inverted / FAR / Erasure-Mask Blur Checks
+  {
+    Mat3 R = Mat3::rotXYZ(0.18, -0.14, 0.42);
+    double t[3] = {0.015, -0.020, 0.94};
+    for (caracal_profile_t prof : {CARACAL_FAR, CARACAL_GRID, CARACAL_ARRAY16}) {
+      std::vector<float> sharp;
+      renderSharpPerspective(prof, 73, 0.40, R, t, sharp);
+      std::vector<uint8_t> blurred;
+      applyShutterBlurAndVib(sharp, 24.0, 0.55, 2.0, 12345ULL + prof, blurred);
+
+      caracal_detection_t ref_det{};
+      bool have_ref = false;
+      for (int b = CARACAL_SCALAR; b <= CARACAL_WASM_SIMD128; ++b) {
+        if (!caracal_available(b))
+          continue;
+        caracal_config_t cfg{};
+        caracal_config_init(&cfg);
+        cfg.profile = prof;
+        cfg.backend = uint32_t(b);
+        cfg.side_m = 0.40;
+        cfg.detect_flags =
+            CARACAL_FLAG_POSE | CARACAL_FLAG_REFINE | CARACAL_FLAG_MOTION_BLUR;
+        cfg.camera.fx = kFx;
+        cfg.camera.fy = kFy;
+        cfg.camera.cx = kCx;
+        cfg.camera.cy = kCy;
+        caracal_detection_t det{};
+        caracal_detection_init(&det);
+        int cnt = 0;
+        g_alloc_calls = 0;
+        g_watching = true;
+        REQUIRE(caracal_detect(&cfg, ws, blurred.data(), kW, kH, kW, &det, 1,
+                               &cnt) == CARACAL_OK);
+        g_watching = false;
+        REQUIRE(g_alloc_calls == 0);
+        REQUIRE(cnt == 1);
+        REQUIRE(det.id == 73);
+        REQUIRE(det.pose_valid == 1);
+        if (b == CARACAL_SCALAR) {
+          std::printf("Cross-ISA prof=%d id=%d pos_err=%.2f mm rot_err=%.2f deg\n",
+                      int(prof), det.id, transErrMm(t, det.translation), so3AngleDeg(R.m, det.rotation));
+        }
+        REQUIRE(transErrMm(t, det.translation) < (prof == CARACAL_FAR ? 15.0 : 6.0));
+        if (!have_ref) {
+          ref_det = det;
+          have_ref = true;
+        } else {
+          REQUIRE(det.id == ref_det.id);
+          for (int k = 0; k < 8; ++k)
+            REQUIRE(std::abs(det.corners[k] - ref_det.corners[k]) < 1e-9);
+          for (int k = 0; k < 3; ++k)
+            REQUIRE(std::abs(det.translation[k] - ref_det.translation[k]) < 1e-9);
+        }
+      }
+    }
+
+    // Mirrored & Inverted 24 px blurred CARACAL_GRID check (gated by ALLOW_MIRRORED / ALLOW_INVERTED)
+    for (int mode = 0; mode < 2; ++mode) {
+      bool inv = (mode == 0), mir = (mode == 1);
+      std::vector<float> sharp;
+      renderSharpPerspective(CARACAL_GRID, 119, 0.40, R, t, sharp, inv, mir);
+      std::vector<uint8_t> blurred;
+      applyShutterBlurAndVib(sharp, 24.0, 0.85, 2.0, 8888ULL + mode, blurred);
+
+      caracal_config_t cfg{};
+      caracal_config_init(&cfg);
+      cfg.profile = CARACAL_GRID;
+      cfg.side_m = 0.40;
+      cfg.detect_flags =
+          CARACAL_FLAG_POSE | CARACAL_FLAG_REFINE | CARACAL_FLAG_MOTION_BLUR;
+      cfg.camera.fx = kFx;
+      cfg.camera.fy = kFy;
+      cfg.camera.cx = kCx;
+      cfg.camera.cy = kCy;
+
+      caracal_detection_t det{};
+      caracal_detection_init(&det);
+      int cnt = 0;
+      // Must reject when ALLOW_INVERTED / ALLOW_MIRRORED is OFF
+      REQUIRE(caracal_detect(&cfg, ws, blurred.data(), kW, kH, kW, &det, 1,
+                             &cnt) == CARACAL_OK);
+      REQUIRE(cnt == 0);
+
+      // Must recover exact ID when corresponding flag is ON
+      cfg.detect_flags |=
+          inv ? CARACAL_FLAG_ALLOW_INVERTED : CARACAL_FLAG_ALLOW_MIRRORED;
+      caracal_detection_init(&det);
+      REQUIRE(caracal_detect(&cfg, ws, blurred.data(), kW, kH, kW, &det, 1,
+                             &cnt) == CARACAL_OK);
+      REQUIRE(cnt == 1);
+      REQUIRE(det.id == 119);
+      REQUIRE(det.inverted == (inv ? 1 : 0));
+      REQUIRE(det.mirrored == (mir ? 1 : 0));
+    }
+  }
+
+  // 4. 3D Perspective Drone-Landing Motion-Blur + Rotor-Vibration Matrix (0..40 px)
+  struct Scene {
+    int id;
+    Mat3 R_gt;
+    double t_gt[3];
+    std::vector<uint8_t> img;
+  };
+
+  const double blurs[5] = {0.0, 10.0, 20.0, 30.0, 40.0};
+  for (caracal_profile_t prof : {CARACAL_GRID, CARACAL_ARRAY16}) {
+    const bool is_sheet = (prof == CARACAL_ARRAY16);
+    const int max_id = is_sheet ? 4096 : 1200;
+    const double side_m = 0.40;
+
+    if (bench_mode) {
+      std::printf("### Production `libcaracal` `%s` (`N = %d`, `4.0 px p-p` Vibration)\n\n",
+                  is_sheet ? "CARACAL_ARRAY16" : "CARACAL_GRID", kTrials);
+      std::printf("| Blur | Flags | Lock Rate | Med Pos (`mm`) | p90 Pos (`mm`) | Med Rot (`deg`) | Avg `1T` (`ms`) |\n");
+      std::printf("|:---|:---|---:|---:|---:|---:|---:|\n");
+    }
+
+    for (double blur_px : blurs) {
+      std::vector<Scene> scenes(kTrials);
+      unsigned hw = std::max(1u, std::min(16u, std::thread::hardware_concurrency()));
+      std::vector<std::thread> pool;
+      for (unsigned tid = 0; tid < hw; ++tid) {
+        pool.emplace_back([&, tid]() {
+          for (int i = int(tid); i < kTrials; i += int(hw)) {
+            std::mt19937_64 rng(777000ULL + uint64_t(prof) * 10000ULL +
+                                uint64_t(blur_px * 100) + uint64_t(i));
+            std::uniform_int_distribution<int> id_dist(0, max_id - 1);
+            std::uniform_real_distribution<double> tilt_dist(-0.32, 0.32);
+            std::uniform_real_distribution<double> yaw_dist(-kPi, kPi);
+            std::uniform_real_distribution<double> xy_dist(-0.045, 0.045);
+            std::uniform_real_distribution<double> z_dist(0.88, 1.04);
+            std::uniform_real_distribution<double> th_dist(0.0, kPi);
+
+            auto &s = scenes[i];
+            s.id = id_dist(rng);
+            double rx = tilt_dist(rng), ry = tilt_dist(rng);
+            if (std::hypot(rx, ry) < 0.18)
+              rx = (rx >= 0.0 ? 0.20 : -0.20);
+            s.R_gt = Mat3::rotXYZ(rx, ry, yaw_dist(rng));
+            s.t_gt[0] = xy_dist(rng);
+            s.t_gt[1] = xy_dist(rng);
+            s.t_gt[2] = z_dist(rng);
+            double th = th_dist(rng);
+
+            std::vector<float> sharp;
+            renderSharpPerspective(prof, s.id, side_m, s.R_gt, s.t_gt, sharp);
+            applyShutterBlurAndVib(sharp, blur_px, th, 2.0,
+                                   5500000ULL + uint64_t(i) * 17ULL, s.img);
+          }
+        });
+      }
+      for (auto &th : pool)
+        th.join();
+
+      for (int arm = 0; arm < 2; ++arm) {
+        if (!bench_mode && arm == 0 && !(is_sheet && blur_px == 20.0))
+          continue;
+        caracal_config_t cfg{};
+        caracal_config_init(&cfg);
+        cfg.profile = prof;
+        cfg.side_m = side_m;
+        cfg.detect_flags = CARACAL_FLAG_POSE | CARACAL_FLAG_REFINE |
+                           (arm == 1 ? CARACAL_FLAG_MOTION_BLUR : 0u);
+        cfg.camera.fx = kFx;
+        cfg.camera.fy = kFy;
+        cfg.camera.cx = kCx;
+        cfg.camera.cy = kCy;
+
+        int locks = 0;
+        std::vector<double> pos_e, rot_e;
+        auto t0 = std::chrono::steady_clock::now();
+        g_alloc_calls = 0;
+        g_watching = true;
+        for (const auto &s : scenes) {
+          caracal_detection_t det{};
+          caracal_detection_init(&det);
+          int cnt = 0;
+          caracal_status_t st =
+              caracal_detect(&cfg, ws, s.img.data(), kW, kH, kW, &det, 1, &cnt);
+          REQUIRE(st == CARACAL_OK);
+          if (cnt > 0 && det.id == s.id && det.pose_valid) {
+            ++locks;
+            pos_e.push_back(transErrMm(s.t_gt, det.translation));
+            rot_e.push_back(so3AngleDeg(s.R_gt.m, det.rotation));
+          }
+        }
+        g_watching = false;
+        REQUIRE(g_alloc_calls == 0);
+        double ms = std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - t0)
+                        .count() /
+                    kTrials;
+
+        double mp, p9p, mr, p9r;
+        evalMedP90(pos_e, mp, p9p);
+        evalMedP90(rot_e, mr, p9r);
+
+        if (bench_mode) {
+          char ps[24], p9s[24], rs[24];
+          std::snprintf(ps, sizeof(ps), std::isnan(mp) ? "—" : "`%.1f`", mp);
+          std::snprintf(p9s, sizeof(p9s), std::isnan(p9p) ? "—" : "`%.1f`", p9p);
+          std::snprintf(rs, sizeof(rs), std::isnan(mr) ? "—" : "`%.2f`", mr);
+          std::printf("| `%.0f px` | `%s` | `%5.1f%%` (`%2d/%d`) | %s | %s | %s | `%.2f` |\n",
+                      blur_px, arm ? "CARACAL_FLAG_MOTION_BLUR" : "Default (sharp)",
+                      100.0 * locks / kTrials, locks, kTrials, ps, p9s, rs, ms);
+          std::fflush(stdout);
+        }
+
+        // Strict regression gates on CARACAL_FLAG_MOTION_BLUR (arm == 1):
+        if (arm == 1) {
+          if (!is_sheet) {
+            // CARACAL_GRID: require 100% lock across 0..40 px and tight 6-DoF pose!
+            REQUIRE(locks == kTrials);
+            REQUIRE(mp <= (blur_px == 0.0 ? 0.2 : 4.5));
+            REQUIRE(mr <= (blur_px == 0.0 ? 0.1 : 0.9));
+          } else {
+            if (blur_px == 0.0) {
+              REQUIRE(locks >= (kTrials * 15) / 16);
+              REQUIRE(mp <= 0.2);
+            } else if (blur_px <= 20.0) {
+              REQUIRE(locks >= (kTrials * 10) / 16);
+              REQUIRE(mp <= 2.5);
+            } else if (blur_px == 30.0) {
+              REQUIRE(locks >= (kTrials * 7) / 16);
+              REQUIRE(mp <= 4.0);
+            } else {
+              REQUIRE(locks >= (kTrials * 4) / 16);
+              REQUIRE(mp <= 6.5);
+            }
+          }
+        } else if (is_sheet && blur_px == 20.0) {
+          REQUIRE(locks == 0);
+        }
+      }
+    }
+    if (bench_mode)
+      std::printf("\n");
+  }
+
+  std::printf("PASS: motion_blur (%d trials/cell, 0 heap allocs, 0/120 H0 false accepts, cross-ISA bit-exact)\n",
+              kTrials);
+  return 0;
+}

@@ -10,7 +10,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n) {
   c.camera.cx = w * .5;
   c.camera.cy = h * .5;
   c.profile = data[0] % 5;
-  c.detect_flags = data[3] & 127;
+  c.detect_flags = data[3] & 255;
   for (int i = 0; i < w * h; i++)
     frame[i] = data[(i + 4) % n];
   caracal_detection_t d[2];

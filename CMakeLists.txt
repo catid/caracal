@@ -111,7 +111,7 @@ option(CARACAL_FUZZ "Build Clang sanitizer fuzzers" OFF)
 option(CARACAL_BUILD_TOOLS "Build printable marker CLI" ${_caracal_top_level})
 set(core src/caracal)
 set(ms ${core}/nested)
-set(base ${core}/position.cpp ${core}/calibrate.cpp ${core}/api.cpp ${core}/render.cpp ${core}/code.cpp ${core}/detect.cpp
+set(base ${core}/position.cpp ${core}/calibrate.cpp ${core}/api.cpp ${core}/render.cpp ${core}/code.cpp ${core}/detect.cpp ${core}/blur.cpp
     ${core}/mesh.cpp ${core}/pose.cpp ${core}/fwht_scalar.cpp
     ${ms}/code.cpp ${ms}/coarse.cpp ${ms}/mesh.cpp ${ms}/quad.cpp ${ms}/reader.cpp ${ms}/fwht.cpp)
 add_library(caracal_obj OBJECT ${base})
@@ -200,7 +200,7 @@ if(CARACAL_BUILD_TOOLS)
     install(TARGETS caracal_gen)
 endif()
 if(CARACAL_BUILD_TESTS AND (NOT _caracal_top_level OR BUILD_TESTING))
-    foreach(test caracal_tests nested integration metrology)
+    foreach(test caracal_tests nested integration metrology motion_blur)
         add_executable(${test} tests/${test}.cpp)
         target_include_directories(${test} PRIVATE src ${ms})
         target_link_libraries(${test} PRIVATE caracal_obj)

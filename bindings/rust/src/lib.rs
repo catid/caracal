@@ -54,6 +54,7 @@ pub mod flags {
     pub const MULTIPLE: u32 = 16;
     pub const UNDISTORT: u32 = 32;
     pub const FAST: u32 = 64;
+    pub const MOTION_BLUR: u32 = 128;
 }
 
 pub fn status_string(status: i32) -> &'static str {
@@ -293,6 +294,20 @@ fn enum_and_status_parity_with_c_header() {
             ("CARACAL_PINHOLE".into(), Model::Pinhole as i32),
             ("CARACAL_BROWN_CONRADY".into(), Model::BrownConrady as i32),
             ("CARACAL_KANNALA_BRANDT".into(), Model::KannalaBrandt as i32),
+        ]
+    );
+    assert_eq!(
+        parse_enum("caracal_detect_flags_t"),
+        vec![
+            ("CARACAL_FLAG_NONE".into(), flags::NONE as i32),
+            ("CARACAL_FLAG_ALLOW_MIRRORED".into(), flags::ALLOW_MIRRORED as i32),
+            ("CARACAL_FLAG_ALLOW_INVERTED".into(), flags::ALLOW_INVERTED as i32),
+            ("CARACAL_FLAG_POSE".into(), flags::POSE as i32),
+            ("CARACAL_FLAG_REFINE".into(), flags::REFINE as i32),
+            ("CARACAL_FLAG_MULTIPLE".into(), flags::MULTIPLE as i32),
+            ("CARACAL_FLAG_UNDISTORT".into(), flags::UNDISTORT as i32),
+            ("CARACAL_FLAG_FAST".into(), flags::FAST as i32),
+            ("CARACAL_FLAG_MOTION_BLUR".into(), flags::MOTION_BLUR as i32),
         ]
     );
     }

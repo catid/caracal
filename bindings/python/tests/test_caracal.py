@@ -113,6 +113,17 @@ class TestCaracal(unittest.TestCase):
             "CARACAL_BROWN_CONRADY": caracal.BROWN_CONRADY,
             "CARACAL_KANNALA_BRANDT": caracal.KANNALA_BRANDT,
         })
+        self.assertEqual(parse_enum("caracal_detect_flags_t"), {
+            "CARACAL_FLAG_NONE": 0,
+            "CARACAL_FLAG_ALLOW_MIRRORED": caracal.MIRRORED,
+            "CARACAL_FLAG_ALLOW_INVERTED": caracal.INVERTED,
+            "CARACAL_FLAG_POSE": caracal.POSE,
+            "CARACAL_FLAG_REFINE": caracal.REFINE,
+            "CARACAL_FLAG_MULTIPLE": caracal.MULTIPLE,
+            "CARACAL_FLAG_UNDISTORT": caracal.UNDISTORT,
+            "CARACAL_FLAG_FAST": caracal.FAST,
+            "CARACAL_FLAG_MOTION_BLUR": caracal.MOTION_BLUR,
+        })
         for st in range(7):
             self.assertNotEqual(caracal.status_string(st), "unknown status")
         for be in range(6):
