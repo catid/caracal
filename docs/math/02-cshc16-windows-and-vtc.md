@@ -21,7 +21,7 @@ d_{\min}\bigl(\mathcal{S}\rvert_W\bigr) = 0.
 ```
 
 Applying Theorem 2.1 to $`\lvert \mathcal{S} \rvert = 58{,}624`$, $`\lvert \mathcal{C}_{16} \rvert = 65{,}536`$ ($`2\lvert \mathcal{S} \rvert = 117{,}248 \gt 65{,}536`$):
-- **Every `4×4` crop ($`m = 16`$):** Rank of $`\pi_W(\mathcal{C}_{16})`$ is at most `15` (`< 16`), so $`\ker(\pi_W \rvert_{\mathcal{C}_{16}}) \ne \{0\}`$ on **all `25 / 25` contiguous `4×4` placements**, forcing **$`d_{\min} = 0`$** on coarse body polarities alone.
+- **Every `4×4` crop ($`m = 16`$):** Rank of $`\pi_W(\mathcal{C}_{16})`$ is at most `15` (`< 16`), so $`\ker(\pi_W \rvert_{\mathcal{C}_{16}}) \ne \{0\}`$ on **all `25 / 25` contiguous `4×4` placements**, forcing **$`d_{\min} = 0`$** on coarse body polarities alone (`>= 41,216` distinct-orbit collisions proved in Lean Theorem `04`).
 - **`3×8` / `8×3` strips ($`m = 24`$) & `5×5` windows ($`m = 25`$):** $`\pi_W \rvert_{\mathcal{C}_{16}}`$ becomes injective ($`\ker = \{0\}`$), lifting coarse-only distance to $`d_{\min} = 2`$ (`6 / 6` strips) and $`d_{\min} \in \{2, 3\}`$ (`16 / 16` `5×5` windows), reaching $`d_{\min} \in [10, 12]`$ across all `25 / 25` `48`-cell complements of a `4×4` erasure (`tests/caracal_windows.cpp`).
 
 Therefore, exact zero-corner `4×4` interior decoding **provably requires sub-cell fine parity information** beyond the `64` coarse cell bits.
@@ -44,44 +44,44 @@ Across any visible $`4 \times 4`$ cell window (`16` cells = `16` sync bits + `16
 
 ---
 
-## 2.3 Exact 4-Term Joint Pip Walsh Transform & `int16_t` Non-Overflow Bounds
+## 2.3 Normalized 4-Term Joint Pip Walsh Transform & `int16_t` Non-Overflow Bounds
 
-For a visible cell $`i`$ with contrast-damped normalized subpixels $`z_q \in [-1, +1]`$ ($`z_q = (2 I_q - I_{\min} - I_{\max}) / \max(I_{\max} - I_{\min}, 36)`$), let $`S_i = \sum_{q \in \text{body} \cup \text{edge}} z_q`$ be the `12`-subpixel sum (`4` body + `8` perimeter slots). Under candidate body bit $`b_i \in \{\pm 1\}`$, sync bit $`s \in \{0, 1\}`$, and `2`-bit pip index $`p = 2 p_1 + p_2 \in \{0, 1, 2, 3\}`$, `11` subpixels have expected sign $`+b_i`$ and slot $`\sigma(s, p) = \mathrm{slot}(4s + p)`$ has expected sign $`-b_i`$, so the matched-filter cell correlation is
+For a visible cell $`i`$ with contrast-damped normalized subpixels $`z_q \in [-1, +1]`$ ($`z_q = (2 I_q - I_{\min} - I_{\max}) / \max(I_{\max} - I_{\min}, 36)`$), let $`S_i = \sum_{q \in \text{body} \cup \text{edge}} z_q \in [-12, +12]`$ be the `12`-subpixel sum (`4` body + `8` perimeter slots). Under candidate body sign $`b_i \in \{\pm 1\}`$, sync bit $`s \in \{0, 1\}`$, and `2`-bit pip index $`p = 2 p_1 + p_2 \in \{0, 1, 2, 3\}`$, `11` subpixels have expected sign $`+b_i`$ and slot $`\sigma(s, p) = \mathrm{slot}(4s + p)`$ has expected sign $`-b_i`$. Normalizing the matched-filter cell correlation to $`[-1, +1]`$ by dividing by `12` (`src/caracal/mesh.cpp`, Lean Theorems `06..07`) gives
 
 ```math
-\mathcal{M}_i(b_i, s, p_1, p_2) = b_i \Bigl( S_i - 2\, z_{\sigma(s, 2p_1 + p_2)} \Bigr) = b_i\, F_i(s, 2p_1 + p_2).
+F_i(s, p) = \frac{S_i - 2\, z_{\sigma(s, p)}}{12} \in [-1,\; +1], \qquad \mathcal{M}_i(b_i, s, p_1, p_2) = b_i\, F_i(s, 2p_1 + p_2).
 ```
 
-Decomposing $`F_i(s, 0..3)`$ in the `4`-point Walsh basis over $`(p_1, p_2) \in \mathbb{F}_2^2`$:
+Decomposing $`F_i(s, 0..3)`$ in the unscaled `4`-point Walsh basis $`H_4`$ (with inverse factor $`\tfrac{1}{4}`$ absorbed into the synthesis identity $`F_i = \tfrac{1}{4} H_4 \widehat{F}_i`$):
 
 ```math
 \begin{aligned}
-\widehat{F}_i(s, 0) &= \tfrac{1}{4}\bigl(F_i(s,0) + F_i(s,1) + F_i(s,2) + F_i(s,3)\bigr), \\
-\widehat{F}_i(s, 1) &= \tfrac{1}{4}\bigl(F_i(s,0) - F_i(s,1) + F_i(s,2) - F_i(s,3)\bigr), \\
-\widehat{F}_i(s, 2) &= \tfrac{1}{4}\bigl(F_i(s,0) + F_i(s,1) - F_i(s,2) - F_i(s,3)\bigr), \\
-\widehat{F}_i(s, 3) &= \tfrac{1}{4}\bigl(F_i(s,0) - F_i(s,1) - F_i(s,2) + F_i(s,3)\bigr),
+\widehat{F}_i(s, 0) &= F_i(s,0) + F_i(s,1) + F_i(s,2) + F_i(s,3), \\
+\widehat{F}_i(s, 1) &= F_i(s,0) - F_i(s,1) + F_i(s,2) - F_i(s,3), \\
+\widehat{F}_i(s, 2) &= F_i(s,0) + F_i(s,1) - F_i(s,2) - F_i(s,3), \\
+\widehat{F}_i(s, 3) &= F_i(s,0) - F_i(s,1) - F_i(s,2) + F_i(s,3),
 \end{aligned}
 ```
 
-yields the exact multilinear expansion
+yields the exact `4`-scaled multilinear expansion
 
 ```math
-\mathcal{M}_i(b_i, s, p_1, p_2) = \widehat{F}_i(s, 0)\, b_i + \widehat{F}_i(s, 1)\, b_i (-1)^{p_2} + \widehat{F}_i(s, 2)\, b_i (-1)^{p_1} + \widehat{F}_i(s, 3)\, b_i (-1)^{p_1 \oplus p_2}.
+4\,\mathcal{M}_i(b_i, s, p_1, p_2) = \widehat{F}_i(s, 0)\, b_i + \widehat{F}_i(s, 1)\, b_i (-1)^{p_2} + \widehat{F}_i(s, 2)\, b_i (-1)^{p_1} + \widehat{F}_i(s, 3)\, b_i (-1)^{p_1 \oplus p_2}.
 ```
 
-Because $`b_i`$, $`b_i (-1)^{p_2}`$, $`b_i (-1)^{p_1}`$, and $`b_i (-1)^{p_1 \oplus p_2}`$ are each linear parities of the `12`-bit codeword index $`u \in \{0, \dots, 4095\}`$, seeding all `4` quantized terms $`\mathrm{hat}[s][0..3] = \operatorname{round}(\mathrm{scale} \cdot \widehat{F}_i(s, 0..3))`$ into `T[0..4095]` evaluates the **exact joint body + pip ML score** across all `4,096` IDs in **one `4096`-point `int16_t` `FWHT`**.
-
-**Theorem 2.2 (Sharp `int16_t` Non-Overflow Bounds for `scale = 90` and `scale = 30`).** Over the hypercube $`z \in [-1, +1]^{12}`$, the rounded per-cell Walsh $`\ell_1`$ sum
+Write $`S_i = R_i + \sum_{p=0}^3 e_p`$ where $`e_p = z_{\sigma(s, p)} \in [-1, +1]`$ are the `4` candidate pip slots for sync $`s`$ and $`R_i \in [-8, +8]`$ sums the remaining `8` subpixels (`4` body + `4` opposite-sync slots). Because the common mode $`S_i`$ cancels identically in rows `1, 2, 3` of $`H_4`$,
 
 ```math
-L_1(\mathrm{scale}) = \max_{z \in [-1, +1]^{12}} \sum_{t = 0}^{3} \bigl\lvert \operatorname{round}\bigl(\mathrm{scale} \cdot \widehat{F}_i(s, t)\bigr) \bigr\rvert
+12\,\widehat{F}_i(s, 0..3) = \begin{pmatrix} 4 R_i + 2(e_0 + e_1 + e_2 + e_3) \\ 2(-e_0 + e_1 - e_2 + e_3) \\ 2(-e_0 - e_1 + e_2 + e_3) \\ 2(-e_0 + e_1 + e_2 - e_3) \end{pmatrix} \implies \sum_{t = 0}^{3} \lvert \widehat{F}_i(s, t) \rvert \le \frac{4\lvert R_i \rvert + 2\lVert H_4 e \rVert_1}{12} \le \frac{32 + 16}{12} = 4,
 ```
 
-attains sharp upper bounds $`L_1(90) = 362`$ and $`L_1(30) = 122`$ (`|S_i| <= 4` at the extreme cancellation corner where `4` selected pip subpixels oppose the `8` remaining subpixels, or `|F_i| <= 12` in general). Consequently:
-- **On `CARACAL_GRID` (at most $`N \le 64`$ cells, `scale = 90`):** $`64 \times 362 = 23{,}168 \le 32{,}767 = \mathtt{INT16\_MAX}`$.
-- **On `CARACAL_ARRAY16` (at most $`N \le 256`$ cells, `scale = 30`):** $`256 \times 122 = 31{,}232 \le 32{,}767 = \mathtt{INT16\_MAX}`$.
+which is half the naive $`\lVert H_4 \rVert_{\infty \to 1} = 8`$ bound! Seeding the `4` quantized terms $`\mathrm{hat}[s][t] = \operatorname{round}\bigl(\mathrm{scale} \cdot \widehat{F}_i(s, t)\bigr)`$ into `T[0..4095]` evaluates the exact joint body + pip ML score across all `4,096` IDs in **one `4096`-point `int16_t` `FWHT`**.
 
-Hence no radix-4 `int16_t` `FWHT` butterfly stage can ever overflow on any input image.
+**Theorem 2.2 (Sharp `int16_t` Non-Overflow Bounds, Lean Theorems `06..07`).** Over $`z \in [-1, +1]^{12}`$, $`\sum_{t=0}^3 \lvert \mathrm{hat}[s][t] \rvert \le 4\,\mathrm{scale} + 2`$, giving sharp bounds `362` at `scale = 90` and `122` at `scale = 30`:
+- **On `CARACAL_GRID` ($`N \le 64`$ cells, `scale = 90`):** $`64 \times 362 = 23{,}168 \le 32{,}767 = \mathtt{INT16\_MAX}`$.
+- **On `CARACAL_ARRAY16` ($`N \le 256`$ cells, `scale = 30`):** $`256 \times 122 = 31{,}232 \le 32{,}767 = \mathtt{INT16\_MAX}`$.
+
+Hence no `int16_t` `FWHT` butterfly stage can overflow on any input image.
 
 ---
 
@@ -89,8 +89,8 @@ Hence no radix-4 `int16_t` `FWHT` butterfly stage can ever overflow on any input
 
 Because `58,624` legal $`D_4 \times \{\pm 1\}`$ codewords exceed $`2^{15} = 32{,}768`$, a pip-less high-contrast checkerboard, 1D barcode, or foreign QR/AprilTag grid can correlate on body polarity $`S_i`$ alone. `scoreWindow` (`src/caracal/mesh.cpp`) enforces five orthogonal $`H_0`$ invariants before accepting any interior lock:
 1. **Active Saddle & Contrast Support:** Minimum valid non-flat cells ($`I_{\max} - I_{\min} \ge 16`$) and anti-saddle suppression.
-2. **Orthogonal Perimeter Pip Dip:** $`P_{\mathrm{orth}} = \sum_i b_i \bigl(\mathrm{mean}_{q \ne s^*}(z_q) - z_{s^*}\bigr) \ge 4.60`$, verifying that the predicted single pip slot genuinely dips against its `7` sibling perimeter slots.
-3. **Same-Quadrant Radial Step (`kBodyBehindIdx`):** Verifies $`b_i (z_{\mathrm{behind}} - z_{\mathrm{edge}}) \gt 0`$ inside the same cell quadrant, rejecting `2×2` super-cell harmonics of pip-less QR/checkerboard clutter where both samples share one uniform quadrant (`~0`).
+2. **Orthogonal Perimeter Pip Dip:** $`P_{\mathrm{orth}} = \sum_i b_i \bigl(\mathrm{mean}_{q \ne s^*}(z_q) - z_{s^*}\bigr) \ge 4.60`$, verifying that the predicted single pip slot dips against its `7` sibling perimeter slots.
+3. **Same-Quadrant Radial Step (`kBodyBehindIdx`):** Verifies $`b_i (z_{\mathrm{behind}} - z_{\mathrm{edge}}) \gt 0`$ inside the same cell quadrant, rejecting `2×2` super-cell harmonics of pip-less QR/checkerboard clutter.
 4. **Sync-Flip Separation & 1D Stripe Veto:** Requires winning sync phase separation $`\ge 3.50`$ over complement sync and rejects 1D barcode edge steps.
 5. **Calibrated `VTC` Posterior Evidence & Symmetry Prior Debit:** Normalized SNR margin $`x`$ maps to bit-evidence via
 
@@ -98,32 +98,35 @@ Because `58,624` legal $`D_4 \times \{\pm 1\}`$ codewords exceed $`2^{15} = 32{,
 E_{\mathrm{bit}}(x) = 1 - \log_2\bigl(1 + e^{-2x}\bigr).
 ```
 
-Summing independent evidence minus the log-cardinality of the active hypothesis space yields `vtc_bits`. Enabling `CARACAL_FLAG_ALLOW_MIRRORED` doubles candidate orientations ($`\times 2`$) and enabling `CARACAL_FLAG_ALLOW_INVERTED` doubles candidate polarities ($`\times 2`$), so Caracal debits **$`-1.0\text{ bit}`$ per enabled flag** (`prior_debit = 1.0 * allow_mir + 1.0 * allow_inv`), preserving the exact union-bound false-accept ceiling (`0 / 120,000` full-frame $`H_0`$ clutter frames and `0 / 48,000` adversarial `4 px/cell` windows).
+Summing independent evidence minus the log-cardinality of the active hypothesis space yields `vtc_bits`. Enabling `CARACAL_FLAG_ALLOW_MIRRORED` or `CARACAL_FLAG_ALLOW_INVERTED` doubles active hypotheses ($`\times 2`$ each), so Caracal debits **$`-1.0\text{ bit}`$ per enabled flag** (`prior_debit = 1.0 * allow_mir + 1.0 * allow_inv`), preserving the union-bound false-accept ceiling (validated across an offline design corpus of `120,000` full-frame $`H_0`$ clutter images and `48,000` adversarial `4 px/cell` windows, separate from the executable `caracal_tests` and `motion_blur` negative suites in [BENCHMARKS.md](../BENCHMARKS.md)).
 
 ---
 
-## 2.5 Zero-IMU Motion-Blur Background Cancellation, $`8 \times 8`$ LMMSE Aperture & Pilot-PSF Super-Resolution
+## 2.5 Motion-Blur Cell-Domain Gram Landweber, $`8 \times 8`$ LMMSE Unmixing & Pilot-PSF Pose
 
-When `CARACAL_FLAG_MOTION_BLUR` is enabled, the observed subpixel lattice $`I_{\mathrm{sub}}`$ on the $`4 \times 4`$-subpixel cell grid is modeled as a planar convolution with an unknown blur-plus-vibration kernel $`h`$ supported on $`\{-5, \dots, +5\}^2`$:
+When `CARACAL_FLAG_MOTION_BLUR` is enabled (`src/caracal/blur.cpp`), the observed $`4 \times 4`$-subpixel lattice $`I_{\mathrm{sub}}`$ is modeled as a planar convolution with an unknown blur-plus-vibration kernel $`h`$ supported on $`\{-5, \dots, +5\}^2`$ (`11 × 11` subpixels, `61` centrosymmetric taps):
 
 ```math
 I_{\mathrm{sub}} = h * \bigl(B_{\mathrm{coarse}} + \Delta_{\mathrm{pip}}\bigr) + \eta.
 ```
 
-1. **Zero-Bias Coarse Background Cancellation:** Over the `4` uniformly distributed pip slots of either sync parity, `7` of the `8` non-corner rim subpixels match body sign $`b_i \in \{\pm 1\}`$ and `1` opposes it, giving exact conditional expectation $`\mathbb{E}[M(x) \mid b_i] = 1.0\, b_i`$ on the `2 × 2` cell core and $`\tfrac{7(+1) + 1(-1)}{8} b_i = 0.75\, b_i`$ on the `8` rim slots (`0` corner expectation on `GRID`). Fitting continuous body amplitudes $`\hat{b} \in [-1, +1]^{N}`$ by `9 + 4` damped Landweber steps against the directional ramp kernel $`h_{\mathrm{dir}}(\hat{\theta}, \hat{L})`$ and then fitting a `61`-parameter centrosymmetric kernel $`h(-z) = h(z)`$ ($`\sum_z h(z) = 1`$, $`h(z) \ge 0`$) on the cell-phase-balanced subpixel mask
+### Stage 1 — Cell-Domain Toeplitz Gram Landweber Background Estimate
+Over the `4` equiprobable pip slots of either sync parity, expected subpixel reflectance given body sign $`b_i \in \{\pm 1\}`$ is $`1.0\,b_i`$ on the `2 × 2` cell core and $`\tfrac{7(+1)+1(-1)}{8} b_i = 0.75\,b_i`$ on the `8` rim slots (`0` corner expectation on `GRID`). Convolving this single-cell weight mask with $`h`$ gives a `14 × 14` cell template $`\Psi`$ and a shift-invariant **`7 × 7` cell-domain Toeplitz Gram stencil** $`G_{\mathrm{cell}}[\Delta y, \Delta x] = \langle \Psi,\; \mathrm{shift}_{4\Delta x, 4\Delta y}\Psi \rangle`$ ($`\lvert\Delta x\rvert, \lvert\Delta y\rvert \le 3`$). Subtracting the static corner/border response $`R_0 = I_{\mathrm{sub}} - h * B_{\mathrm{corner}}`$, correlating $`g_0[c] = \langle R_0, \Psi_c \rangle`$ once, and running **`9` synchronous cell-domain Jacobi Landweber iterations** ($`b \leftarrow \operatorname{clamp}(b + \gamma (g_0 - G_{\mathrm{cell}} * b), -1.15, 1.15)`$) estimates $`\hat{b} \in [-1.15, 1.15]^N`$ with ~`45×` fewer multiply-adds than subpixel-grid Landweber. Caracal then fits a non-negative normalized centrosymmetric PSF $`\hat{h}(-z) = \hat{h}(z)`$ on the phase-balanced subpixel mask
 
 ```math
 \mathcal{P} = \bigl\{(s_x, s_y) : \bigl(\lfloor s_x / 4 \rfloor + \lfloor s_y / 4 \rfloor + s_x + s_y\bigr) \bmod 2 = 0\bigr\}
 ```
 
-   samples all `16` subpixel phases uniformly at `50%` density (avoiding period-4 corner aliasing) and isolates the pip residual $`R_{\mathrm{pip}} = I_{\mathrm{sub}} - \hat{h} * \hat{B}_{\mathrm{coarse}}`$.
-2. **OTF Phase-Inversion Branch & `VTC` Debit:** A linear smear of length $`L`$ has optical transfer function $`\widehat{h}(\xi) = \operatorname{sinc}(\xi L)`$, which flips sign ($`\widehat{h}(\xi) \lt 0`$) inside sidelobes $`\xi L \in (1, 2) \cup (3, 4)`$. When `CARACAL_GRID` alternating corner saddles fall in an inverted OTF lobe, the `90°`-rotated parity branch is tested with an explicit $`-1.0\text{ bit}`$ `VTC` prior debit.
-3. **$`8 \times 8`$ Linear-MMSE Intra-Cell Pip Unmixing:** Let $`T_{i,s}`$ denote the unit impulse at perimeter slot $`s \in \{0, \dots, 7\}`$ convolved with $`\hat{h}`$, and let $`G_{\mathrm{pip}} \in \mathbb{R}^{8 \times 8}`$ be the correlation matrix
+and runs **`4` post-PSF cell-domain Gram Landweber steps** to isolate the pip residual $`R_{\mathrm{pip}} = I_{\mathrm{sub}} - \hat{h} * \hat{B}_{\mathrm{coarse}}`$ (`CARACAL_FAR` decodes directly from $`\hat{b}`$).
+
+### Stage 2 — OTF Sidelobe Phase Branch & `8 × 8` Linear-MMSE Pip Recovery
+Because a linear smear of length $`L`$ has optical transfer function $`\widehat{h}(\xi) = \operatorname{sinc}(\xi L)`$, which flips sign inside sidelobes $`\xi L \in (1, 2) \cup (3, 4)`$, `CARACAL_GRID` also tests the `90°`-rotated saddle-parity branch with an explicit $`-1.0\text{ bit}`$ `VTC` debit when needed. On $`R_{\mathrm{pip}}`$, the `8` blurred perimeter slot impulses $`T_{i,0..7}`$ interact through
 
 ```math
 (G_{\mathrm{pip}})_{s_1, s_2} = \sum_{z \in \{-5, \dots, 5\}^2} \hat{h}(z)\, \hat{h}\bigl(z - (q_{s_2} - q_{s_1})\bigr), \qquad \mu = \max\bigl(10^{-4},\; 0.14\, (G_{\mathrm{pip}})_{0,0}\bigr).
 ```
 
-   Unmixing the `8`-slot matched-filter vector $`m_{i,s} = \langle T_{i,s}, R_{\mathrm{pip}} \rangle`$ via $`\hat{\delta}_i = (G_{\mathrm{pip}} + \mu I_8)^{-1} m_i`$ yields soft slot estimates $`\tilde{z}_{i,s} = \operatorname{clamp}(0.75\, \bar{b}_i + \hat{\delta}_{i,s}, -1.25, 1.25)`$. Clamping $`F_i(s, p) = \operatorname{clamp}((S_i - 2\tilde{z}_{i,\sigma(s,p)}) / 12, -1, 1)`$ keeps $`\lvert F_i(s, p) \rvert \le 1`$, preserving Theorem 2.2's exact `int16_t` `FWHT` non-overflow bounds (`scale = 90` on `GRID`, `scale = 30` on `ARRAY16`).
-4. **Decision-Directed Pilot-PSF $`\mathrm{SE}(3)`$ Super-Resolution:** Once `FWHT` + the five-axis `VTC` gate verify `id`, the binary print $`M_{\mathrm{id}}`$ is `100%` known. Pre-aligning the homography $`H`$ against zero-phase $`h_{\mathrm{dir}} * M_{\mathrm{id}}`$ removes the $`+L/2`$ outer-threshold offset (preventing symmetric double-peak $`\tfrac{1}{2}\delta(+L/2) + \tfrac{1}{2}\delta(-L/2)`$ traps), after which two alternating outer steps refit the `61`-tap centrosymmetric Pilot-PSF $`\hat{h}`$ and projective Gauss–Newton warp $`H`$, followed by `81`-point projection onto the rigid $`\mathrm{SE}(3)`$ camera manifold.
+Solving $`\hat{\delta}_i = (G_{\mathrm{pip}} + \mu I_8)^{-1} m_i`$ from matched-filter correlations $`m_{i,s} = \langle T_{i,s}, R_{\mathrm{pip}} \rangle`$ produces soft slot estimates $`\tilde{z}_{i,s} = \operatorname{clamp}(0.75\,\bar{b}_i + \hat{\delta}_{i,s}, -1.25, 1.25)`$, and clamping $`F_i(s, p) = \operatorname{clamp}((S_i - 2\tilde{z}_{i,\sigma(s,p)}) / 12, -1, 1)`$ preserves Theorem 2.2's exact `int16_t` `FWHT` bounds (`scale = 90` on `GRID`, `scale = 30` on `ARRAY16`).
 
+### Stage 3 — Decision-Directed Pilot-PSF Pose Refinement
+Once `FWHT` and the five-axis `VTC` gate verify `id`, the exact binary artwork $`M_{\mathrm{id}}`$ serves as a known pilot. Pre-aligning $`H`$ against zero-phase $`h_{\mathrm{dir}} * M_{\mathrm{id}}`$ removes outer-contour threshold shift, after which alternating centrosymmetric Pilot-PSF refits and projective Gauss–Newton alignment of $`I`$ against $`\hat{h} * M_{\mathrm{id}}`$, projected onto $`\mathrm{SE}(3)`$, refine pose without image deconvolution.

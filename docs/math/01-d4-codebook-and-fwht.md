@@ -24,7 +24,7 @@ A fiducial dictionary is **mirror- and polarity-unambiguous** if and only if eve
 
 ## 1.2 The `[64, 16]` 8-Coset Semilinear Trace Code (`3,664` Orbits, $`d_{\min} = 24`$)
 
-To combine large minimum Hamming distance with sub-microsecond soft-decision decoding, Caracal constructs a `[64, 16]` binary linear code $`\mathcal{C}_{16} \subset \mathbb{F}_2^{64}`$ (`src/caracal/d4_codebook.hpp`) partitioned into `8` cosets (`q in 0..7`, `3` coset bits + `12` Walsh bits + `1` global polarity bit = `16` bits, `65,536` codewords):
+To combine large minimum Hamming distance with sub-microsecond soft-decision decoding, Caracal constructs a `[64, 16]` binary linear code $`\mathcal{C}_{16} \subset \mathbb{F}_2^{64}`$ (`src/caracal/d4_codebook.hpp`) partitioned into `8` unsigned cosets (`q in 0..7`, `3` coset bits + `12` Walsh bits + `1` global polarity bit = `16` bits, `65,536` codewords):
 
 ```math
 \mathcal{C}_{16} = \bigsqcup_{q = 0}^{7} \Bigl( \bigl( \kappa_q \oplus \mathcal{W}_{12} \bigr) \;\sqcup\; \bigl( \overline{\kappa}_q \oplus \mathcal{W}_{12} \bigr) \Bigr),
@@ -61,25 +61,25 @@ Applying the `12`-stage in-place Sylvester **Fast Walsh–Hadamard Transform** $
 \widehat{T}_q[u] = \sum_{\omega = 0}^{4095} (-1)^{\langle u, \omega \rangle_2}\, T_q[\omega] = \sum_{j = 0}^{63} (-1)^{\kappa_{q, j} \oplus \langle u, \mathrm{kD4Col}[j] \rangle_2}\, y_j, \qquad u \in \{0, \dots, 4095\},
 ```
 
-evaluates all `4,096` linear combinations simultaneously in $`6 \times 4096 = 24{,}576`$ radix-4 butterfly operations (`0` multiplications, `8 KiB` stack buffer). Since $`\lvert y_j \rvert \le 128`$ across `64` cells, every intermediate `int16_t` butterfly stage satisfies the exact non-overflow bound
+evaluates all `4,096` linear combinations simultaneously using `6` radix-4 stages (`6 × 1,024 = 6,144` four-point radix-4 groups, equivalent to $`12 \times 2{,}048 = 24{,}576`$ radix-2 butterfly pairs / `49,152` signed additions, `0` multiplications, `8 KiB` stack buffer). Since $`\lvert y_j \rvert \le 128`$ across `64` cells, every intermediate `int16_t` stage satisfies the exact non-overflow bound
 
 ```math
 \bigl\lvert \widehat{T}_q[u] \bigr\rvert \le \sum_{j = 0}^{63} \lvert y_j \rvert \le 64 \times 128 = 8{,}192 \lt 32{,}767 = \mathtt{INT16\_MAX}.
 ```
 
-For each unassigned-filtered slot `packed = kD4Lut[(q << 12) | u]` (`packed != 0xFFFF`), `updateD4Top` uses the magnitude $`\mathrm{sc} = \lvert \widehat{T}_q[u] \rvert`$ to score **both** normal polarity ($`\widehat{T}_q[u] \gt 0`$) and inverted polarity ($`\widehat{T}_q[u] \lt 0`$, toggling state bit `8`, with $`\widehat{T}_q[u] = 0`$ canonicalized to non-inverted `packed &= ~8u`). Ties break deterministically by **lowest `id`, then lowest `state in 0..15`**, while `next` tracks the exact maximum runner-up across all other valid orbits (`0.200 µs` single-coset / `0.49 µs` full 8-coset `AVX-512BW`).
+For each assigned slot `packed = kD4Lut[(q << 12) | u]` (`packed != 0xFFFF`), `updateD4Top` uses $`\mathrm{sc} = \lvert \widehat{T}_q[u] \rvert`$ to score **both** normal polarity ($`\widehat{T}_q[u] \gt 0`$) and inverted polarity ($`\widehat{T}_q[u] \lt 0`$, toggling state bit `8`, with $`\widehat{T}_q[u] = 0`$ canonicalized to non-inverted `packed &= ~8u`). Ties break deterministically by **lowest `id`, then lowest `state in 0..15`**, while `next` tracks the exact maximum runner-up across all other valid orbits (sub-microsecond isolated kernel runtime on `AVX-512BW`, ~`0.20 µs` single-coset / ~`0.49 µs` full 8-coset on Threadripper PRO 9985WX).
 
 ---
 
 ## 1.4 Known `erasure_mask` Cutouts & Two-Byte Exact Asymmetric Scoring (`scoreAsymD4`)
 
-Applications often reserve central payload cells for charging contacts, camera apertures, or vector brand emblems (`erasure_mask`, bit $`x + 8 y = 1`$ marking erased canonical cells with $`\operatorname{popcount}(\text{mask}) \le 16`$), or encounter specular glare saturating an arbitrary subset of cells ($`I \ge 246`$).
+Applications often reserve central payload cells for charging contacts, camera apertures, or vector brand emblems (`erasure_mask`, where bit index $`x + 8 y`$ is set to `1` on erased canonical cells, $`\operatorname{popcount}(\text{mask}) \le 16`$), or encounter specular glare saturating an arbitrary subset of cells ($`I \ge 246`$).
 
 ### Symmetric Mask Case
 When the effective zeroed-cell mask $`M`$ is invariant under $`D_4`$ (for instance, a centered $`2 \times 2`$ hole `0x0000001818000000` leaving $`d_{\mathrm{res}} = 20`$, or a centered $`4 \times 4`$ hole `0x00003c3c3c3c0000` leaving $`d_{\mathrm{res}} = 12`$), setting $`y_j = 0`$ on $`j \in M`$ commutes with all `8` dihedral orientations, so the standard `8`-coset `FWHT` remains exact.
 
 ### Asymmetric Mask Case (`scoreAsymD4`)
-When $`M`$ is not $`D_4`$-invariant (off-center emblem or partial specular glare), each dihedral orientation $`o \in \{0, \dots, 7\}`$ induces a distinct canonical-frame sample vector $`y^{(o)} \in [-128, +127]^{64}`$. Running `64` separate `4096`-point `FWHT` passes would take `~110 µs`. Instead, Caracal lazily transposes `kD4Words[0..3663]` once per frame into `16` four-bit nibble planes `nib(g, id) = (kD4Words[id] >> (4*g)) & 0xF` inside `caracal_workspace_t` (`59.4 KiB` scratch, **`+0 B` static `.rodata`**) and applies an **exact two-byte `lo/hi` nibble-LUT decomposition** (`src/caracal/fwht.hpp`).
+When $`M`$ is not $`D_4`$-invariant (off-center emblem or partial specular glare), each dihedral orientation $`o \in \{0, \dots, 7\}`$ induces a distinct canonical-frame sample vector $`y^{(o)} \in [-128, +127]^{64}`$. Instead of executing `64` separate `4096`-point `FWHT` passes (~`110 µs` kernel time on Threadripper PRO 9985WX), Caracal lazily transposes `kD4Words[0..3663]` once per frame into `16` four-bit nibble planes `nib(g, id) = (kD4Words[id] >> (4*g)) & 0xF` inside `caracal_workspace_t` (`59.4 KiB` scratch, **`+0 B` static `.rodata`**) and applies an **exact two-byte `lo/hi` nibble-LUT decomposition** (`src/caracal/fwht.hpp`).
 
 For each 4-cell group $`g \in \{0, \dots, 15\}`$ and 4-bit pattern $`\nu \in \{0, \dots, 15\}`$, the partial dot product is
 
@@ -105,4 +105,4 @@ and widening `sum_lo` in `uint16_t` (`<= 16 * 255 = 4,080`) recovers the **bit-e
 \langle y^{(o)}, c_{\mathrm{id}} \rangle = \Bigl(\sum_{g = 0}^{15} \mathrm{hi}_g\Bigr) \cdot 256 + \sum_{g = 0}^{15} \mathrm{lo}_g \in [-8{,}192,\; +8{,}192]
 ```
 
-across all `3,664 × 8 = 29,312` states in **`5.33 µs`** on `AVX-512BW` (**`20.6×` faster** than `64×` `FWHT`, zero quantization loss, and `int`-widened magnitude `abs(int(val))` preventing `INT16_MIN` negation overflow).
+across all `3,664 × 8 = 29,312` states (~`5.3 µs` isolated kernel runtime on Threadripper PRO 9985WX `AVX-512BW`, ~`20.6×` faster than `64×` `FWHT`, zero quantization loss, and `int`-widened magnitude `abs(int(val))` preventing `INT16_MIN` negation overflow).

@@ -1,6 +1,6 @@
-# PurrFEC Caracal Python Bindings (`purrfec-caracal` 1.0.0)
+# PurrFEC Caracal Python Bindings (`purrfec-caracal` 1.0.1)
 
-Self-contained zero-runtime-dependency Python bindings (`caracal`) for **Caracal** (`CARACAL_1.0`), providing occlusion-tolerant Walsh-Hadamard fiducial marker rendering and detection (`FAR`, `GRID`, `ARRAY16`, `M1`, `M3`), 6-DoF pose estimation with uncertainty covariance, multi-marker rig localization, and pinhole / Brown-Conrady / Kannala-Brandt fisheye camera calibration.
+Self-contained zero-runtime-dependency Python bindings (`caracal`) for **Caracal** (`CARACAL_1.0`), providing occlusion-tolerant Walsh–Hadamard and scale-continuous fiducial marker rendering and detection across all six profiles (`FAR`, `GRID`, `ARRAY16`, `M1`, `M3`, `SC2`), 6-DoF pose estimation with uncertainty covariance, multi-marker rig localization, and pinhole / Brown–Conrady / Kannala–Brandt fisheye camera calibration.
 
 ## Install
 
@@ -21,13 +21,15 @@ camera.cx = camera.cy = 137.0
 reader.config.side_m = 0.180
 
 hits = reader.detect(memoryview(image))
-assert len(hits) == 1 and hits[0].id == 195
+if len(hits) != 1 or hits[0].id != 195:
+    raise RuntimeError("expected ID 195")
 
 points = reader.points(image, hits[0])
 pose = caracal.Geometry().estimate_pose(camera, points)
-assert pose.reproj_err_px < 0.5
+if pose.reproj_err_px >= 0.5:
+    raise RuntimeError("unexpected reprojection residual")
 ```
 
-Writable contiguous byte buffers (including `bytearray`, writable `memoryview`, and contiguous NumPy `uint8` arrays) are borrowed without copying; read-only buffers are copied automatically. Use one `Detector` and `Geometry` workspace per concurrent reader thread.
+Writable contiguous byte buffers (including `bytearray`, writable `memoryview`, and contiguous NumPy `uint8` arrays) are borrowed without copying; read-only buffers are copied automatically. Use one `Detector` and `Geometry` workspace per concurrent reader thread. Set `CARACAL_LIBRARY` only when overriding the bundled shared library with a custom local build.
 
 See the [Caracal usage guide](https://github.com/catid/caracal/blob/main/docs/USAGE.md), [Caracal repository](https://github.com/catid/caracal), and [PurrFEC suite overview](https://purrfec.com) for printable marker sheets, lens calibration workflows, and benchmarks.

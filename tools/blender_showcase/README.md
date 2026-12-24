@@ -23,7 +23,8 @@ All scripts run headlessly on CPU Cycles (`0%` GPU, Python `PIL`, `numpy`, and `
 
 ```bash
 CUDA_VISIBLE_DEVICES="" HIP_VISIBLE_DEVICES="" \
-  blender -b -noaudio --factory-startup -P tools/blender_showcase/drone_landing.py -- --mode full
+  blender -b -noaudio --factory-startup \
+    -P tools/blender_showcase/drone_landing.py -- --mode full
 ```
 
 When rendering custom scenes for `libcaracal`, keep diffuse white paper below `246 DN` (`libcaracal` treats pixels $`\ge 246`$ DN as clipped specular glare and excludes them from contour and pose normal equations).

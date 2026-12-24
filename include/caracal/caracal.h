@@ -93,7 +93,7 @@ typedef struct {
    0 ----> 1    +x right, +y down, +z forward
    |       |    row-major object-to-camera rotation, t in meters
    3 ----- 2    reflect object x before R when mirrored
-   tier 1 = coarse, 3 = local lattice. RMSE uses the four corners or measured
+   tier 1 = coarse or ring, 2 = SC2 mid-range micro-torus, 3 = local lattice. RMSE uses the four corners or measured
    points with row compensation. Evidence and margin are profile-specific, not
    probabilities. */
 typedef struct {

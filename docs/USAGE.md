@@ -1,8 +1,10 @@
 # Using Caracal 1.0
 
-Start with a matte, flat print and a well-lit grayscale frame. Select the profile you printed. Use the same physical side for all markers in one call.
+Start with a matte, flat print and a well-lit grayscale frame. Select the profile you printed and use the same physical side for all markers in one call.
 
 ## Install and link
+
+For Python (`pip install purrfec-caracal`) or Rust (`cargo add purrfec-caracal`), prepackaged distributions bundle the C++20 core directly — jump to [Bindings](#bindings). To install the native C/C++ shared library with CMake:
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON
@@ -10,18 +12,18 @@ cmake --build build --parallel
 cmake --install build --prefix /absolute/path/to/caracal
 ```
 
-Pass the install prefix through `CMAKE_PREFIX_PATH` when configuring another project.
+Link from CMake (`CMAKE_PREFIX_PATH=/absolute/path/to/caracal`):
 
 ```cmake
 find_package(caracal 1 REQUIRED)
 target_link_libraries(my_reader PRIVATE caracal::caracal)
 ```
 
-For pkg-config, add the prefix’s `lib/pkgconfig` or `lib64/pkgconfig` directory to `PKG_CONFIG_PATH`. Run `pkg-config --cflags --libs caracal` and add the printed options to your compiler command, placing the library flags after your sources. Make the shared library available to the runtime loader. The script `tests/consumer.sh build` demonstrates both methods on Linux.
+Or query `pkg-config --cflags --libs caracal` after adding `lib/pkgconfig` (or `lib64/pkgconfig`) to `PKG_CONFIG_PATH`, and ensure the shared library is visible to the runtime loader (`tests/consumer.sh build`).
 
 ## A complete C99 round trip
 
-The print is 180 mm across. Its extra quiet zone accounts for 20 percent of the final buffer width. Replace the generated image with an 8-bit grayscale frame and the synthetic intrinsics with your calibration.
+The print below is 180 mm across (`20%` of the buffer width is quiet zone). Replace the synthetic buffer and intrinsics with an 8-bit grayscale camera frame and your lens calibration.
 
 ```c
 #include <caracal/caracal.h>
@@ -64,56 +66,55 @@ int main(void) {
 }
 ```
 
-Keep the workspace for the entire camera loop. Use a separate workspace and output array for each simultaneous call. Image, workspace and result memory must be disjoint. No special workspace alignment is needed.
+Reuse the workspace across frames (`1` workspace and output buffer per concurrent call; image, workspace and output memory must not overlap). Supply width and height in `32..16384` and `stride >= width` such that `stride * height` fits a signed 32-bit integer (`caracal_workspace_size` returns `0` for invalid dimensions).
 
-Supply width and height between 32 and 16,384, stride in bytes at least as large as width, and a readable buffer through the last pixel of the final row. Stride times height must fit a signed 32-bit integer. A zero workspace size indicates unsupported dimensions.
-
-Initialize every structure and every result slot with the matching initializer. These set `abi_version` and `struct_size`. Keep them unchanged. The 1.0 layouts have fixed sizes because arrays use the C element stride. Rebuild older callers against this header. The former separate multiscale API has been removed.
+Initialize `caracal_camera_t`, `caracal_config_t`, `caracal_detection_t` (every output slot) and `caracal_render_options_t` with their `*_init` helpers so `abi_version` and `struct_size` are populated. Auxiliary structs (`caracal_workspace_t`, `caracal_pose_options_t`, `caracal_point_t`, `caracal_view_t`, `caracal_rig_marker_t`) are plain C records without `*_init` functions and can be zero-initialized.
 
 ## Reading the result
 
-A successful call with zero hits is a normal miss. For multiple prints, add `CARACAL_FLAG_MULTIPLE` to `cfg.detect_flags` and pass an initialized array of 1 to 65,536 slots. The detector stops at capacity and sorts the retained hits by ID then first corner. Increasing capacity can expose additional prints.
+A `CARACAL_OK` return with `count == 0` is a normal miss. To find multiple markers, add `CARACAL_FLAG_MULTIPLE` to `cfg.detect_flags` and pass `1..65536` initialized slots; hits are sorted by ID then top-left corner.
 
-The corner order follows the printed design clockwise from top left. Integer coordinates denote pixel centers. Camera axes point right, down and forward. Multiply an object point by the row-major rotation and add the translation in meters. Reflect object x first if `mirrored` is set.
+Corners follow the printed square clockwise from top left, with integer coordinates at pixel centers. Camera axes point right (`+X`), down (`+Y`) and forward (`+Z`), mapping object points by `R * x_obj + t` in meters (reflect object `x` first when `mirrored` is set).
 
-Only use pose and `reproj_err_px` when `pose_valid` is set. This error is the root mean square distance in sensor pixels between the observations and the pose prediction. The ordinary detector uses the four fitted corners. Row compensation uses visible measured points. Occluded corners may be extrapolated. A low residual alone cannot validate a focal length or a physical side.
+Read `rotation`, `translation` and `reproj_err_px` only when `pose_valid` is non-zero. Standard detection measures RMS pixel residual across the four fitted corners (`readout_time_s != 0` and `SC2` use visible measured points). Because extrapolated corners may lie outside the frame, a small residual alone does not verify focal length or `side_m`.
 
-Tier 1 denotes a coarse or concentric-ring read, tier 2 the SC2 mid-range micro-torus, and tier 3 a fine local lattice. Confidence is a profile-specific ranking signal. FAR, GRID, ARRAY16 and SC2 also populate evidence and margin fields. A zero in an unavailable field carries no quality guarantee.
+`tier` reports `1` for coarse quad or concentric-ring reads, `2` for the `SC2` mid-range micro-torus, and `3` for a fine local lattice. `confidence` ranks candidates within a profile; `FAR`, `GRID`, `ARRAY16` and `SC2` also populate `vtc_bits` and `margin`.
 
 ## Camera and search options
 
-Set both focal lengths and the principal point in pixels at the actual frame resolution. The initializer uses unit focal lengths as placeholders. When resizing, scale the focal lengths and transform pixel centers consistently. Cropping shifts the principal point.
+Set `fx`, `fy`, `cx` and `cy` in pixels at the active frame resolution (`caracal_camera_init` sets unit placeholders). Scale focal lengths when resizing and shift `(cx, cy)` when cropping.
 
 | Camera model | Coefficients and use |
 | --- | --- |
-| `CARACAL_PINHOLE` | Already rectified imagery, no resampling |
-| `CARACAL_BROWN_CONRADY` | Radial `k1`, `k2`, `k3` and tangential `p1`, `p2` |
-| `CARACAL_KANNALA_BRANDT` | Fisheye angle polynomial `k1` through `k4` in radians |
+| `CARACAL_PINHOLE` | Rectilinear imagery, no lens resampling |
+| `CARACAL_BROWN_CONRADY` | Radial `k1, k2, k3` and tangential `p1, p2` |
+| `CARACAL_KANNALA_BRANDT` | Equidistant fisheye polynomial `k1..k4` in radians |
 
-Use the model your calibration tool fitted. The calibration must be one-to-one throughout the working view. Restrict queries to that domain. Pure radial point inversion follows the increasing branch from the optical axis. With distortion enabled, the reader samples a pinhole view at the supplied focal lengths. Wide fisheye peripheries can fall outside that view. Shift the search window using `cfg.offset_x_px` and `cfg.offset_y_px` in virtual pinhole pixels. A positive offset looks right or down. Project a raw target center with `caracal_undistort_point` and subtract the frame center to choose offsets. Results remain in the original sensor frame. `caracal_undistort_point` maps one measured pixel back to the pinhole plane and reports failure for a nonconvergent inverse.
+Use a calibration that remains one-to-one across the working field of view; pure radial inversion tracks the increasing branch outward from the optical axis. `caracal_undistort_point` maps one sensor pixel back to normalized pinhole coordinates and returns `CARACAL_NO_CONVERGENCE` if inversion fails.
 
-The default flags enable pose, refinement and undistortion. Clear `CARACAL_FLAG_POSE` for identification alone. Clear `CARACAL_FLAG_REFINE` to skip optional final fitting. `CARACAL_FLAG_FAST` skips some recovery searches. Add `CARACAL_FLAG_ALLOW_MIRRORED` or `CARACAL_FLAG_ALLOW_INVERTED` only for those capture conditions. Some highly cropped or inverted targets may be missed.
+When `CARACAL_FLAG_UNDISTORT` (`32`, enabled by default) is set with a non-pinhole camera, the detector rectifies a virtual pinhole window at `(fx, fy)`. Wide fisheye peripheries can fall outside the centered window; pan the virtual window in pinhole pixels via `cfg.offset_x_px` (`+` right) and `cfg.offset_y_px` (`+` down), while all returned corners and poses stay in raw sensor coordinates.
 
-Add `CARACAL_FLAG_MOTION_BLUR` when shutter smear or platform vibration washes out fine cell edges on FAR, GRID or ARRAY16 targets. Without IMU telemetry or extra workspace allocation, the reader subtracts blurred coarse cell bleed, unmixes perimeter pips through an 8 × 8 linear MMSE soft aperture and refines the pose against the decoded template PSF. Sharp frames exit through the normal path with little or no added latency.
+Default `detect_flags` enable `CARACAL_FLAG_POSE` (`4`), `CARACAL_FLAG_REFINE` (`8`) and `CARACAL_FLAG_UNDISTORT` (`32`). Clear `POSE` for ID/corners only, clear `REFINE` to skip final template fitting, or add `CARACAL_FLAG_FAST` (`64`) to skip secondary recovery passes. Add `CARACAL_FLAG_ALLOW_MIRRORED` (`1`) or `CARACAL_FLAG_ALLOW_INVERTED` (`2`) only when mirrored optics or inverted contrast actually occur.
 
-Use `CARACAL_AUTO` for normal dispatch. `caracal_available_backends()` reports scoring kernels by bit position. `caracal_active_backend(cfg.backend)` resolves the requested kernel. An unavailable override produces `CARACAL_UNSUPPORTED_BACKEND`. Baseline pixel processing may still use platform instructions such as SSE2.
+Enable `CARACAL_FLAG_MOTION_BLUR` (`128`) for shutter-blurred `FAR`, `GRID` or `ARRAY16` frames. It requires no IMU or extra workspace, adding roughly `15%` overhead on sharp `GRID` frames and extra recovery time on blurred candidates; see the [blur benchmarks](BENCHMARKS.md) and [Chapter 2 algorithm](math/02-cshc16-windows-and-vtc.md).
+
+Leave `cfg.backend = CARACAL_AUTO` for normal SIMD dispatch. `caracal_available_backends()` returns a bitmask of supported kernels. `caracal_active_backend(backend)` reports which kernel a request resolves to, returning `CARACAL_AUTO` if an explicit override is unavailable on the host CPU, whereas `caracal_detect` fails closed with `CARACAL_UNSUPPORTED_BACKEND`.
 
 ## Printing and logos
 
-Choose a [prepared page](printables/README.md) or generate one with `build/caracal_gen --sheet a4 --profile ARRAY16 --id 195 --side-mm 180 board.svg`. The other formats are `letter`, `a3`, `tabloid` and `pad`. Sheet mode leaves blank paper around the marker and reserves room for metrology. It rejects an explicit quiet-zone option. Disable printer scaling and measure the 100 mm bar.
+Pick a [standard sheet](printables/README.md), a [calibrated SC2 sheet](../targets/README.md), or render custom artwork:
 
 ```sh
+build/caracal_gen --sheet a4 --profile ARRAY16 --id 195 --side-mm 180 board.svg
 build/caracal_gen --profile M3 --id 27 --side-mm 500 --quiet 0.08 pad.svg
 build/caracal_gen --profile SC2 --id 195 --side-mm 4000 --quiet 0.02 helipad_4m.svg
 build/caracal_gen --profile GRID --id 42 --pixels 1600 --rect 0.16x0.10 label.pgm
 build/caracal_gen --profile FAR --id 17 --circle 0.12 badge.svg
 ```
 
-The side includes the profile’s own guard and rim. Extra quiet space is a fraction of that side on each edge. Resolution includes the extra space. Raster output uses a 4 × 4 sample grid per pixel. Options `black` and `white` control contrast. Keep synthetic white below 246 to avoid the detector’s saturated-pixel rejection.
+Sheet formats (`letter`, `a4`, `a3`, `tabloid`, `pad`) reserve margins for the 100 mm verification bar and reject `--quiet`. Standalone `side_mm` covers the marker including its built-in guard rim; `--quiet` adds extra white margin as a fraction of `side_mm` per edge. Keep synthetic `white < 246` so pixels do not trip the `>= 246` specular-glare filter. For `caracal_render_svg`, query the required size with `buf = NULL, bytes = 0`, allocate, render again and write `required - 1` bytes (omitting the trailing NUL).
 
-For SVG, call `caracal_render_svg` with a null buffer and zero bytes. Allocate the reported byte count, then call again. Save all but the trailing NUL. For raster output, supply at least `pixels` writable bytes per row.
-
-Cutouts are centered. Set both dimensions to the diameter for a circle. For FAR and GRID, call `caracal_logo_mask` and copy the returned bit mask to `cfg.erasure_mask`. At most 16 payload cells may be affected and each dimension is capped at 0.32. ARRAY16, M1, M3 and SC2 allow a small blank area up to 0.125 per dimension and return a zero mask. They rely on neighboring visible cells. Test the final artwork at the intended scale.
+For centered cutouts on `FAR` and `GRID` (each axis `<= 0.32`, affecting `<= 16` payload cells), call `caracal_logo_mask` and assign the result to `cfg.erasure_mask`. `ARRAY16`, `M1`, `M3` and `SC2` allow small centered cutouts up to `0.125` per axis and return mask `0`.
 
 ## C++20
 
@@ -128,13 +129,9 @@ int read_frame(std::span<const uint8_t> gray, const caracal_config_t& cfg,
 }
 ```
 
-Construct `caracal::detector reader(640, 480)` once, check `status()` and pass the move-only object by reference. The wrapper initializes the slots and checks the image span. It works with exceptions disabled.
-
-The method `reader.points(cfg, gray, stride, hit, points)` writes a span of `caracal_point_t` and returns the count. Check `reader.status()` after either call.
+Construct move-only `caracal::detector reader(640, 480)` once, check `reader.status()` after construction, `detect` or `reader.points(cfg, gray, stride, hit, points)`, and pass by reference (compatible with `-fno-exceptions`).
 
 ## Bindings
-
-**Python** uses only the standard library at runtime. Install `bindings/python` or place it on `PYTHONPATH`. Set `CARACAL_LIBRARY` to the absolute shared library path. Writable contiguous byte buffers, including contiguous NumPy uint8 arrays, are borrowed. Read-only inputs are copied.
 
 ```python
 import caracal
@@ -144,29 +141,26 @@ camera = reader.config.camera
 camera.fx = camera.fy = 600
 camera.cx = camera.cy = 137
 reader.config.side_m = 0.180
-hit = reader.detect(memoryview(image))[0]
-points = reader.points(image, hit)
-pose = caracal.Geometry().estimate_pose(camera, points)
-print(hit.id, pose.reproj_err_px)
+hits = reader.detect(memoryview(image))
+if hits:
+    points = reader.points(image, hits[0])
+    pose = caracal.Geometry().estimate_pose(camera, points)
+    print(hits[0].id, pose.reproj_err_px)
 ```
 
-Keep a `geometry = caracal.Geometry(64)` for up to 64 views. Append each frame’s points to a list called `views`. Run `result, poses = geometry.calibrate(caracal.BROWN_CONRADY, width, height, views)` and assign `reader.config.camera = result.camera`. Use `geometry.calibrate_stereo(left_camera, right_camera, left_views, right_views)` for two synchronized lists. The rig and hand-eye methods use `caracal.Transform` values with flat row-major rotations and translations in meters.
-
-**Rust** uses the local crate at `bindings/rust`. Set `CARACAL_LIB_DIR` to the library directory and make it visible to the loader. Run `cargo test --offline --manifest-path bindings/rust/Cargo.toml`. Create `Detector::new(width, height, profile)`, fill `config.camera`, and pass a byte slice, stride and mutable slice of initialized `Detection` values to `detect`. Use `points` with the same image, stride, a detection and a mutable `Point` slice.
-
-**Go** uses cgo. Set `CGO_LDFLAGS` to `-L/absolute/library/directory` and run `go test ./...` in `bindings/go`. Create a detector with `caracal.New(width, height, caracal.Grid)`. Its `Detect` method takes grayscale bytes, stride, a `Camera`, physical side and capacity. Use `DetectWithOptions` and `caracal.Options{Points:true}` to populate each hit’s `Points`. `Render` makes a square test image.
-
-**WebAssembly** uses Clang and LLVM 20 plus the header packages `libc++-18-dev-wasm32` and `wasi-libc` on Ubuntu. Run `scripts/build_wasm.sh` and `node bindings/wasm/test_node.mjs`. Serve `build/wasm/caracal.wasm` alongside the JavaScript module. Pass the fetched ArrayBuffer to `await createCaracal(binary)` and call `detect(gray, width, height, options)`. Use `points: true` to include measured points in each detection, and `prior` to pass a previous result. Each instance owns its linear memory.
-
-**Swift** projects can import `Caracal` through the package manifest. Call the C initializers before passing structures across the module boundary.
+| Language | Install / Build | Notes |
+| --- | --- | --- |
+| [Python](../bindings/python/README.md) | `pip install purrfec-caracal` | Bundles native library (`CARACAL_LIBRARY` overrides); zero-copy on writable buffers; includes `Geometry` calibration solvers |
+| [Rust](../bindings/rust/README.md) | `purrfec-caracal = "1.0"` | Compiles bundled C++20 offline (or links `CARACAL_LIB_DIR`); safe slice-borrowing `Detector` |
+| [Go](../bindings/go) | `CGO_LDFLAGS=-L/lib/dir` | Cgo wrapper (`caracal.New`, `Detect`, `DetectWithOptions`, `Render`) |
+| [WebAssembly](../bindings/wasm) | `scripts/build_wasm.sh` | Freestanding SIMD128 + Scalar `.wasm` (`0` host imports) for Node and browsers |
+| [Swift](../Package.swift) | Swift Package Manager | Exports the C99 `Caracal` module; call `*_init` helpers before crossing Swift/C |
 
 ## Collecting calibration points
 
-Keep the original grayscale image, the detection and the exact config used for that image. Pass them to `caracal_extract_points`. Each `caracal_point_t` pairs marker-centered `obj_x, obj_y` in meters with `img_x, img_y` in raw pixels. A mirrored hit already has its object x reflected. No extra undistortion is needed.
+Pass the raw grayscale frame, detection and matching config to `caracal_extract_points`. Each `caracal_point_t` pairs marker-centered `(obj_x, obj_y)` in meters (already `x`-reflected if `mirrored`) with raw sensor `(img_x, img_y)` in pixels.
 
-Use ARRAY16 for up to 225 interior intersections, or GRID for up to 49. Each point goes through its own subpixel contrast check. Cropped and occluded areas can produce fewer points, including zero. The four reported print corners can lie outside the image. Keep only measured points for calibration. FAR provides black guard corners. M1, M3 and SC2 can also contribute visible ring spots or local lattice anchors when sufficiently resolved. Ready-to-print calibrated SC2 sheets with a 100 mm verification bar live under `targets/`.
-
-This C99 helper can run immediately after detection. The view borrows the array. Give each retained view its own point storage and keep every array intact until calibration finishes. Reusing the same buffer for the next capture would overwrite the previous observations.
+`ARRAY16` yields up to `225` interior saddle intersections and `GRID` up to `49` (`FAR` yields `4` guard corners; `M1`, `M3` and `SC2` emit resolved fine-lattice or ring features up to `CARACAL_MAX_POINTS = 7573`). Always calibrate from measured points rather than extrapolated `hit.corners`, and allocate distinct point arrays for every retained view:
 
 ```c
 caracal_status_t collect(const caracal_config_t *cfg, caracal_workspace_t ws,
@@ -184,13 +178,13 @@ caracal_status_t collect(const caracal_config_t *cfg, caracal_workspace_t ws,
 }
 ```
 
-With smaller buffers, `CARACAL_BUFFER_TOO_SMALL` and the required count allow a retry when the output array is short. The detector workspace covers extraction and single-view pose. For larger jobs use `caracal_calibration_workspace_size(n)`, where n is the number of simultaneous views, pairs, rig markers or robot poses. It accepts 1 to 1,024 and returns zero outside that range.
+If a smaller array overflows, `CARACAL_BUFFER_TOO_SMALL` writes the required capacity to `n`. Multi-view jobs (`1..1024` views, stereo pairs, rig markers or robot poses) size scratch via `caracal_calibration_workspace_size(n)`.
 
 ## Calibrating a lens
 
-1. Fix focus, resolution and digital crop. Start near the optical axis. For a wide lens, start with an approximate equidistant focal length in pixels, image width divided by horizontal field of view in radians. Set the principal point to the image center and start with zero coefficients if unknown.
-2. Capture several distances and inclinations about both axes. Move across the frame and into each corner. Keep a few frames separate for validation. Use at least three distinct views with four or more noncollinear points each. More diverse views help separate focal length from depth.
-3. With raw points and the chosen model, call the helper below. It takes one view per capture, with up to 65,536 points per view and a million in total. It estimates the lens without an input camera guess. For a heavily distorted lens, re-extract the raw points with the improved camera and repeat.
+1. Lock focus, resolution and crop. For initial point extraction on wide lenses, seed `fx = fy = width / hfov_rad` and `(cx, cy)` at the image center (`k = p = 0`).
+2. Capture at least three views (`>= 4` noncollinear points each) spanning varied distances, two-axis tilts and all four image corners, holding out validation frames.
+3. Run `caracal_calibrate` (which solves intrinsics from raw correspondences without using any prior camera guess); on strong fisheye lenses, re-extract points once with the fitted camera:
 
 ```c
 caracal_status_t fit_camera(int model, int width, int height,
@@ -209,36 +203,35 @@ caracal_status_t fit_camera(int model, int width, int height,
 }
 ```
 
-Pass an array of n pose records for `per_view` or pass `NULL`. Each pose maps the board into camera coordinates. Inspect inlier counts and per-view pixel RMS, then try the returned camera on withheld frames. The robust fit downweights large errors. RMS and coverage use the observations within three pixels.
-
-The 16-bit `fov_coverage_mask` represents four rows of four columns, bit 0 at upper left. Examine `cell_counts` for underrepresented regions. `CARACAL_WEAK_COVERAGE` means fewer than 12 populated cells. `CARACAL_WEAK_TILT` means a tilt span below 15° or a standard deviation below 5°. The yaw, pitch and roll spreads use wrapped deviations about circular means in Z-Y-X order.
-
-Check `sigma_fx`, `sigma_fy`, `sigma_cx` and `sigma_cy` in pixels. `sigma_dist` follows k1, k2, p1, p2, k3 for Brown and k1 through k4 for fisheye. Standard deviations are local estimates conditional on the model, corner noise and surveyed dimensions. If the solve reports degeneracy or nonconvergence, add independent views and review point associations before retrying. Use results only on success.
+Inspect `fit->quality_flags` bitmask: `CARACAL_WEAK_COVERAGE` (`1`, `< 12` of the 16 `4 × 4` `fov_coverage_mask` cells populated in `cell_counts`), `CARACAL_WEAK_TILT` (`2`, `tilt_span_deg < 15` or `tilt_std_deg < 5`), and `CARACAL_SINGULAR` (`4`, ill-conditioned Fisher/Schur matrix). Check `sigma_fx`, `sigma_fy`, `sigma_cx`, `sigma_cy` (pixels) and `sigma_dist[5]` (`k1, k2, p1, p2, k3` for Brown–Conrady; `k1..k4` for Kannala–Brandt).
 
 ## Pose, uncertainty and motion
 
-Call `caracal_estimate_pose(&camera, ws, view, &options, &pose)` to fit a plane from measured points. A null options pointer selects defaults. For detection set `cfg.pose_options` directly. Start with zeroed options.
+Call `caracal_estimate_pose(&camera, ws, view, &options, &pose)` (or configure `cfg.pose_options` for `caracal_detect`). Pass `NULL` or zeroed `caracal_pose_options_t` for defaults.
 
-- `pose_ambiguity` is the second planar RMS divided by the best RMS on common inliers. Near 1, either orientation may explain the image. A large ratio favors one branch. A nonplanar rig uses positive infinity for no planar alternative. This value cannot establish that a rig was associated correctly.
-- If `covariance_valid` is set, `pose_cov` is a row-major 6 × 6 matrix for camera-axis rotations in radians and additive translations in meters, ordered rx, ry, rz, tx, ty, tz. Use indices 0, 7, 14, 21, 28 and 35 for variances. The default independent per-axis `sigma_px` is 0.25. Correlated errors in extrapolated corners can make this estimate optimistic.
-- To follow a known ID, copy its previous valid rotation and translation into `prior_rotation` and `prior_translation`, then set `has_prior_pose = 1`. Clear the prior after a loss or frame change. It supplies a warm start and can select a continuous branch within half a measurement sigma of the best RMS. The ambiguity ratio remains independent of the prior.
-- For a top-to-bottom rolling shutter, supply total `readout_time_s`, camera angular velocity `ang_vel_rad_s` and camera linear velocity `lin_vel_m_s` in midpoint camera axes. Set `image_height` for standalone pose and rig calls. Detection fills it automatically. Row v uses `dt = readout_time_s * (v / image_height - 0.5)`. The solver subtracts camera displacement before rotating by the negative angular displacement. The pose refers to the middle row. Zero readout disables compensation. Use synchronized velocities expressed at the camera center.
+### Planar ambiguity (`pose_ambiguity`)
+Ratio of the runner-up planar branch RMS to the winning RMS on common inliers (`>= 1`; `INFINITY` for nonplanar 3D rigs). Values near `1` indicate planar tilt flip sensitivity.
+
+### Tangent covariance (`pose_cov[36]`)
+When `covariance_valid` is set, `pose_cov` holds the row-major `6 × 6` covariance for left camera-frame rotation increments `(rx, ry, rz)` in radians and additive translations `(tx, ty, tz)` in meters (diagonal variances at indices `0, 7, 14, 21, 28, 35`, default `sigma_px = 0.25`).
+
+### Temporal branch tracking (`has_prior_pose`)
+Copy the last valid `rotation` and `translation` into `prior_rotation` and `prior_translation` with `has_prior_pose = 1` (reset on track loss). Within `0.5 * sigma_px` of the best RMS, the continuous branch is selected and warm-started while `pose_ambiguity` remains prior-independent.
+
+### Rolling shutter (`readout_time_s`)
+Set `readout_time_s`, midpoint camera `ang_vel_rad_s[3]` and `lin_vel_m_s[3]` (plus `image_height` on standalone pose/rig calls). Row `v` uses `dt = readout_time_s * (v / image_height - 0.5)`, subtracting `lin_vel * dt` before rotating by `exp(-[ang_vel]_x * dt)`.
 
 ## Rigid targets and synchronized cameras
 
-**Several markers on one body.** Associate detections by profile, ID and known placement. Extract points with the physical side of each marker. Fill one `caracal_rig_marker_t` per observed marker with its points, measured side, ID, profile and `marker_to_rig` transform. This maps marker-centered meters into the common rig frame. Both flat boards and angled faces are supported.
+**Multi-marker rigs (`caracal_localize_rig`).** Populate one `caracal_rig_marker_t` per detected marker (`view`, `side_m`, `id`, `profile`, and `marker_to_rig` mapping marker meters to rig meters) and call `caracal_localize_rig(&camera, ws, markers, count, &options, &pose)`. Non-coplanar faces remove planar flip ambiguity algebraically; inspect `matched_markers` and `inliers`.
 
-Call `caracal_localize_rig(&camera, ws, markers, count, &options, &pose)`. The pose maps rig to camera. Check `matched_markers` and `inliers`. A partly visible face can contribute even a single point when other observations constrain the pose. Use a wide spatial distribution and multiple faces where possible.
+**Stereo (`caracal_calibrate_stereo`).** From `>= 3` synchronized view pairs of a shared board (disjoint visible patches on `GRID`/`ARRAY16` are supported so long as each camera sees `>= 4` noncollinear points), `caracal_calibrate_stereo(&left, &right, a, b, count, ws, &stereo, boards)` solves `X_cam2 = R_12 * X_cam1 + t_12` along with `baseline_m` and `sigma_baseline_m`.
 
-**Stereo.** Calibrate both cameras first. Collect three or more synchronized pairs in two arrays of views. Use the same physical board and coordinate frame on each side. Keep separate point counts and orderings. A common point need never appear in both cameras. Each camera still needs a decodable region with at least four noncollinear measurements.
+**Hand-eye (`caracal_calibrate_hand_eye`).** Pass `>= 3` synchronized `gripper_to_base` robot poses and `board_to_camera` vision poses spanning at least two non-parallel rotation axes:
 
-Call `caracal_calibrate_stereo(&left, &right, a, b, count, ws, &stereo, boards)`. The last argument accepts an array of count board poses in camera 1 or `NULL`. The result uses `X_cam2 = R_12 * X_cam1 + t_12`. Check each camera’s RMS and the baseline and its standard deviation in meters. For more cameras, solve each against the reference. Compose transforms in application order, applying the rightmost transform first.
-
-**Hand-eye.** Record synchronized absolute `gripper_to_base` poses from the robot and `board_to_camera` poses from vision. Pass gripper-to-base poses in both modes. The solver handles any inversion internally. Use meters and at least three samples with rotation around different axes. Avoid relying on exact half-turns. Pass both arrays to `caracal_calibrate_hand_eye(mode, robot, board, count, ws, &result)`.
-
-| Mode | What stays fixed | Returned transform |
+| Mode | Physical setup | Returned `transform` |
 | --- | --- | --- |
-| `CARACAL_EYE_IN_HAND` | Camera on gripper, board fixed in base frame | Camera to gripper |
-| `CARACAL_EYE_TO_HAND` | Camera fixed in base frame, board on gripper | Camera to base |
+| `CARACAL_EYE_IN_HAND` | Camera mounted on gripper, board fixed in base frame | Camera to gripper |
+| `CARACAL_EYE_TO_HAND` | Camera fixed in base frame, board mounted on gripper | Camera to base |
 
-Check `rot_err_rad` and `trans_err_m` independently. The covariance is a local approximation from relative motions. Consecutive observations can share measurement errors. Verify the result on separate robot poses.
+Verify `rot_err_rad` and `trans_err_m` on held-out robot poses.

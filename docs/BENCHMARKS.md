@@ -2,9 +2,9 @@
 
 ## One successful read
 
-Build with GCC 13.3, CMake Release and `BUILD_SHARED_LIBS=ON`. Run `build/bench` with the desired CPU affinity. The test calls the public API synchronously on one thread and verifies ID and pose validity. It performs one warm-up and reports the median of nine batches of twelve calls.
+Build with GCC 13.3, CMake Release and `BUILD_SHARED_LIBS=ON`. Run `build/bench` pinned to an isolated CPU core. The benchmark calls the public API synchronously on one thread, verifies ID and pose validity, performs one warm-up and reports the median of nine batches of twelve calls.
 
-The machine for this run was an AMD Ryzen Threadripper PRO 9985WX with Linux logical CPU 56 selected. The input was a 480 × 480, 8-bit grayscale frame. Marker 195 was centered at (239.5, 239.5) with focal lengths of 600 px, side length 0.5 m, background 128 and black/white levels 12 and 235. The ARRAY16 print spanned 192 px. Each other print spanned 220 px.
+The baseline figures below were recorded prior to the `5ba332c` SIMD and SC2 fastpath pass on an AMD Ryzen Threadripper PRO 9985WX (Linux logical CPU 56, `2026-12` pre-`5ba332c` baseline). The input is a 480 × 480, 8-bit grayscale frame with marker 195 centered at (239.5, 239.5), focal lengths 600 px, `side_m = 0.5`, background 128 and black/white levels 12 and 235 (192 px span for ARRAY16, 220 px for all other profiles):
 
 | Profile | Median µs | Min–max batch mean µs | Frames/s |
 | --- | ---: | ---: | ---: |
@@ -15,11 +15,11 @@ The machine for this run was an AMD Ryzen Threadripper PRO 9985WX with Linux log
 | M3 | 994.698 | 916.192–1,039.685 | 1,005.33 |
 | SC2 | 2,930.702 | 2,899.914–3,080.089 | 341.22 |
 
-The timed region includes search, decoding, refinement and pose. Frame creation and workspace allocation happen before timing. Throughput is the reciprocal of the median latency. These warm-cache results describe one easy target per profile. Negative frames, heavy distortion, multiple prints and partial views can cost much more.
+The timed region includes search, decoding, refinement and pose; frame creation and workspace allocation happen beforehand. Negative frames, heavy distortion, multiple prints and partial views can take substantially longer.
 
 ## Synthetic camera checks
 
-Run `ctest --test-dir build -V -R integration`. An independent ray tracer samples an 880 × 880 rendered texture on a 300 mm square tilted 20°. The principal point is (239.5, 239.5) and the nominal projected side is 220 pixels. The test compares the estimated and known translations by Euclidean distance, and rotations by the angle of the relative rotation.
+Run `ctest --test-dir build -V -R integration`. An independent ray tracer samples an 880 × 880 texture on a 300 mm square tilted 20° (principal point `(239.5, 239.5)`, nominal projected side 220 px):
 
 | Projection | Max translation error | Max rotation error | Max corner RMSE |
 | --- | ---: | ---: | ---: |
@@ -27,28 +27,29 @@ Run `ctest --test-dir build -V -R integration`. An independent ray tracer sample
 | Brown–Conrady | 1.1217 mm | 0.4452° | 0.1045 px |
 | Kannala–Brandt | 0.4789 mm | 0.1090° | 0.1079 px |
 
-Each maximum is taken separately over five profiles. All fifteen cases returned the correct ID. The checks require errors below 1.5 mm, 0.75° and 0.4 px. These limits describe this synthetic fixture. They do not quantify uncertainty on a physical camera.
+Each maximum is taken over the five grid-based profiles (`FAR`, `GRID`, `ARRAY16`, `M1`, `M3`; 15 cases total, all returning the correct ID within the 1.5 mm, 0.75° and 0.4 px gates). `SC2` is verified in its dedicated multi-scale fixture (`test_caracal_sc2`) below.
 
 ## Calibration and motion
 
-Run `ctest --test-dir build -V -R metrology`. A separate scanline renderer projects GRID and ARRAY16 boards into 640 × 480 frames with four subpixel samples per pixel. The extraction step starts with perturbed intrinsics. The lens fit receives only raw image points, board points, image dimensions and model type.
+Run `ctest --test-dir build -V -R metrology`. A separate scanline renderer projects GRID and ARRAY16 boards into 640 × 480 frames (`4` subpixel samples/px) across 34 views per lens (including edge crops and a 28 px outlier in 16 views, filling all 16 FOV cells), plus 16 synchronized stereo pairs (`74 mm` nominal baseline):
 
-Each lens uses 34 views including edge crops, with a 28 px outlier added in 16 views. Both filled all 16 image cells. A new ARRAY16 frame was decoded using each estimated camera.
-
-| Lens | Fit RMS | Inliers | Held-out position error | Held-out angle error |
+| Lens | Intrinsic fit RMS | Inliers | Held-out pos / angle err | Stereo baseline err (full / disjoint halves) |
 | --- | ---: | ---: | ---: | ---: |
-| Brown–Conrady | 0.1189 px | 4,208 | 0.136 mm | 0.0332° |
-| Kannala–Brandt | 0.1143 px | 4,545 | 0.059 mm | 0.0143° |
+| Brown–Conrady | 0.1189 px | 4,208 | 0.136 mm / 0.0332° | 0.0061 mm / 0.0586 mm |
+| Kannala–Brandt | 0.1143 px | 4,545 | 0.059 mm / 0.0143° | 0.0194 mm / 0.0406 mm |
 
-The same experiment used 16 synchronized pairs per model with a nominal 74 mm baseline. Translation errors were 0.0061 and 0.0194 mm respectively. Retaining only measurements on opposite halves of the board gave 0.0586 and 0.0406 mm. These are controlled simulations with known intrinsics for stereo.
+On a 19 ms rolling-shutter render (`2.5 rad/s` yaw plus `x, z` translation, `225` measured points, noiseless velocity input):
 
-A 19 ms rolling-shutter render used 2.5 rad/s yaw and camera motion along x and z. On the same 225 measured points, the global-shutter fit gave 1.5888 px RMS, 13.9931 mm position error and 7.2482° angle error. With the known motion the errors fell to 0.1012 px, 0.0033 mm and 0.0170°. Real motion estimates have noise and timestamp uncertainty.
+| Rolling-shutter mode | Reprojection RMS | Position error | Angle error |
+| --- | ---: | ---: | ---: |
+| Uncompensated (`readout_time_s = 0`) | 1.5888 px | 13.9931 mm | 7.2482° |
+| Row-compensated (`readout_time_s = 0.019`) | 0.1012 px | 0.0033 mm | 0.0170° |
 
-In 600 noisy trials on a tilted board, empirical mean squared tangent errors divided by predicted variances ranged from 0.920 to 1.013. The near-front-facing sweep counted 35 changes of projected normal sign over 80 frames without history and zero with a prior initialized on the correct branch. This tests branch continuity on a trajectory where the true sign remains constant.
+Across 600 noisy trials on a tilted board, empirical mean squared tangent errors divided by predicted `pose_cov` variances ranged from 0.920 to 1.013. On an 80-frame near-front-facing sweep with constant true normal sign, projected normal sign flipped 35 times without history and 0 times with `has_prior_pose = 1`.
 
 ## Shutter blur and vibration
 
-Run `ctest --test-dir build -V -R motion_blur` for the regression gate, or `build/motion_blur --bench` on an isolated core for the full 64-trial sweep. An independent perspective ray tracer projects a 300 mm print into 800 × 800 frames across random 3D tilts up to 24°, random motion azimuths, linear shutter smear from 0 to 40 px, 4.0 px peak-to-peak two-axis vibration and 3.5 DN Gaussian sensor noise. No IMU telemetry or blur-vector prior is supplied to the detector.
+Run `ctest --test-dir build -V -R motion_blur` (or `build/motion_blur --bench` for 64 trials per cell). A perspective ray tracer projects a 300 mm print into 800 × 800 frames across tilts up to 24°, linear smear `0–40 px`, 4.0 px peak-to-peak two-axis vibration and 3.5 DN Gaussian noise without IMU input:
 
 | GRID blur | Flags | Lock rate | Median pos err | p90 pos err | Median angle err | Mean 1T time |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -63,7 +64,7 @@ Run `ctest --test-dir build -V -R motion_blur` for the regression gate, or `buil
 | 40 px | Default | 21.9% (14/64) | 20.9 mm | 56.2 mm | 2.40° | 6.51 ms |
 | 40 px | `CARACAL_FLAG_MOTION_BLUR` | 100.0% (64/64) | 3.2 mm | 8.0 mm | 0.66° | 7.71 ms |
 
-On borderless ARRAY16 sheets, 10 px of smear plus 4.0 px vibration erases local saddle crossings completely for the sharp detector (`0 / 256` across 10–40 px). Enabling `CARACAL_FLAG_MOTION_BLUR` recovers sub-millimeter to two-millimeter median 3D pose from the same caller-owned workspace.
+On borderless ARRAY16 sheets, `10–40 px` smear plus 4.0 px vibration reduces the sharp saddle detector to `0 / 256` locks; `CARACAL_FLAG_MOTION_BLUR` recovers `81.2%–84.4%` at `10–20 px` and tapers to `60.9%` (`30 px`) and `43.8%` (`40 px`, `2.1 mm` median position error among decoded frames):
 
 | ARRAY16 blur | Flags | Lock rate | Median pos err | p90 pos err | Median angle err | Mean 1T time |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -74,27 +75,21 @@ On borderless ARRAY16 sheets, 10 px of smear plus 4.0 px vibration erases local 
 | 30 px | `CARACAL_FLAG_MOTION_BLUR` | 60.9% (39/64) | 1.0 mm | 3.1 mm | 0.38° | 14.91 ms |
 | 40 px | `CARACAL_FLAG_MOTION_BLUR` | 43.8% (28/64) | 2.1 mm | 7.0 mm | 0.53° | 14.62 ms |
 
-Across 120 motion-blurred impostor frames spanning random checkerboards, QR-like binary grids, stripe patterns and noise, both GRID and ARRAY16 recorded zero false accepts (`0 / 120`), zero dynamic heap allocations and identical decoded poses across scalar, AVX2 and AVX-512BW backends.
+Across 120 blurred impostor frames (checkerboards, QR-like grids, stripes and noise), both GRID and ARRAY16 recorded `0 / 120` false accepts. On positive blurred frames, scalar, AVX2 and AVX-512BW produced identical decoded poses with zero dynamic heap allocations (verified via Linux `--wrap=malloc` linker hooks in non-fuzz builds).
 
 ## Scale-continuous 50 m to 3 cm descent (`CARACAL_SC2`)
 
-Run `ctest --test-dir build -V -R test_caracal_sc2`. An independent perspective subpixel renderer projects a 4.0 m `CARACAL_SC2` pad into 640 × 480 frames (`f = 600 px`) across full `360°` yaw, random 3D tilt and fixed-focus `f/2` defocus $`\sigma_{\mathrm{px}}(z) = \sqrt{0.81^2 + (0.030 / z)^2}`$, using zero heap allocations (`--wrap=malloc`) inside the existing `caracal_workspace_size(640, 480)` arena.
+Run `ctest --test-dir build -V -R test_caracal_sc2`. A subpixel renderer projects a 4.0 m `CARACAL_SC2` pad into 640 × 480 frames (`f = 600 px`, full `360°` yaw, fixed-focus `f/2` defocus $`\sigma_{\mathrm{px}}(z) = \sqrt{0.81^2 + (0.030 / z)^2}`$, Linux `--wrap=malloc` zero-allocation check enabled):
 
 | Regime | Altitude & Conditions | Lock Rate | `3 cm` Z RMS |
 | --- | --- | ---: | ---: |
 | Centered blind descent | `50.0 m → 0.030 m` (`12` altitudes × `8` poses, IDs `0..3663`) | `100.0%` (`96 / 96`) | `1.03 µm` (`33.89 mm` @ `50 m`) |
-| `180 mm` wind-drift blind descent | `0.50 m → 0.030 m` (`14°` tilt, full `360°` yaw, clean) | `100.0%` (`96 / 96`; `16 / 16` @ `3 cm`) | `2.66 µm` |
+| `180 mm` wind-drift blind descent | `0.50 m → 0.030 m` (`14°` tilt, `360°` yaw, clean) | `100.0%` (`96 / 96`; `16 / 16` @ `3 cm`) | `2.66 µm` |
 | `15%` dirt + `20°` tilt + `180 mm` drift | Cold-start @ `15 cm` → tracked `10 → 7 → 5 → 3 cm` | `100.0%` (`32 / 32` @ `15 cm`) → `96.9%` (`31 / 32` @ `3 cm`) | `< 1.0 mm` |
 | Clutter & random `GF(8)` lattices | `150` tarmac + `150` checker + `150` gravel + `200` random `GF(8)` | `0 / 650` false accepts | — |
 
 ## Stress and rejection
 
-Each profile passed nine independent challenges with ID 195. The tests apply a Gaussian-like 3 × 3 filter, a horizontal motion filter, noise with a brightness gradient, a saturated spot, a rectangular occlusion, rectangular and circular cutouts, and two tilts of 33° and 65°. Each profile also recovered four distinct IDs in one frame and two copies of one ID in another.
+In `caracal_tests`, the five grid-based profiles (`FAR`, `GRID`, `ARRAY16`, `M1`, `M3`) each passed nine distortion/occlusion challenges with ID 195 (`3 × 3` blur, horizontal motion blur, noise + gradient, saturated spot, rectangular occlusion, rectangular and circular cutouts, and `33°` / `65°` tilts), plus multi-marker frames (four distinct IDs and two copies of one ID). Both M profiles decoded at `0.15, 0.3, 0.6, 1, 1.5, 2, 3, 5, 10` and `15 m` (`500 mm` print, `f = 900 px`; fine lattice on the four closest distances, coarse reader on the six farthest), and a 192-view ARRAY16 tilt/occlusion sweep returned 140 correct IDs, 52 misses and 0 wrong IDs.
 
-Both M profiles decoded at 0.15, 0.3, 0.6, 1, 1.5, 2, 3, 5, 10 and 15 m with a 500 mm print and a 900 px focal length. The first four reads used the fine lattice. The last six used the coarse reader. This is a sequence of independent centered synthetic views. The distant fixtures use antialiased rendering at projected resolution.
-
-A wider ARRAY16 sweep returned 140 correct IDs, 52 misses and no wrong IDs in 192 views. It crossed three IDs, four sizes (144–320 px), four tilts (0°, 33°, 55° and 65°) and four conditions (clean, filtered, mirrored with inverted contrast, and centrally occluded). Small foreshortened cells were especially difficult.
-
-The C++ clutter test recorded zero false locks in 288 public calls per profile. It includes noisy binary grids with fake saddle corners, a case where the encoded dot has to stand out from other edge samples in the same cell. The short negative test produced zero detections in 64 frames per profile with reflection and inversion allowed. Its eight families include random samples, low-contrast noise, checkerboards, stripes, gradients, rings, periodic texture and binary noise. Some patterns repeat. The result cannot establish a deployment false-alarm probability.
-
-The [drone study](DRONE_LANDING_SHOOTOUT.md) records historical experiments under different conditions. Its results should be kept separate from the current executable tests.
+For negative rejection across those five profiles, the C++ structured-clutter suite recorded `0` false locks in `288` calls per profile, and the eight-family short negative test (`ALLOW_MIRRORED | ALLOW_INVERTED`) recorded `0` detections in `64` frames per profile (`SC2` runs its own `650`-frame negative suite above). See the [historical 0.1 drone study](DRONE_LANDING_SHOOTOUT.md) for the separate `500 mm` comparator experiments.
