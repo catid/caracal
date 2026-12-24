@@ -1,6 +1,4 @@
-# Caracal 1.0
-
-![Caracal](docs/logo.svg)
+# <img src="docs/logo.svg" alt="Caracal logo" width="64" height="64" align="absmiddle">&nbsp; Caracal — Occlusion-Tolerant Fiducial Markers
 
 **Print a square. Find it in a grayscale image. Tell your robot where it is.** Caracal reads a marker ID, locates its corners and estimates its position and orientation from one calibrated camera. You can also use a printed board to calibrate the camera itself.
 
