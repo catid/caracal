@@ -1,4 +1,4 @@
-#if defined(__aarch64__) && !defined(CARACAL_TEST_LANES)
+#if (defined(__aarch64__) || defined(_M_ARM64)) && !defined(CARACAL_TEST_LANES)
 #include "fwht.hpp"
 #include <arm_neon.h>
 #include <cstdlib>
@@ -151,8 +151,6 @@ __attribute__((noinline)) void run_d4_coset_neon_core(int16_t *t,
     }
   };
   int thresh = (next < 0) ? 0 : ((best == next) ? best : (next + 1));
-  if (cmax == best && thresh > best)
-    thresh = best;
   int hi_th = (next < 0 && cmax > 8) ? ((3 * cmax) >> 2) : thresh;
   if (hi_th < thresh)
     hi_th = thresh;
@@ -194,6 +192,7 @@ inline caracal_score_t reduce_signed_neon(int16_t *t) {
     m3 = vmaxq_s16(m3, vld1q_s16(t + i + 24));
   }
   int16_t next = vmaxvq_s16(vmaxq_s16(vmaxq_s16(m0, m1), vmaxq_s16(m2, m3)));
+  t[id] = best;
   return {id, best, next, 0, 0, 0};
 }
 } // namespace
@@ -273,7 +272,7 @@ caracal_score_t fwht_asym_neon(uint8_t *asym_lut,
   return {win_id, best, next, win_rot, win_mir, win_inv};
 }
 } // namespace caracal
-#elif defined(__ARM_NEON) || defined(CARACAL_TEST_LANES)
+#elif defined(CARACAL_TEST_LANES)
 #define LANES 8
 #define KERNEL fwht_neon
 #include "fwht_simd.hpp"

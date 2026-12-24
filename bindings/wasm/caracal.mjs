@@ -383,16 +383,31 @@ export async function createCaracal(binary) {
       const src = srcBase >>> 0;
       const scratch = scratchBase >>> 0;
       const points = pointsBase >>> 0;
+      const grayInWasm = gray.buffer === e.memory.buffer;
+      const grayOff = gray.byteOffset >>> 0;
+      const grayLen = gray.byteLength >>> 0;
       const v = ensureBytes(totalEnd);
 
       e.caracal_config_init(config >>> 0);
       v.setUint32(config + 8, integer(profile, 0, 5, 'profile'), true);
       v.setUint32(config + 12, integer(backend, 0, 5, 'backend'), true);
-      v.setUint32(config + 16, integer(flags, 0, 127, 'flags'), true);
+      v.setUint32(config + 16, integer(flags, 0, 255, 'flags'), true);
       v.setFloat64(config + 24, finite(side_m, 'side_m'), true);
       const emask = options.erasureMask ?? options.erasure_mask;
       if (emask !== undefined) {
-        v.setBigUint64(config + 32, BigInt(emask), true);
+        if (typeof emask === 'number') {
+          if (!Number.isSafeInteger(emask) || emask < 0) {
+            throw new RangeError('erasureMask number must be a non-negative safe integer; use BigInt for >= 2^53');
+          }
+          v.setBigUint64(config + 32, BigInt(emask), true);
+        } else if (typeof emask === 'bigint') {
+          if (emask < 0n || emask > 0xffffffffffffffffn) {
+            throw new RangeError('erasureMask BigInt must be in [0, 2^64 - 1]');
+          }
+          v.setBigUint64(config + 32, emask, true);
+        } else {
+          throw new TypeError('erasureMask must be a safe integer or BigInt');
+        }
       }
       writeCamera(v, (config + 40) >>> 0, camera);
 
@@ -426,7 +441,8 @@ export async function createCaracal(binary) {
       }
       v.setUint32(ws, scratch >>> 0, true);
       v.setUint32(ws + 4, wsBytes >>> 0, true);
-      new Uint8Array(v.buffer, src >>> 0, gray.length).set(gray);
+      const srcGray = grayInWasm ? new Uint8Array(v.buffer, grayOff, grayLen) : gray;
+      new Uint8Array(v.buffer, src >>> 0, grayLen).set(srcGray);
       check(e.caracal_detect(
         config >>> 0,
         ws >>> 0,

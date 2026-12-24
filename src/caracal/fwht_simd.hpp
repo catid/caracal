@@ -28,6 +28,24 @@ template <int d> inline void radix4(V *t) {
 }
 inline V maximum(V x, V y) { return x > y ? x : y; }
 inline V abs_vec(V x) { return x < 0 ? -x : x; }
+inline int16_t hmax_vec(V a);
+
+inline int radix4_last_cmax(V *t) {
+  constexpr int d = 1024 / LANES;
+  V m0{}, m1{};
+  for (int i = 0; i < d; i++) {
+    V a = t[i] + t[i + d], b = t[i] - t[i + d];
+    V c = t[i + 2 * d] + t[i + 3 * d], e = t[i + 2 * d] - t[i + 3 * d];
+    V o0 = a + c, o1 = b + e, o2 = a - c, o3 = b - e;
+    t[i] = o0;
+    t[i + d] = o1;
+    t[i + 2 * d] = o2;
+    t[i + 3 * d] = o3;
+    m0 = maximum(m0, maximum(abs_vec(o0), abs_vec(o1)));
+    m1 = maximum(m1, maximum(abs_vec(o2), abs_vec(o3)));
+  }
+  return hmax_vec(maximum(m0, m1));
+}
 
 template <int d, size_t... i>
 inline V shuf_xor(V v, std::index_sequence<i...>) {
@@ -85,6 +103,66 @@ inline void d4_init_coset0(V *v, const int16_t *yq, std::index_sequence<i...>) {
   // (t[4032..4095]) before writing v[126..127]!
   (d4_initPair0<int(i)>(v, yq), ...);
   d4_initPair0<63>(v, yq);
+}
+#elif LANES == 16 && (defined(__x86_64__) || defined(_M_X64))
+alignas(32) constexpr int16_t kWalsh16Row[16][16] = {
+    {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1},
+    {1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1, 1, -1},
+    {1, 1, -1, -1, 1, 1, -1, -1, 1, 1, -1, -1, 1, 1, -1, -1},
+    {1, -1, -1, 1, 1, -1, -1, 1, 1, -1, -1, 1, 1, -1, -1, 1},
+    {1, 1, 1, 1, -1, -1, -1, -1, 1, 1, 1, 1, -1, -1, -1, -1},
+    {1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, -1, -1, 1, -1, 1},
+    {1, 1, -1, -1, -1, -1, 1, 1, 1, 1, -1, -1, -1, -1, 1, 1},
+    {1, -1, -1, 1, -1, 1, 1, -1, 1, -1, -1, 1, -1, 1, 1, -1},
+    {1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1, -1, -1},
+    {1, -1, 1, -1, 1, -1, 1, -1, -1, 1, -1, 1, -1, 1, -1, 1},
+    {1, 1, -1, -1, 1, 1, -1, -1, -1, -1, 1, 1, -1, -1, 1, 1},
+    {1, -1, -1, 1, 1, -1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1},
+    {1, 1, 1, 1, -1, -1, -1, -1, -1, -1, -1, -1, 1, 1, 1, 1},
+    {1, -1, 1, -1, -1, 1, -1, 1, -1, 1, -1, 1, 1, -1, 1, -1},
+    {1, 1, -1, -1, -1, -1, 1, 1, -1, -1, 1, 1, 1, 1, -1, -1},
+    {1, -1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1, -1, -1, 1},
+};
+template <int blk>
+inline void init_d4_block64_avx2(V *dst, const int16_t *yq) {
+  __m256i r0 = _mm256_setzero_si256(), r1 = r0, r2 = r0, r3 = r0;
+  [&]<size_t... j>(std::index_sequence<j...>) {
+    (
+        [&] {
+          if constexpr ((kD4Col[j] >> 6) == blk) {
+            constexpr int lo4 = kD4Col[j] & 15;
+            constexpr int mid2 = (kD4Col[j] >> 4) & 3;
+            __m256i w = _mm256_mullo_epi16(
+                _mm256_load_si256(
+                    reinterpret_cast<const __m256i *>(kWalsh16Row[lo4])),
+                _mm256_set1_epi16(yq[j]));
+            r0 = _mm256_add_epi16(r0, w);
+            if constexpr ((mid2 & 1) != 0)
+              r1 = _mm256_sub_epi16(r1, w);
+            else
+              r1 = _mm256_add_epi16(r1, w);
+            if constexpr ((mid2 & 2) != 0)
+              r2 = _mm256_sub_epi16(r2, w);
+            else
+              r2 = _mm256_add_epi16(r2, w);
+            if constexpr (__builtin_parity(mid2 & 3))
+              r3 = _mm256_sub_epi16(r3, w);
+            else
+              r3 = _mm256_add_epi16(r3, w);
+          }
+        }(),
+        ...);
+  }(std::make_index_sequence<64>{});
+  dst[0] = (V)r0;
+  dst[1] = (V)r1;
+  dst[2] = (V)r2;
+  dst[3] = (V)r3;
+}
+template <size_t... blk>
+inline void d4_init_coset0_avx2(V *v, const int16_t *yq,
+                                std::index_sequence<blk...>) {
+  (init_d4_block64_avx2<int(blk)>(v + 4 * blk, yq), ...);
+  init_d4_block64_avx2<63>(v + 4 * 63, yq);
 }
 #endif
 
@@ -159,27 +237,24 @@ inline caracal_score_t reduce_signed(V *v, int16_t *t) {
     d = maximum(d, v[i + 3]);
   }
   int16_t next = hmax_vec(maximum(maximum(a, b), maximum(c, d)));
+  t[id] = best;
   return {id, best, next, 0, 0, 0};
 }
 
-inline void scan_coset_d4(V *v, const int16_t *t, int q, int &best, int &next,
-                          int &win_id, int &win_st) {
-  V a = abs_vec(v[0]), b = abs_vec(v[1]), c = abs_vec(v[2]), d = abs_vec(v[3]);
-  for (int i = 4; i < 4096 / LANES; i += 4) {
-    a = maximum(a, abs_vec(v[i]));
-    b = maximum(b, abs_vec(v[i + 1]));
-    c = maximum(c, abs_vec(v[i + 2]));
-    d = maximum(d, abs_vec(v[i + 3]));
-  }
-  int cmax = hmax_vec(maximum(maximum(a, b), maximum(c, d)));
-
+__attribute__((noinline)) void scan_coset_d4(int16_t *t, int q, int cmax, int &best,
+                          int &next, int &win_id, int &win_st) {
+  auto *v = reinterpret_cast<V *>(t);
   if (cmax <= next && cmax < best)
     return;
 
   auto scan_range = [&](int lo_inc, int hi_exc) {
 #if LANES == 32
-    __m512i vlo = _mm512_set1_epi16(int16_t(lo_inc));
-    __m512i vhi = _mm512_set1_epi16(int16_t(hi_exc));
+    int lo_reg = lo_inc, hi_reg = hi_exc;
+#if defined(__GNUC__) || defined(__clang__)
+    __asm__("" : "+r"(lo_reg), "+r"(hi_reg));
+#endif
+    __m512i vlo = _mm512_set1_epi16(int16_t(lo_reg));
+    __m512i vhi = _mm512_set1_epi16(int16_t(hi_reg));
     for (int i = 0; i < 128; ++i) {
       __m512i av = _mm512_abs_epi16((__m512i)v[i]);
       unsigned m =
@@ -194,8 +269,12 @@ inline void scan_coset_d4(V *v, const int16_t *t, int q, int &best, int &next,
       }
     }
 #elif LANES == 16
-    __m256i vlo = _mm256_set1_epi16(int16_t(lo_inc - 1));
-    __m256i vhi = _mm256_set1_epi16(int16_t(hi_exc));
+    int lo_m1 = lo_inc - 1, hi_reg = hi_exc;
+#if defined(__GNUC__) || defined(__clang__)
+    __asm__("" : "+r"(lo_m1), "+r"(hi_reg));
+#endif
+    __m256i vlo = _mm256_set1_epi16(int16_t(lo_m1));
+    __m256i vhi = _mm256_set1_epi16(int16_t(hi_reg));
     for (int i = 0; i < 256; ++i) {
       __m256i av = _mm256_abs_epi16((__m256i)v[i]);
       __m256i ok = _mm256_and_si256(_mm256_cmpgt_epi16(av, vlo),
@@ -226,8 +305,6 @@ inline void scan_coset_d4(V *v, const int16_t *t, int q, int &best, int &next,
   };
 
   int thresh = (next < 0) ? 0 : ((best == next) ? best : (next + 1));
-  if (cmax == best && thresh > best)
-    thresh = best;
   int hi_th = (next < 0 && cmax > 8) ? ((3 * cmax) >> 2) : thresh;
   if (hi_th < thresh)
     hi_th = thresh;
@@ -246,7 +323,9 @@ struct Winner {
   alignas(8) int state = 0;
 };
 __attribute__((noinline)) void
-run_d4_coset_core(V *v, int16_t *t, const int8_t *y, int q, Winner &top) {
+run_d4_coset_core(int16_t *t, const int8_t *y, int q, Winner &top) {
+  auto *v = reinterpret_cast<V *>(t);
+  int cmax = 0;
 #if LANES == 32
   uint64_t cm = kD4Coset[q];
   int16_t *yq = t + 4032;
@@ -257,12 +336,41 @@ run_d4_coset_core(V *v, int16_t *t, const int8_t *y, int q, Winner &top) {
   d4_init_coset0(v, yq, std::make_index_sequence<63>{});
   radix4<64 / LANES>(v);
   radix4<256 / LANES>(v);
-  radix4<1024 / LANES>(v);
+  cmax = radix4_last_cmax(v);
+#elif LANES == 16 && (defined(__x86_64__) || defined(_M_X64))
+  uint64_t cm = kD4Coset[q];
+  int16_t *yq = t + 4032;
+  for (int j = 0; j < 64; ++j) {
+    int v0 = y[j];
+    yq[j] = int16_t(((cm >> j) & 1ULL) ? -v0 : v0);
+  }
+  d4_init_coset0_avx2(v, yq, std::make_index_sequence<63>{});
+  radix4<64 / LANES>(v);
+  radix4<256 / LANES>(v);
+  cmax = radix4_last_cmax(v);
 #else
   seedD4Coset(t, y, q);
-  transform_in_place(v);
+  for (int i = 0; i < 4096 / LANES; i++) {
+    V a = pairwise<2>(pairwise<1>(v[i]));
+    a = pairwise<4>(a);
+#if LANES >= 16
+    a = pairwise<8>(a);
 #endif
-  scan_coset_d4(v, t, q, top.best, top.next, top.id, top.state);
+    v[i] = a;
+  }
+#if LANES == 8
+  for (int i = 0; i < 4096 / LANES; i += 2) {
+    V a = v[i], b = v[i + 1];
+    v[i] = a + b;
+    v[i + 1] = a - b;
+  }
+#endif
+  radix4<16 / LANES>(v);
+  radix4<64 / LANES>(v);
+  radix4<256 / LANES>(v);
+  cmax = radix4_last_cmax(v);
+#endif
+  scan_coset_d4(t, q, cmax, top.best, top.next, top.id, top.state);
 }
 } // namespace
 
@@ -278,7 +386,7 @@ caracal_score_t KERNEL(int16_t *t, const int8_t *y) {
   }
   Winner w;
   for (int q = 0; q < 8; ++q)
-    run_d4_coset_core(v, t, y, q, w);
+    run_d4_coset_core(t, y, q, w);
   const auto [best, next, win_id, win_st] = w;
   return {win_id,
           best,

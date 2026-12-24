@@ -87,5 +87,28 @@ int wasm_ms_skip_lt_u8(const uint8_t *row, int x, int w, uint8_t th);
 int wasm_ms_joint_prefix_hits(const uint8_t *t, int nn, const int *off6,
                               const uint8_t *hard6, uint16_t *out_hits);
 #endif
+struct Read {
+  int x, y;
+  int s[8], p[8], hard, reliability, gap, fill;
+};
+struct PatternView {
+  int n;
+  const uint8_t *rows[8];
+  const int (*perm)[8];
+};
+inline PatternView pattern(int n) {
+  const int (*pm)[8] = kMsPermFine;
+  if (n == 66)
+    return {66,
+            {kMsPat66[0], kMsPat66[1], kMsPat66[2], kMsPat66[3], kMsPat66[4],
+             kMsPat66[5], kMsPat66[6], kMsPat66[7]},
+            pm};
+  return {88,
+          {kMsPat88[0], kMsPat88[1], kMsPat88[2], kMsPat88[3], kMsPat88[4],
+           kMsPat88[5], kMsPat88[6], kMsPat88[7]},
+          pm};
+}
+Hit joint(const PatternView &pat, Grid h, Read *z, int count, cms_print d,
+          uint8_t *scratch);
 bool pose(const cms_config &c, Hit hit, cms_detection &out);
 } // namespace ms

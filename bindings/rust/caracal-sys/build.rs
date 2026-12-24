@@ -257,8 +257,7 @@ fn main() {
 
     let has_wasm_simd128 = target_arch.starts_with("wasm")
         && target_features.split(',').any(|f| f.trim() == "simd128");
-    let has_arm_neon = target_arch == "aarch64"
-        || (target_arch == "arm" && target_features.split(',').any(|f| f.trim() == "neon"));
+    let has_arm_neon = target_arch == "aarch64";
 
     let mut base_flags: Vec<String> = Vec::new();
     if !is_msvc && !target_arch.starts_with("wasm") && target_os != "windows" {

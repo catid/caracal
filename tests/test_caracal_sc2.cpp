@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <caracal/caracal.hpp>
+#include "caracal_sc2_tables.hpp"
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -675,6 +676,489 @@ int main() {
   std::printf("[Regime D] H0 Clutter + 200 Random GF(8) Lattices False Accepts: %d/650\n",
               h0_false_accepts);
   REQUIRE(h0_false_accepts == 0);
+
+  // =========================================================================
+  // Round 3 & Round 4 Dedicated SC2 Regression Suite
+  // =========================================================================
+  {
+    // 1. R4-CAR-P1-03 & Opt #1: Exhaustive 69,632-cell active bitmap verification
+    auto ref_active = [](int tier, int ix, int iy) -> bool {
+      using namespace caracal::sc2_tables;
+      const int n = (tier == 0) ? 64 : 256;
+      const double uP = (tier == 0) ? 0.0050 : 0.000650;
+      const double cx = (double(ix) - (n - 1) * 0.5) * uP;
+      const double cy = (double(iy) - (n - 1) * 0.5) * uP;
+      const uint8_t *p = (tier == 0) ? kSc2TierMPacked : kSc2TierFPacked;
+      const int idx = iy * n + ix;
+      const size_t grp = size_t(idx >> 3) * 3;
+      const uint32_t acc = uint32_t(p[grp]) | (uint32_t(p[grp + 1]) << 8) |
+                           (uint32_t(p[grp + 2]) << 16);
+      const uint8_t sym = uint8_t((acc >> (3 * (idx & 7))) & 7u);
+      constexpr double kInvS2 = 0.70710678118654752440;
+      constexpr double c8[8] = {1, kInvS2, 0, -kInvS2, -1, -kInvS2, 0, kInvS2};
+      constexpr double s8[8] = {0, kInvS2, 1, kInvS2, 0, -kInvS2, -1, -kInvS2};
+      const double s0x = cx + 0.310 * uP * c8[sym], s0y = cy + 0.310 * uP * s8[sym];
+      const double s1x = cx + 0.430 * uP * c8[sym], s1y = cy + 0.430 * uP * s8[sym];
+      const double r_anc = 0.111 * uP, r_sat = 0.076 * uP;
+      const double rc = std::hypot(cx, cy);
+      if (rc < ((tier == 0) ? 0.0295 : 0.0085))
+        return false;
+      for (int j = 0; j < ((tier == 0) ? 6 : 8); ++j) {
+        const double ur = kSc2RingUR[j];
+        const double ra_spot = 0.046 * ur;
+        const double margin_shell = 1.50 * ra_spot + 0.55 * uP;
+        if (rc < 0.78 * ur - margin_shell || rc > ur + margin_shell)
+          continue;
+        const double ga_anc2 = (1.38 * ra_spot + 1.10 * r_anc) * (1.38 * ra_spot + 1.10 * r_anc);
+        const double ga_sat2 = (1.38 * ra_spot + 1.10 * r_sat) * (1.38 * ra_spot + 1.10 * r_sat);
+        for (int k = 0; k < 10; ++k) {
+          const double px = kSc2PrimaryU[j][k][0], py = kSc2PrimaryU[j][k][1];
+          if ((cx - px) * (cx - px) + (cy - py) * (cy - py) < ga_anc2) return false;
+          if ((s0x - px) * (s0x - px) + (s0y - py) * (s0y - py) < ga_sat2) return false;
+          if ((s1x - px) * (s1x - px) + (s1y - py) * (s1y - py) < ga_sat2) return false;
+        }
+        const double rb_spot = 0.028 * ur;
+        const double gb_anc2 = (1.22 * rb_spot + 1.08 * r_anc) * (1.22 * rb_spot + 1.08 * r_anc);
+        const double gb_sat2 = (1.22 * rb_spot + 1.08 * r_sat) * (1.22 * rb_spot + 1.08 * r_sat);
+        for (int s_idx = 0; s_idx < 24; ++s_idx) {
+          const double px = kSc2IdSlotU[j][s_idx][0], py = kSc2IdSlotU[j][s_idx][1];
+          if ((cx - px) * (cx - px) + (cy - py) * (cy - py) < gb_anc2) return false;
+          if ((s0x - px) * (s0x - px) + (s0y - py) * (s0y - py) < gb_sat2) return false;
+          if ((s1x - px) * (s1x - px) + (s1y - py) * (s1y - py) < gb_sat2) return false;
+        }
+      }
+      if (tier == 1) {
+        const int ixm0 = int(std::floor(cx / 0.0050 + 32.0));
+        const int iym0 = int(std::floor(cy / 0.0050 + 32.0));
+        const double rm_anc = 0.111 * 0.0050, rm_sat = 0.076 * 0.0050;
+        const double clear_aa2 = (rm_anc + r_anc + 0.14 * 0.000650) * (rm_anc + r_anc + 0.14 * 0.000650);
+        const double clear_as2 = (rm_anc + r_sat + 0.14 * 0.000650) * (rm_anc + r_sat + 0.14 * 0.000650);
+        const double clear_sa2 = (rm_sat + r_anc + 0.14 * 0.000650) * (rm_sat + r_anc + 0.14 * 0.000650);
+        const double clear_ss2 = (rm_sat + r_sat + 0.14 * 0.000650) * (rm_sat + r_sat + 0.14 * 0.000650);
+        for (int dy = -1; dy <= 1; ++dy) {
+          for (int dx = -1; dx <= 1; ++dx) {
+            const int ixm = ixm0 + dx, iym = iym0 + dy;
+            if (unsigned(ixm) >= 64u || unsigned(iym) >= 64u ||
+                ((kSc2TierMActive[iym] >> ixm) & 1ULL) == 0)
+              continue;
+            const double cxm = (double(ixm) - 31.5) * 0.0050;
+            const double cym = (double(iym) - 31.5) * 0.0050;
+            if ((cx - cxm) * (cx - cxm) + (cy - cym) * (cy - cym) <= clear_aa2) return false;
+            if ((s0x - cxm) * (s0x - cxm) + (s0y - cym) * (s0y - cym) <= clear_as2) return false;
+            if ((s1x - cxm) * (s1x - cxm) + (s1y - cym) * (s1y - cym) <= clear_as2) return false;
+            const int idxm = iym * 64 + ixm;
+            const size_t grpm = size_t(idxm >> 3) * 3;
+            const uint32_t accm = uint32_t(kSc2TierMPacked[grpm]) |
+                                  (uint32_t(kSc2TierMPacked[grpm + 1]) << 8) |
+                                  (uint32_t(kSc2TierMPacked[grpm + 2]) << 16);
+            const uint8_t sm = uint8_t((accm >> (3 * (idxm & 7))) & 7u);
+            for (double dist_m : {0.310, 0.430}) {
+              const double sxm = cxm + dist_m * 0.0050 * c8[sm];
+              const double sym_y = cym + dist_m * 0.0050 * s8[sm];
+              if ((cx - sxm) * (cx - sxm) + (cy - sym_y) * (cy - sym_y) <= clear_sa2) return false;
+              if ((s0x - sxm) * (s0x - sxm) + (s0y - sym_y) * (s0y - sym_y) <= clear_ss2) return false;
+              if ((s1x - sxm) * (s1x - sxm) + (s1y - sym_y) * (s1y - sym_y) <= clear_ss2) return false;
+            }
+          }
+        }
+      }
+      return true;
+    };
+    for (int iy = 0; iy < 64; ++iy)
+      for (int ix = 0; ix < 64; ++ix) {
+        const bool bit = ((caracal::sc2_tables::kSc2TierMActive[iy] >> ix) & 1ULL) != 0;
+        REQUIRE(bit == ref_active(0, ix, iy));
+      }
+    for (int iy = 0; iy < 256; ++iy)
+      for (int ix = 0; ix < 256; ++ix) {
+        const int idx = (iy << 8) | ix;
+        const bool bit = ((caracal::sc2_tables::kSc2TierFActive[idx >> 6] >> (idx & 63)) & 1ULL) != 0;
+        REQUIRE(bit == ref_active(1, ix, iy));
+      }
+
+    // 2. CARACAL-P2-06: 0.506*P overhanging satellite disc ink parity with SVG
+    REQUIRE(caracal_ink(CARACAL_SC2, 256, 16.0, 0.1025, -0.160015) == 0);
+
+    // 3. B-BUG-P0-01: De Bruijn open-addressing hash saturation (>1,100 distinct
+    //    3x3 window keys on a 640x640 18x18 paired-dot lattice) MUST NOT hang!
+    {
+      constexpr int W = 640, H = 640;
+      std::vector<uint8_t> img(size_t(W) * H, 232);
+      auto draw_disc = [&](double cx, double cy, double rad) {
+        const int x0 = std::max(0, int(std::floor(cx - rad - 1)));
+        const int x1 = std::min(W - 1, int(std::ceil(cx + rad + 1)));
+        const int y0 = std::max(0, int(std::floor(cy - rad - 1)));
+        const int y1 = std::min(H - 1, int(std::ceil(cy + rad + 1)));
+        for (int y = y0; y <= y1; ++y)
+          for (int x = x0; x <= x1; ++x)
+            if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= rad * rad)
+              img[size_t(y) * W + x] = 18;
+      };
+      for (int r = 0; r < 18; ++r) {
+        for (int c = 0; c < 18; ++c) {
+          const double cx = 48.0 + 32.0 * c, cy = 48.0 + 32.0 * r;
+          draw_disc(cx, cy, 3.6);
+          const int sym = ((r * 131 + c * 37 + r * c * 17) ^ (r >> 1)) & 7;
+          const double ang = sym * (kPi * 0.25);
+          const double rs = (((r + c) & 1) ? 0.43 : 0.31) * 32.0;
+          draw_disc(cx + rs * std::cos(ang), cy + rs * std::sin(ang), 2.5);
+        }
+      }
+      caracal_config_t cfg;
+      caracal_config_init(&cfg);
+      cfg.profile = CARACAL_SC2;
+      cfg.side_m = 4.0;
+      cfg.camera.fx = cfg.camera.fy = 800.0;
+      cfg.camera.cx = cfg.camera.cy = 319.5;
+      std::vector<uint8_t> ws_buf(caracal_workspace_size(W, H));
+      caracal_detection_t det;
+      caracal_detection_init(&det);
+      int cnt = 0;
+      const auto t0 = std::chrono::steady_clock::now();
+      watching = true;
+      REQUIRE(caracal_detect(&cfg, {ws_buf.data(), ws_buf.size()}, img.data(),
+                             W, H, W, &det, 1, &cnt) == CARACAL_OK);
+      watching = false;
+      const double elapsed_ms =
+          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+      REQUIRE(cnt == 0 && elapsed_ms < 250.0);
+    }
+
+    // 4. R4-CAR-P1-03: Dots placed ONLY inside inactive (!tier_cell_active)
+    //    Tier-M cells (even with exact ID 195 symbols) MUST return 0 detections!
+    {
+      constexpr int W = 640, H = 640;
+      std::vector<uint8_t> img(size_t(W) * H, 235);
+      // Sample caracal_ink(CARACAL_SC2, 195, ...) ONLY at coordinates inside
+      // inactive Tier-M cells AND mask out all concentric rings ( keep only fake
+      // De Bruijn dots placed inside the blanked ring corridors ).
+      auto draw_disc = [&](double cx, double cy, double rad) {
+        const int x0 = std::max(0, int(std::floor(cx - rad - 1)));
+        const int x1 = std::min(W - 1, int(std::ceil(cx + rad + 1)));
+        const int y0 = std::max(0, int(std::floor(cy - rad - 1)));
+        const int y1 = std::min(H - 1, int(std::ceil(cy + rad + 1)));
+        for (int y = y0; y <= y1; ++y)
+          for (int x = x0; x <= x1; ++x)
+            if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= rad * rad)
+              img[size_t(y) * W + x] = 15;
+      };
+      constexpr double Ppx = 24.0;
+      for (int iy = 18; iy < 46; ++iy) {
+        for (int ix = 18; ix < 46; ++ix) {
+          if (((caracal::sc2_tables::kSc2TierMActive[iy] >> ix) & 1ULL) != 0)
+            continue;
+          const int idx = (iy << 6) | ix;
+          const int bit_off = idx * 3;
+          const unsigned w16 = unsigned(caracal::sc2_tables::kSc2TierMPacked[bit_off >> 3]) |
+                               (unsigned(caracal::sc2_tables::kSc2TierMPacked[(bit_off >> 3) + 1]) << 8);
+          const int sym = int((w16 >> (bit_off & 7)) & 7u);
+          const double cx = 320.0 + (ix - 31.5) * Ppx;
+          const double cy = 320.0 + (iy - 31.5) * Ppx;
+          if (cx < 20 || cx > W - 20 || cy < 20 || cy > H - 20)
+            continue;
+          draw_disc(cx, cy, 0.111 * Ppx);
+          const double ang = sym * (kPi * 0.25);
+          draw_disc(cx + 0.31 * Ppx * std::cos(ang),
+                    cy + 0.31 * Ppx * std::sin(ang), 0.076 * Ppx);
+        }
+      }
+      caracal_config_t cfg;
+      caracal_config_init(&cfg);
+      cfg.profile = CARACAL_SC2;
+      cfg.side_m = 4.0;
+      cfg.camera.fx = cfg.camera.fy = 800.0;
+      cfg.camera.cx = cfg.camera.cy = 319.5;
+      std::vector<uint8_t> ws_buf(caracal_workspace_size(W, H));
+      caracal_detection_t det;
+      caracal_detection_init(&det);
+      int cnt = 0;
+      REQUIRE(caracal_detect(&cfg, {ws_buf.data(), ws_buf.size()}, img.data(),
+                             W, H, W, &det, 1, &cnt) == CARACAL_OK);
+      REQUIRE(cnt == 0);
+    }
+
+    // 5. B-BUG-P1-15: Cropped outer rings missing 3 of 12 ID buckets on ID 3663
+    //    MUST NOT misdecode with 0s filled into unobserved buckets!
+    {
+      constexpr int S = 512;
+      caracal_render_options_t ro;
+      caracal_render_options_init(&ro);
+      ro.profile = CARACAL_SC2;
+      ro.id = 3663;
+      ro.pixels = S;
+      ro.quiet = 0.08;
+      std::vector<uint8_t> img(size_t(S) * S);
+      REQUIRE(caracal_render_gray(&ro, img.data(), S, img.size()) == CARACAL_OK);
+      // Occlude the entire upper-right quadrant AND micro-torus center so only
+      // outer rings with <= 9 of 12 angular ID buckets remain visible!
+      for (int y = 0; y < S; ++y) {
+        for (int x = 0; x < S; ++x) {
+          const double dx = x - 255.5, dy = y - 255.5;
+          if ((dx >= -8.0 && dy <= 8.0) || std::hypot(dx, dy) < 92.0)
+            img[size_t(y) * S + x] = 235;
+        }
+      }
+      caracal_config_t cfg;
+      caracal_config_init(&cfg);
+      cfg.profile = CARACAL_SC2;
+      cfg.side_m = 4.0;
+      cfg.camera.fx = cfg.camera.fy = 600.0;
+      cfg.camera.cx = cfg.camera.cy = 255.5;
+      std::vector<uint8_t> ws_buf(caracal_workspace_size(S, S));
+      caracal_detection_t det;
+      caracal_detection_init(&det);
+      int cnt = 0;
+      REQUIRE(caracal_detect(&cfg, {ws_buf.data(), ws_buf.size()}, img.data(),
+                             S, S, S, &det, 1, &cnt) == CARACAL_OK);
+      REQUIRE(cnt == 0);
+    }
+
+    // 6. B-BUG-P1-26 (R4-CAR-P1-01) & B-BUG-P2-19 (R4-CAR-P1-02):
+    //    Mirrored SC2 vs Mirrored GRID corner-order parity + board_h vs 3D pose
+    //    caracal_extract_points agreement + det(R) == +1 check!
+    {
+      constexpr int W = 512, H = 512;
+      const Mat3 R = euler_zyx(0.18, -0.15, 0.28);
+      const double t[3] = {0.03, -0.02, 0.72};
+      const double side_m = 0.40;
+      auto render_mir = [&](caracal_profile_t prof) {
+        std::vector<uint8_t> im(size_t(W) * H, 235);
+        // Projective map with mirror_x (bx -> -bx on board)
+        double Hm[3][3] = {
+            {-kF * R.m[0][0] - 255.5 * R.m[2][0], kF * R.m[0][1] + 255.5 * R.m[2][1], kF * t[0] + 255.5 * t[2]},
+            {-kF * R.m[1][0] - 255.5 * R.m[2][0], kF * R.m[1][1] + 255.5 * R.m[2][1], kF * t[1] + 255.5 * t[2]},
+            {-R.m[2][0], R.m[2][1], t[2]},
+        };
+        double Hinv[3][3]{};
+        REQUIRE(invert3x3(Hm, Hinv));
+        for (int y = 0; y < H; ++y) {
+          for (int x = 0; x < W; ++x) {
+            double acc = 0.0;
+            for (int sy = 0; sy < 2; ++sy) {
+              for (int sx = 0; sx < 2; ++sx) {
+                const double px = x + (sx ? 0.25 : -0.25);
+                const double py = y + (sy ? 0.25 : -0.25);
+                const double den = Hinv[2][0] * px + Hinv[2][1] * py + Hinv[2][2];
+                if (den <= 1e-6) {
+                  acc += 235.0;
+                  continue;
+                }
+                const double u = ((Hinv[0][0] * px + Hinv[0][1] * py + Hinv[0][2]) / den) / side_m;
+                const double v = ((Hinv[1][0] * px + Hinv[1][1] * py + Hinv[1][2]) / den) / side_m;
+                if (std::abs(u) > 0.5 || std::abs(v) > 0.5) {
+                  acc += 235.0;
+                } else {
+                  const int bit = caracal_ink(prof, 195, 0.0, u, v);
+                  acc += (bit == 0) ? 14.0 : 235.0;
+                }
+              }
+            }
+            im[size_t(y) * W + x] = uint8_t(std::lround(0.25 * acc));
+          }
+        }
+        return im;
+      };
+      const auto im_sc2 = render_mir(CARACAL_SC2);
+      const auto im_grd = render_mir(CARACAL_GRID);
+      std::vector<uint8_t> ws_buf(caracal_workspace_size(W, H));
+      caracal_config_t cfg;
+      caracal_config_init(&cfg);
+      cfg.side_m = side_m;
+      cfg.detect_flags |= CARACAL_FLAG_ALLOW_MIRRORED;
+      cfg.camera.fx = cfg.camera.fy = kF;
+      cfg.camera.cx = cfg.camera.cy = 255.5;
+
+      caracal_detection_t d_sc2, d_grd;
+      caracal_detection_init(&d_sc2);
+      caracal_detection_init(&d_grd);
+      int n_sc2 = 0, n_grd = 0;
+      cfg.profile = CARACAL_SC2;
+      REQUIRE(caracal_detect(&cfg, {ws_buf.data(), ws_buf.size()}, im_sc2.data(),
+                             W, H, W, &d_sc2, 1, &n_sc2) == CARACAL_OK);
+      cfg.profile = CARACAL_GRID;
+      REQUIRE(caracal_detect(&cfg, {ws_buf.data(), ws_buf.size()}, im_grd.data(),
+                             W, H, W, &d_grd, 1, &n_grd) == CARACAL_OK);
+      REQUIRE(n_sc2 == 1 && d_sc2.id == 195 && d_sc2.mirrored == 1 && d_sc2.pose_valid == 1);
+      REQUIRE(n_grd == 1 && d_grd.id == 195 && d_grd.mirrored == 1 && d_grd.pose_valid == 1);
+      for (int c = 0; c < 8; ++c)
+        REQUIRE(std::abs(d_sc2.corners[c] - d_grd.corners[c]) < 2.5);
+      const double *Rm = d_sc2.rotation;
+      const double detR = Rm[0] * (Rm[4] * Rm[8] - Rm[5] * Rm[7]) -
+                          Rm[1] * (Rm[3] * Rm[8] - Rm[5] * Rm[6]) +
+                          Rm[2] * (Rm[3] * Rm[7] - Rm[4] * Rm[6]);
+      REQUIRE(std::abs(detR - 1.0) < 1e-9);
+
+      cfg.profile = CARACAL_SC2;
+      std::vector<caracal_point_t> pts_pose(CARACAL_MAX_POINTS), pts_bh(CARACAL_MAX_POINTS);
+      int np_pose = 0, np_bh = 0;
+      REQUIRE(caracal_extract_points(&cfg, {ws_buf.data(), ws_buf.size()},
+                                     im_sc2.data(), W, H, W, &d_sc2,
+                                     pts_pose.data(), CARACAL_MAX_POINTS,
+                                     &np_pose) == CARACAL_OK);
+      caracal_detection_t d_bh = d_sc2;
+      d_bh.pose_valid = 0;
+      REQUIRE(caracal_extract_points(&cfg, {ws_buf.data(), ws_buf.size()},
+                                     im_sc2.data(), W, H, W, &d_bh,
+                                     pts_bh.data(), CARACAL_MAX_POINTS,
+                                     &np_bh) == CARACAL_OK);
+      REQUIRE(np_pose >= 20 && np_bh == np_pose);
+      for (int i = 0; i < np_pose; ++i) {
+        REQUIRE(std::abs(pts_pose[i].obj_x - pts_bh[i].obj_x) < 1e-9);
+        REQUIRE(std::abs(pts_pose[i].img_x - pts_bh[i].img_x) < 0.05);
+        REQUIRE(std::abs(pts_pose[i].img_y - pts_bh[i].img_y) < 0.05);
+      }
+    }
+
+    // 7. B-BUG-P2-23 & R4-CAR-P1-04: Steep-tilt SC2 patch with board origin (0,0)
+    //    BEHIND camera (t.z < 0) while visible Tier-M patch is in front (Z > 0)!
+    {
+      constexpr int W = 512, H = 512;
+      const double side_m = 4.0;
+      // Tilt rx = -65 deg so +Y board (v in [0.06, 0.15]) tilts TOWARD camera:
+      // Z_cam(0, by) = t_z + sin(65 deg)*by. With t_z = -0.10 m and by in [0.24, 0.60],
+      // Z_cam in [+0.12, +0.44] m > 0 while board origin (0,0) has Z_cam = -0.10 m < 0!
+      const double ang = 65.0 * (kPi / 180.0);
+      const Mat3 R = {{{1.0, 0.0, 0.0},
+                       {0.0, std::cos(ang), -std::sin(ang)},
+                       {0.0, std::sin(ang), std::cos(ang)}}};
+      const double t[3] = {0.0, -0.18, -0.10};
+      double Hm[3][3] = {
+          {400.0 * R.m[0][0] + 255.5 * R.m[2][0], 400.0 * R.m[0][1] + 255.5 * R.m[2][1], 400.0 * t[0] + 255.5 * t[2]},
+          {400.0 * R.m[1][0] + 255.5 * R.m[2][0], 400.0 * R.m[1][1] + 255.5 * R.m[2][1], 400.0 * t[1] + 255.5 * t[2]},
+          {R.m[2][0], R.m[2][1], t[2]},
+      };
+      double Hinv[3][3]{};
+      REQUIRE(invert3x3(Hm, Hinv));
+      std::vector<uint8_t> im(size_t(W) * H, 235);
+      for (int y = 0; y < H; ++y) {
+        for (int x = 0; x < W; ++x) {
+          double acc = 0.0;
+          for (int sy = 0; sy < 2; ++sy) {
+            for (int sx = 0; sx < 2; ++sx) {
+              const double px = x + (sx ? 0.25 : -0.25);
+              const double py = y + (sy ? 0.25 : -0.25);
+              const double den = Hinv[2][0] * px + Hinv[2][1] * py + Hinv[2][2];
+              // Note: det(Hm) = 400^2 * (t_z*cos(ang) - t_y*sin(ang)); check Z_cam > 0!
+              if (std::abs(den) <= 1e-8) {
+                acc += 235.0;
+                continue;
+              }
+              const double bx = (Hinv[0][0] * px + Hinv[0][1] * py + Hinv[0][2]) / den;
+              const double by = (Hinv[1][0] * px + Hinv[1][1] * py + Hinv[1][2]) / den;
+              const double z_cam = R.m[2][0] * bx + R.m[2][1] * by + t[2];
+              const double u = bx / side_m, v = by / side_m;
+              if (z_cam <= 0.04 || std::abs(u) > 0.5 || std::abs(v) > 0.5) {
+                acc += 235.0;
+              } else {
+                const int bit = caracal_ink(CARACAL_SC2, 195, 0.0, u, v);
+                acc += (bit == 0) ? 14.0 : 235.0;
+              }
+            }
+          }
+          im[size_t(y) * W + x] = uint8_t(std::lround(0.25 * acc));
+        }
+      }
+      caracal_config_t cfg;
+      caracal_config_init(&cfg);
+      cfg.profile = CARACAL_SC2;
+      cfg.side_m = side_m;
+      cfg.camera.fx = cfg.camera.fy = 400.0;
+      cfg.camera.cx = cfg.camera.cy = 255.5;
+      std::vector<uint8_t> ws_buf(caracal_workspace_size(W, H));
+
+      // Construct exact ground-truth detection with t.z = -0.10 < 0 and verify
+      // caracal_extract_points succeeds on BOTH 3D pose AND board_h (pose_valid=0)!
+      caracal_detection_t d_tz;
+      caracal_detection_init(&d_tz);
+      d_tz.id = 195;
+      d_tz.tier = 2;
+      d_tz.profile = CARACAL_SC2;
+      d_tz.pose_valid = 1;
+      for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c)
+          d_tz.rotation[3 * r + c] = R.m[r][c];
+      d_tz.translation[0] = t[0];
+      d_tz.translation[1] = t[1];
+      d_tz.translation[2] = t[2]; // -0.10 < 0!
+      // Populate corners & board_h from Hm normalized by Hm[2][2] = t[2] < 0!
+      const double cu[4] = {-0.5, 0.5, 0.5, -0.5};
+      const double cv[4] = {-0.5, -0.5, 0.5, 0.5};
+      for (int i = 0; i < 4; ++i) {
+        const double bx = cu[i] * side_m, by = cv[i] * side_m;
+        const double w = Hm[2][0] * bx + Hm[2][1] * by + Hm[2][2];
+        d_tz.corners[2 * i + 0] = (Hm[0][0] * bx + Hm[0][1] * by + Hm[0][2]) / w;
+        d_tz.corners[2 * i + 1] = (Hm[1][0] * bx + Hm[1][1] * by + Hm[1][2]) / w;
+      }
+      // board_h maps [-0.5, 0.5]^2 -> image with h_22 == 1 (so board_h = (side_m / Hm[2][2]) * Hm)
+      d_tz.board_h[0] = Hm[0][0] * side_m / Hm[2][2];
+      d_tz.board_h[1] = Hm[0][1] * side_m / Hm[2][2];
+      d_tz.board_h[2] = Hm[0][2] / Hm[2][2];
+      d_tz.board_h[3] = Hm[1][0] * side_m / Hm[2][2];
+      d_tz.board_h[4] = Hm[1][1] * side_m / Hm[2][2];
+      d_tz.board_h[5] = Hm[1][2] / Hm[2][2];
+      d_tz.board_h[6] = Hm[2][0] * side_m / Hm[2][2];
+      d_tz.board_h[7] = Hm[2][1] * side_m / Hm[2][2];
+
+      std::vector<caracal_point_t> pts_3d(CARACAL_MAX_POINTS), pts_2d(CARACAL_MAX_POINTS);
+      int n3 = 0, n2 = 0;
+      REQUIRE(caracal_extract_points(&cfg, {ws_buf.data(), ws_buf.size()},
+                                     im.data(), W, H, W, &d_tz, pts_3d.data(),
+                                     CARACAL_MAX_POINTS, &n3) == CARACAL_OK);
+      d_tz.pose_valid = 0;
+      REQUIRE(caracal_extract_points(&cfg, {ws_buf.data(), ws_buf.size()},
+                                     im.data(), W, H, W, &d_tz, pts_2d.data(),
+                                     CARACAL_MAX_POINTS, &n2) == CARACAL_OK);
+      REQUIRE(n3 >= 12 && n2 == n3);
+
+      // Also verify full-pipeline caracal_detect with temporal prior at t.z = -0.10
+      // (exercises track_debruijn_from_pose Sutherland-Hodgman horizon clipping B-BUG-P2-23!)
+      cfg.pose_options.has_prior_pose = 1;
+      std::memcpy(cfg.pose_options.prior_rotation, d_tz.rotation, sizeof(d_tz.rotation));
+      std::memcpy(cfg.pose_options.prior_translation, d_tz.translation, sizeof(d_tz.translation));
+      caracal_detection_t d_det;
+      caracal_detection_init(&d_det);
+      int n_det = 0;
+      REQUIRE(caracal_detect(&cfg, {ws_buf.data(), ws_buf.size()}, im.data(),
+                             W, H, W, &d_det, 1, &n_det) == CARACAL_OK);
+      REQUIRE(n_det == 1 && d_det.id == 195);
+    }
+
+    // 8. B-BUG-P2-24: SC2 extract_blobs_rle partial-frame survival when bottom
+    //    clutter saturates kMaxRuns (16,384 runs)
+    {
+      constexpr int W = 640, H = 640, S = 280;
+      caracal_render_options_t ro;
+      caracal_render_options_init(&ro);
+      ro.profile = CARACAL_SC2;
+      ro.id = 195;
+      ro.pixels = S;
+      ro.quiet = 0.125;
+      std::vector<uint8_t> tile(size_t(S) * S);
+      REQUIRE(caracal_render_gray(&ro, tile.data(), S, tile.size()) == CARACAL_OK);
+      std::vector<uint8_t> frame(size_t(W) * H, 235);
+      for (int y = 0; y < S; ++y)
+        for (int x = 0; x < S; ++x)
+          frame[size_t(24 + y) * W + (180 + x)] = tile[size_t(y) * S + x];
+      // Bottom 120 rows: 320 dark 1-px runs per row -> 38,400 runs > kMaxRuns (16,384)!
+      for (int y = 510; y < 635; ++y)
+        for (int x = 4; x < W - 4; ++x)
+          frame[size_t(y) * W + x] = (x & 1) ? 240 : 8;
+      caracal_config_t cfg;
+      caracal_config_init(&cfg);
+      cfg.profile = CARACAL_SC2;
+      cfg.side_m = 4.0;
+      cfg.camera.fx = cfg.camera.fy = 800.0;
+      cfg.camera.cx = cfg.camera.cy = 319.5;
+      std::vector<uint8_t> ws_buf(caracal_workspace_size(W, H));
+      caracal_detection_t det;
+      caracal_detection_init(&det);
+      int cnt = 0;
+      REQUIRE(caracal_detect(&cfg, {ws_buf.data(), ws_buf.size()}, frame.data(),
+                             W, H, W, &det, 1, &cnt) == CARACAL_OK);
+      REQUIRE(cnt == 1 && det.id == 195);
+    }
+    std::printf("[Round 3/4 SC2 Regressions] ALL 8 NAMED CHECKS PASSED!\n");
+  }
 
   std::printf("ALL CARACAL_SC2 PRODUCTION GATES PASSED!\n");
   return 0;

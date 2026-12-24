@@ -3,6 +3,7 @@
 #include "internal.hpp"
 #include "nested/types.hpp"
 #if defined(__x86_64__) || defined(__i386__)
+#include <atomic>
 #include <cpuid.h>
 #endif
 namespace caracal {
@@ -54,7 +55,7 @@ namespace {
 }
 constexpr unsigned kCapAvx2 = 1u;
 constexpr unsigned kCapAvx512 = 2u;
-inline unsigned x86_simd_caps() {
+inline unsigned compute_x86_simd_caps() {
 #if defined(__GLIBC__) && (defined(__GNUC__) || defined(__clang__))
   unsigned caps = __builtin_cpu_supports("avx2") ? kCapAvx2 : 0u;
 #if defined(__x86_64__)
@@ -87,6 +88,17 @@ inline unsigned x86_simd_caps() {
   return caps;
 #endif
 }
+static_assert(std::atomic<int>::is_always_lock_free,
+              "x86 atomic<int> must be lock-free");
+constinit std::atomic<int> g_x86_simd_caps{-1};
+inline unsigned x86_simd_caps() {
+  int c = g_x86_simd_caps.load(std::memory_order_relaxed);
+  if (c >= 0)
+    return unsigned(c);
+  unsigned computed = compute_x86_simd_caps();
+  g_x86_simd_caps.store(int(computed), std::memory_order_relaxed);
+  return computed;
+}
 } // namespace
 #endif
 
@@ -101,7 +113,7 @@ static Kernel dispatch(caracal_backend_t b) {
   unsigned caps = (b == CARACAL_SCALAR) ? 0u : x86_simd_caps();
   if ((b == CARACAL_AUTO || b == CARACAL_AVX2) && (caps & kCapAvx2))
     return fwht_avx2;
-#elif defined(__aarch64__) || defined(__ARM_NEON)
+#elif defined(__aarch64__) || defined(_M_ARM64)
   if (b == CARACAL_AUTO || b == CARACAL_NEON)
     return fwht_neon;
 #elif defined(CARACAL_WASM_SIMD128_ENABLED)
@@ -135,7 +147,7 @@ static AsymKernel dispatchAsym(caracal_backend_t b) {
   unsigned caps = (b == CARACAL_SCALAR) ? 0u : x86_simd_caps();
   if ((b == CARACAL_AUTO || b == CARACAL_AVX2) && (caps & kCapAvx2))
     return fwht_asym_avx2;
-#elif defined(__aarch64__) || defined(__ARM_NEON)
+#elif defined(__aarch64__) || defined(_M_ARM64)
   if (b == CARACAL_AUTO || b == CARACAL_NEON)
     return fwht_asym_neon;
 #elif defined(CARACAL_WASM_SIMD128_ENABLED)

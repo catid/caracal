@@ -21,7 +21,6 @@ constexpr int kCellEdge[8] = {1, 2, 7, 11, 14, 13, 8, 4};
 
 struct BlurCellWalsh {
   int16_t hat[2][4];
-  int ub[2];
   double ez_mf[8];
   double body_b;
   double z2;
@@ -34,6 +33,15 @@ struct BlurLine {
 struct BlurCandidateComp {
   double score;
   double cx, cy;
+};
+
+static constexpr int kMaxBlurCands = 32;
+struct BlurPassCache {
+  uint32_t magic;
+  int w, h, n_cands;
+  uint8_t hflip, invert;
+  double blur_len, blur_theta;
+  BlurCandidateComp cands[kMaxBlurCands];
 };
 
 // All large working buffers live in caller-owned caracal_workspace_t (off stack).
@@ -53,8 +61,12 @@ struct alignas(64) BlurFixedScratch {
   float full_bg[kMaxGrid];
   float R_pip[kMaxGrid];
   float b_cont[kMaxSide * kMaxSide];
+  float b_next[kMaxSide * kMaxSide];
+  float g0_cell[kMaxSide * kMaxSide];
   float b_sign[kMaxSide * kMaxSide];
   uint8_t fit_mask[kMaxGrid];
+  uint8_t erased_sub[kMaxGrid];
+  BlurPassCache pass_cache;
   BlurCellWalsh cells[kMaxSide * kMaxSide];
   P contour[180];
   int avail[180];
@@ -79,6 +91,8 @@ struct XorShift64 {
 };
 
 inline double sampleClamped(const Image &im, double px, double py) {
+  if (!isfinite(px) || !isfinite(py))
+    return 128.0;
   px = clamp(px, 0.0, double(im.w - 1.001));
   py = clamp(py, 0.0, double(im.h - 1.001));
   double v = im(P{px, py});
@@ -86,6 +100,10 @@ inline double sampleClamped(const Image &im, double px, double py) {
 }
 
 inline double mean3x3(const Image &im, double px, double py) {
+  if (!isfinite(px) || !isfinite(py))
+    return 128.0;
+  px = clamp(px, 1.0, double(im.w - 2));
+  py = clamp(py, 1.0, double(im.h - 2));
   int cx = clamp(int(lround(px)), 1, im.w - 2);
   int cy = clamp(int(lround(py)), 1, im.h - 2);
   int sum = 0;
@@ -93,6 +111,24 @@ inline double mean3x3(const Image &im, double px, double py) {
     for (int dx = -1; dx <= 1; ++dx)
       sum += im.at(cx + dx, cy + dy);
   return double(sum) * (1.0 / 9.0);
+}
+
+inline void buildErasedSubMask(uint64_t mask, bool is_sheet, int sw, int sh,
+                               uint8_t *erased_sub) {
+  memset(erased_sub, 0, size_t(sw * sh));
+  if (is_sheet || !mask)
+    return;
+  for (uint64_t m = mask; m; m &= m - 1ULL) {
+    int bit = countr_zero(m);
+    int ecx = bit & 7, ecy = bit >> 3;
+    int x0 = max(0, kBlurMPad + 4 * ecx - kBlurR);
+    int x1 = min(sw - 1, kBlurMPad + 4 * ecx + 3 + kBlurR);
+    int y0 = max(0, kBlurMPad + 4 * ecy - kBlurR);
+    int y1 = min(sh - 1, kBlurMPad + 4 * ecy + 3 + kBlurR);
+    for (int sy = y0; sy <= y1; ++sy)
+      for (int sx = x0; sx <= x1; ++sx)
+        erased_sub[size_t(sy) * sw + sx] = 1u;
+  }
 }
 
 inline void addSparsePsfEq(Normal<kBlurParams> &eq,
@@ -124,6 +160,8 @@ inline int tapToParam(int dx, int dy) {
 // local box mean over [px - rad, px + rad] x [py - rad, py + rad] using 0.5 B/px.
 double sat4BoxMean(const uint64_t *sat4, int sx_stride, int nx, int ny,
                    double px, double py, double rad_px) {
+  if (!isfinite(px) || !isfinite(py) || !isfinite(rad_px))
+    return 128.0;
   double u0 = clamp((px - rad_px) * 0.25, 0.0, double(nx));
   double v0 = clamp((py - rad_px) * 0.25, 0.0, double(ny));
   double u1 = clamp((px + rad_px + 1.0) * 0.25, u0 + 0.25, double(nx));
@@ -294,8 +332,8 @@ void alignHomographyToBlurredTemplate(const Image &im, int side,
     sol[6] = clamp(sol[6], -0.02, 0.02);
     sol[7] = clamp(sol[7], -0.02, 0.02);
     H_cell = composeCellDelta(H_cell, sol);
-    alpha = clamp(alpha - sol[8], 20.0, 145.0);
-    beta = clamp(beta - sol[9], 45.0, 215.0);
+    alpha = clamp(alpha + sol[8], 20.0, 145.0);
+    beta = clamp(beta + sol[9], 45.0, 215.0);
     if (sol[0] * sol[0] + sol[1] * sol[1] + sol[2] * sol[2] + sol[3] * sol[3] +
             sol[4] * sol[4] + sol[5] * sol[5] <
         1e-7)
@@ -312,7 +350,8 @@ void refineSharpCornerSaddles(const Image &im, int side, BlurFixedScratch &sc,
     for (int vy = 1; vy < side; ++vy) {
       for (int vx = 1; vx < side; ++vx) {
         P pred = H_cell(vx, vy);
-        if (!(isfinite(pred.x) && isfinite(pred.y)))
+        if (!(isfinite(pred.x) && isfinite(pred.y) &&
+              abs(pred.x) < 1e7 && abs(pred.y) < 1e7))
           continue;
         int x0 = int(lround(pred.x)), y0 = int(lround(pred.y));
         if (x0 <= rad + 2 || x0 >= im.w - rad - 3 || y0 <= rad + 2 ||
@@ -357,13 +396,14 @@ void refineSharpCornerSaddles(const Image &im, int side, BlurFixedScratch &sc,
   }
 }
 
-bool insideKnownDetections(double cx, double cy,
+bool insideKnownDetections(const Image &im, double cx, double cy,
                            const caracal_detection_t *known, int known_count) {
+  const double qx = im.hflip ? (double(im.w - 1) - cx) : cx;
   for (int i = 0; i < known_count; ++i) {
     Quad qj;
     for (int k = 0; k < 4; ++k)
       qj[k] = {known[i].corners[2 * k], known[i].corners[2 * k + 1]};
-    P uv = fromQuad(qj, 1.0).inv()(cx, cy);
+    P uv = fromQuad(qj, 1.0).inv()(qx, cy);
     if (isfinite(uv.x) && isfinite(uv.y) && max(abs(uv.x), abs(uv.y)) <= 1.05)
       return true;
   }
@@ -714,7 +754,7 @@ bool extractBgCanceledCells(const Image &im, Layout l, double blur_theta,
               ? max({-mx, mx - (side * 4 - 1), -my, my - (side * 4 - 1)})
               : max({-(mx + border_sub), mx - (side * 4 + border_sub - 1),
                      -(my + border_sub), my - (side * 4 + border_sub - 1)});
-      if (out_d >= 7) {
+      if (out_d >= (is_sheet ? 7 : 2)) {
         white_sum += val;
         ++white_cnt;
       }
@@ -790,6 +830,7 @@ bool extractBgCanceledCells(const Image &im, Layout l, double blur_theta,
   };
 
   auto runLandweberCoarse = [&](int n_iters) {
+    constexpr int kTplW = 4 + 2 * kBlurR; // 14
     float body_tpl_norm2 = 0.0f;
     for (int oy = -kBlurR; oy < 4 + kBlurR; ++oy) {
       for (int ox = -kBlurR; ox < 4 + kBlurR; ++ox) {
@@ -809,41 +850,63 @@ bool extractBgCanceledCells(const Image &im, Layout l, double blur_theta,
       }
     }
     body_tpl_norm2 = max(1e-3f, body_tpl_norm2);
+    const float step_gain = 0.75f / body_tpl_norm2;
 
+    // 1. Precompute static corner/border residual R_0 = sub_obs - H_psf * corner_frame
+    //    and correlate g0_cell[cy, cx] = <R_0, body_tpl_{cx, cy}> ONCE!
+    //    Because kBlurMPad == 2 * kBlurR (10), every cell's 14x14 support lies
+    //    strictly inside [kBlurR, sw - kBlurR)^2 with zero boundary clipping!
+    for (int sy = kBlurR; sy < sh - kBlurR; ++sy)
+      for (int sx = kBlurR; sx < sw - kBlurR; ++sx)
+        sc.R_pip[size_t(sy) * sw + sx] =
+            sc.sub_obs[size_t(sy) * sw + sx] - convAt(sc.corner_frame, sx, sy);
+
+    for (int cy = 0; cy < side; ++cy) {
+      for (int cx = 0; cx < side; ++cx) {
+        const int bx0 = kBlurMPad + cx * 4, by0 = kBlurMPad + cy * 4;
+        float g0 = 0.0f;
+        for (int oy = -kBlurR; oy < 4 + kBlurR; ++oy)
+          for (int ox = -kBlurR; ox < 4 + kBlurR; ++ox)
+            g0 += sc.R_pip[size_t(by0 + oy) * sw + (bx0 + ox)] *
+                  sc.body_tpl[oy + kBlurR][ox + kBlurR];
+        sc.g0_cell[cy * side + cx] = g0;
+      }
+    }
+
+    // 2. Precompute shift-invariant 7x7 cell-domain Toeplitz Gram stencil G[dy+3][dx+3]
+    //    (49 floats: |4*dx| < 14 <=> |dx| <= 3).
+    float G_cell[7][7]{};
+    for (int dy = -3; dy <= 3; ++dy) {
+      const int u_lo = max(0, 4 * dy), u_hi = min(kTplW, kTplW + 4 * dy);
+      for (int dx = -3; dx <= 3; ++dx) {
+        const int v_lo = max(0, 4 * dx), v_hi = min(kTplW, kTplW + 4 * dx);
+        float s = 0.0f;
+        for (int u = u_lo; u < u_hi; ++u)
+          for (int v = v_lo; v < v_hi; ++v)
+            s += sc.body_tpl[u][v] * sc.body_tpl[u - 4 * dy][v - 4 * dx];
+        G_cell[dy + 3][dx + 3] = s;
+      }
+    }
+
+    // 3. Exact synchronous Jacobi Landweber iterations in cell domain (~45x fewer FMAs!)
     for (int it = 0; it < n_iters; ++it) {
-      memcpy(sc.full_bg, sc.corner_frame, size_t(sw * sh) * sizeof(float));
       for (int cy = 0; cy < side; ++cy) {
+        const int dy_lo = max(-3, -cy), dy_hi = min(3, side - 1 - cy);
         for (int cx = 0; cx < side; ++cx) {
-          int bx0 = kBlurMPad + cx * 4, by0 = kBlurMPad + cy * 4;
-          float bv = sc.b_cont[cy * side + cx];
-          for (int ly = 0; ly < 4; ++ly) {
-            for (int lx = 0; lx < 4; ++lx) {
-              float ws = slotWeight(lx, ly);
-              if (ws > 0.0f)
-                sc.full_bg[size_t(by0 + ly) * sw + (bx0 + lx)] = ws * bv;
-            }
+          const int dx_lo = max(-3, -cx), dx_hi = min(3, side - 1 - cx);
+          float g_dot = 0.0f;
+          for (int dy = dy_lo; dy <= dy_hi; ++dy) {
+            const float *g_row = G_cell[dy + 3] + 3;
+            const float *b_row = sc.b_cont + (cy + dy) * side + cx;
+            for (int dx = dx_lo; dx <= dx_hi; ++dx)
+              g_dot += g_row[dx] * b_row[dx];
           }
+          const float grad = sc.g0_cell[cy * side + cx] - g_dot;
+          sc.b_next[cy * side + cx] =
+              clamp(sc.b_cont[cy * side + cx] + step_gain * grad, -1.15f, 1.15f);
         }
       }
-      memset(sc.R_pip, 0, size_t(sw * sh) * sizeof(float));
-      for (int sy = kBlurR; sy < sh - kBlurR; ++sy)
-        for (int sx = kBlurR; sx < sw - kBlurR; ++sx)
-          sc.R_pip[size_t(sy) * sw + sx] =
-              sc.sub_obs[size_t(sy) * sw + sx] - convAt(sc.full_bg, sx, sy);
-
-      for (int cy = 0; cy < side; ++cy) {
-        for (int cx = 0; cx < side; ++cx) {
-          int bx0 = kBlurMPad + cx * 4, by0 = kBlurMPad + cy * 4;
-          float grad = 0.0f;
-          for (int oy = -kBlurR; oy < 4 + kBlurR; ++oy)
-            for (int ox = -kBlurR; ox < 4 + kBlurR; ++ox)
-              grad += sc.R_pip[size_t(by0 + oy) * sw + (bx0 + ox)] *
-                      sc.body_tpl[oy + kBlurR][ox + kBlurR];
-          float step = 0.75f * grad / body_tpl_norm2;
-          sc.b_cont[cy * side + cx] =
-              clamp(sc.b_cont[cy * side + cx] + step, -1.15f, 1.15f);
-        }
-      }
+      memcpy(sc.b_cont, sc.b_next, size_t(side * side) * sizeof(float));
     }
   };
 
@@ -867,10 +930,12 @@ bool extractBgCanceledCells(const Image &im, Layout l, double blur_theta,
       }
     }
 
+    buildErasedSubMask(l.mask, is_sheet, sw, sh, sc.erased_sub);
     sc.psf_eq = {};
     for (int sy = kBlurR + 1; sy < sh - kBlurR - 1; ++sy) {
       for (int sx = kBlurR + 1; sx < sw - kBlurR - 1; ++sx) {
-        if ((((sx >> 2) + (sy >> 2) + sx + sy) & 1) != 0)
+        if ((((sx >> 2) + (sy >> 2) + sx + sy) & 1) != 0 ||
+            sc.erased_sub[size_t(sy) * sw + sx])
           continue;
         int mx = sx - kBlurMPad, my = sy - kBlurMPad;
         bool in_board = (mx >= 0 && mx < side * 4 && my >= 0 && my < side * 4);
@@ -965,19 +1030,45 @@ bool extractBgCanceledCells(const Image &im, Layout l, double blur_theta,
   }
   const double reg_mu = max(1e-4, 0.14 * G_pip[0][0]);
   double G_inv[8][8]{};
-  for (int col = 0; col < 8; ++col) {
-    sc.hom_eq = {};
-    for (int r = 0; r < 8; ++r) {
-      for (int c = r; c < 8; ++c)
-        sc.hom_eq.a[r][c] = G_pip[r][c] + ((r == c) ? reg_mu : 0.0);
-      sc.hom_eq.a[r][8] = (r == col) ? 1.0 : 0.0;
+  {
+    double L[8][8]{};
+    bool chol_ok = true;
+    for (int r = 0; r < 8 && chol_ok; ++r) {
+      for (int c = 0; c <= r; ++c) {
+        double v = G_pip[r][c] + ((r == c) ? (reg_mu * (1.0 + 1e-12) + 1e-12) : 0.0);
+        for (int k = 0; k < c; ++k)
+          v -= L[r][k] * L[c][k];
+        if (r == c) {
+          if (!(v > 1e-13 && isfinite(v))) {
+            chol_ok = false;
+            break;
+          }
+          L[r][r] = sqrt(v);
+        } else {
+          L[r][c] = v / L[c][c];
+        }
+      }
     }
-    double sol[8]{};
-    if (sc.hom_eq.solve(sol, 1e-12)) {
-      for (int r = 0; r < 8; ++r)
-        G_inv[r][col] = sol[r];
+    if (chol_ok) {
+      for (int col = 0; col < 8; ++col) {
+        double y[8]{};
+        for (int r = 0; r < 8; ++r) {
+          double v = (r == col) ? 1.0 : 0.0;
+          for (int k = 0; k < r; ++k)
+            v -= L[r][k] * y[k];
+          y[r] = v / L[r][r];
+        }
+        for (int r = 7; r >= 0; --r) {
+          double v = y[r];
+          for (int k = r + 1; k < 8; ++k)
+            v -= L[k][r] * G_inv[k][col];
+          G_inv[r][col] = v / L[r][r];
+        }
+      }
     } else {
-      G_inv[col][col] = 1.0 / max(1e-3, G_pip[0][0]);
+      const double diag_inv = 1.0 / max(1e-3, G_pip[0][0]);
+      for (int col = 0; col < 8; ++col)
+        G_inv[col][col] = diag_inv;
     }
   }
 
@@ -1035,11 +1126,6 @@ bool extractBgCanceledCells(const Image &im, Layout l, double blur_theta,
         cw.hat[sneg][1] = h1;
         cw.hat[sneg][2] = h2;
         cw.hat[sneg][3] = h3;
-        const int v0 = abs(int(h0) + int(h1) + int(h2) + int(h3));
-        const int v1 = abs(int(h0) - int(h1) + int(h2) - int(h3));
-        const int v2 = abs(int(h0) + int(h1) - int(h2) - int(h3));
-        const int v3 = abs(int(h0) - int(h1) - int(h2) + int(h3));
-        cw.ub[sneg] = max({v0, v1, v2, v3});
       }
     }
   }
@@ -1057,6 +1143,7 @@ void superResolvePoseWithDecodedId(const Image &im, Layout l, int decoded_id,
   const int sw = side * 4 + 2 * kBlurMPad;
   const int sh = sw;
   const int border_sub = int(lround((l.edge - 0.5 * side) * 4.0));
+  buildErasedSubMask(l.mask, is_sheet, sw, sh, sc.erased_sub);
 
   for (int sy = 0; sy < sh; ++sy) {
     for (int sx = 0; sx < sw; ++sx) {
@@ -1075,7 +1162,7 @@ void superResolvePoseWithDecodedId(const Image &im, Layout l, int decoded_id,
       }
       bool use_pt = false;
       if (sy >= kBlurR + 1 && sy < sh - kBlurR - 1 && sx >= kBlurR + 1 &&
-          sx < sw - kBlurR - 1) {
+          sx < sw - kBlurR - 1 && !sc.erased_sub[size_t(sy) * sw + sx]) {
         use_pt = !is_sheet || (((mx & 1) == 0) && ((my & 1) == 0));
       }
       sc.fit_mask[size_t(sy) * sw + sx] = use_pt ? 1u : 0u;
@@ -1111,7 +1198,8 @@ void superResolvePoseWithDecodedId(const Image &im, Layout l, int decoded_id,
     sc.psf_eq = {};
     for (int sy = kBlurR + 1; sy < sh - kBlurR - 1; ++sy) {
       for (int sx = kBlurR + 1; sx < sw - kBlurR - 1; ++sx) {
-        if ((((sx >> 2) + (sy >> 2) + sx + sy) & 1) != 0)
+        if ((((sx >> 2) + (sy >> 2) + sx + sy) & 1) != 0 ||
+            sc.erased_sub[size_t(sy) * sw + sx])
           continue;
         memset(sc.psf_row, 0, sizeof(sc.psf_row));
         for (int dy = -kBlurR; dy <= kBlurR; ++dy)
@@ -1281,11 +1369,11 @@ bool decodeFarFromUnmixedBodies(const Image &im, Layout l, double blur_len,
     return false;
 
   H H_canon_cell = h_centered.shift(-4.0, -4.0);
-  if ((l.flags & CARACAL_FLAG_REFINE) && blur_len >= 4.0 && !hit_mir)
+  if ((l.flags & CARACAL_FLAG_REFINE) && blur_len >= 4.0)
     superResolvePoseWithDecodedId(im, l, id, raw_inv != 0, sc, H_canon_cell);
 
   out = {};
-  out.h = hit_mir ? h_centered : H_canon_cell.shift(4.0, 4.0);
+  out.h = H_canon_cell.shift(4.0, 4.0);
   out.id = id;
   out.bits = bits;
   out.margin = margin;
@@ -1411,7 +1499,9 @@ double estimateMotionBlurLength(Image im, double &theta_out) {
 }
 
 Hit detectMotionBlur(Image im, Layout l, uint8_t *arena, size_t arena_bytes,
-                     const caracal_detection_t *known, int known_count) {
+                     const caracal_detection_t *known, int known_count,
+                     bool reuse_pass_sat, double pre_blur_len,
+                     double pre_blur_theta) {
   if (!arena || im.w < 96 || im.h < 96 || !l.valid())
     return {};
 
@@ -1445,117 +1535,150 @@ Hit detectMotionBlur(Image im, Layout l, uint8_t *arena, size_t arena_bytes,
       reinterpret_cast<uint8_t *>(ptr + fixed_bytes + sat4_bytes + bfs_bytes);
   auto *vis = dark_grid + g_elems;
 
+  constexpr uint32_t kBlurPassMagic = 0x424C5552u;
+  auto &pc = sc->pass_cache;
+  const bool cache_hit =
+      reuse_pass_sat && pc.magic == kBlurPassMagic && pc.w == im.w &&
+      pc.h == im.h && pc.hflip == uint8_t(im.hflip) &&
+      pc.invert == uint8_t(im.invert);
+
   double blur_theta = 0.0;
-  double blur_len = estimateMotionBlurLength(im, blur_theta);
+  double blur_len = 0.0;
 
-  // 1. Build 4x4-tile Summed-Area Table (`sat4`, 0.5 B/px)
-  for (int x = 0; x <= nx; ++x)
-    sat4[x] = 0;
-  for (int ty = 0; ty < ny; ++ty) {
-    uint64_t row_sum = 0;
-    const uint64_t *prev_r = sat4 + size_t(ty) * sx_stride;
-    uint64_t *dst_r = sat4 + size_t(ty + 1) * sx_stride;
-    dst_r[0] = 0;
-    const int y0 = ty * 4;
-    for (int tx = 0; tx < nx; ++tx) {
-      const int x0 = tx * 4;
-      int tsum = 0;
-      for (int dy = 0; dy < 4; ++dy)
-        for (int dx = 0; dx < 4; ++dx)
-          tsum += im.at(x0 + dx, y0 + dy);
-      row_sum += uint64_t(tsum);
-      dst_r[tx + 1] = prev_r[tx + 1] + row_sum;
+  if (cache_hit) {
+    blur_len = pc.blur_len;
+    blur_theta = pc.blur_theta;
+  } else {
+    if (pre_blur_len >= 0.0) {
+      blur_len = pre_blur_len;
+      blur_theta = im.hflip ? (pi - pre_blur_theta) : pre_blur_theta;
+      if (blur_theta >= pi)
+        blur_theta -= pi;
+    } else {
+      blur_len = estimateMotionBlurLength(im, blur_theta);
     }
-  }
 
-  // 2. Segment up to top 4 enclosed dark marker footprints on 8-px coarse grid
-  memset(dark_grid, 0, g_elems);
-  memset(vis, 0, g_elems);
-  for (int gy = 2; gy < gh - 2; ++gy) {
-    for (int gx = 2; gx < gw - 2; ++gx) {
-      double m33 = sat4BoxMean(sat4, sx_stride, nx, ny, gx * 8 + 4.0,
-                               gy * 8 + 4.0, 16.0);
-      if (m33 < 172.0)
-        dark_grid[size_t(gy) * gw + gx] = 1;
+    // 1. Build 4x4-tile Summed-Area Table (`sat4`, 0.5 B/px) ONCE per (inv, mir) pass!
+    for (int x = 0; x <= nx; ++x)
+      sat4[x] = 0;
+    for (int ty = 0; ty < ny; ++ty) {
+      uint64_t row_sum = 0;
+      const uint64_t *prev_r = sat4 + size_t(ty) * sx_stride;
+      uint64_t *dst_r = sat4 + size_t(ty + 1) * sx_stride;
+      dst_r[0] = 0;
+      const int y0 = ty * 4;
+      for (int tx = 0; tx < nx; ++tx) {
+        const int x0 = tx * 4;
+        int tsum = 0;
+        for (int dy = 0; dy < 4; ++dy)
+          for (int dx = 0; dx < 4; ++dx)
+            tsum += im.at(x0 + dx, y0 + dy);
+        row_sum += uint64_t(tsum);
+        dst_r[tx + 1] = prev_r[tx + 1] + row_sum;
+      }
     }
+
+    // 2. Segment up to top kMaxBlurCands (32) enclosed dark marker footprints ONCE per pass!
+    memset(dark_grid, 0, g_elems);
+    memset(vis, 0, g_elems);
+    for (int gy = 2; gy < gh - 2; ++gy) {
+      for (int gx = 2; gx < gw - 2; ++gx) {
+        double m33 = sat4BoxMean(sat4, sx_stride, nx, ny, gx * 8 + 4.0,
+                                 gy * 8 + 4.0, 16.0);
+        if (m33 < 172.0)
+          dark_grid[size_t(gy) * gw + gx] = 1;
+      }
+    }
+
+    int n_all = 0;
+    for (int sy = 3; sy < gh - 3; ++sy) {
+      for (int sx = 3; sx < gw - 3; ++sx) {
+        int sidx = sy * gw + sx;
+        if (!dark_grid[sidx] || vis[sidx])
+          continue;
+        int q_len = 0;
+        bfs_q[q_len++] = sidx;
+        vis[sidx] = 1;
+        bool touches_edge = false;
+        double w_sum = 0.0, x_sum = 0.0, y_sum = 0.0, halo_sum = 0.0;
+        int halo_cnt = 0;
+
+        for (int qi = 0; qi < q_len; ++qi) {
+          int cur = bfs_q[qi];
+          int cx_g = cur % gw, cy_g = cur / gw;
+          if (cx_g <= 2 || cx_g >= gw - 3 || cy_g <= 2 || cy_g >= gh - 3)
+            touches_edge = true;
+          double px = cx_g * 8 + 4.0, py = cy_g * 8 + 4.0;
+          double mv = sat4BoxMean(sat4, sx_stride, nx, ny, px, py, 16.0);
+          double wt = max(1.0, 180.0 - mv);
+          w_sum += wt;
+          x_sum += wt * px;
+          y_sum += wt * py;
+
+          constexpr int dx4[4] = {1, -1, 0, 0}, dy4[4] = {0, 0, 1, -1};
+          for (int d = 0; d < 4; ++d) {
+            int nnx = cx_g + dx4[d], nny = cy_g + dy4[d];
+            if (nnx < 0 || nnx >= gw || nny < 0 || nny >= gh)
+              continue;
+            int nidx = nny * gw + nnx;
+            if (dark_grid[nidx]) {
+              if (!vis[nidx]) {
+                vis[nidx] = 1;
+                bfs_q[q_len++] = nidx;
+              }
+            } else {
+              int hx = clamp(cx_g + 3 * dx4[d], 1, gw - 2);
+              int hy = clamp(cy_g + 3 * dy4[d], 1, gh - 2);
+              halo_sum += sat4BoxMean(sat4, sx_stride, nx, ny, hx * 8 + 4.0,
+                                      hy * 8 + 4.0, 12.0);
+              ++halo_cnt;
+            }
+          }
+        }
+        if (touches_edge || q_len < 16 || halo_cnt < 10)
+          continue;
+        double halo_mean = halo_sum / halo_cnt;
+        if (halo_mean < 190.0)
+          continue;
+        double ccx = x_sum / w_sum, ccy = y_sum / w_sum;
+        double score = w_sum * (halo_mean - 170.0);
+        BlurCandidateComp cc{score, ccx, ccy};
+        if (n_all < kMaxBlurCands) {
+          pc.cands[n_all++] = cc;
+        } else {
+          int worst = 0;
+          for (int k = 1; k < kMaxBlurCands; ++k)
+            if (pc.cands[k].score < pc.cands[worst].score)
+              worst = k;
+          if (score > pc.cands[worst].score)
+            pc.cands[worst] = cc;
+        }
+      }
+    }
+    for (int i = 1; i < n_all; ++i)
+      for (int j = i; j > 0 && pc.cands[j].score > pc.cands[j - 1].score; --j)
+        swap(pc.cands[j], pc.cands[j - 1]);
+    pc.magic = kBlurPassMagic;
+    pc.w = im.w;
+    pc.h = im.h;
+    pc.hflip = uint8_t(im.hflip);
+    pc.invert = uint8_t(im.invert);
+    pc.n_cands = n_all;
+    pc.blur_len = blur_len;
+    pc.blur_theta = blur_theta;
   }
 
   BlurCandidateComp cands[4]{};
   int n_cands = 0;
-
-  for (int sy = 3; sy < gh - 3; ++sy) {
-    for (int sx = 3; sx < gw - 3; ++sx) {
-      int sidx = sy * gw + sx;
-      if (!dark_grid[sidx] || vis[sidx])
-        continue;
-      int q_len = 0;
-      bfs_q[q_len++] = sidx;
-      vis[sidx] = 1;
-      bool touches_edge = false;
-      double w_sum = 0.0, x_sum = 0.0, y_sum = 0.0, halo_sum = 0.0;
-      int halo_cnt = 0;
-
-      for (int qi = 0; qi < q_len; ++qi) {
-        int cur = bfs_q[qi];
-        int cx_g = cur % gw, cy_g = cur / gw;
-        if (cx_g <= 2 || cx_g >= gw - 3 || cy_g <= 2 || cy_g >= gh - 3)
-          touches_edge = true;
-        double px = cx_g * 8 + 4.0, py = cy_g * 8 + 4.0;
-        double mv = sat4BoxMean(sat4, sx_stride, nx, ny, px, py, 16.0);
-        double wt = max(1.0, 180.0 - mv);
-        w_sum += wt;
-        x_sum += wt * px;
-        y_sum += wt * py;
-
-        constexpr int dx4[4] = {1, -1, 0, 0}, dy4[4] = {0, 0, 1, -1};
-        for (int d = 0; d < 4; ++d) {
-          int nnx = cx_g + dx4[d], nny = cy_g + dy4[d];
-          if (nnx < 0 || nnx >= gw || nny < 0 || nny >= gh)
-            continue;
-          int nidx = nny * gw + nnx;
-          if (dark_grid[nidx]) {
-            if (!vis[nidx]) {
-              vis[nidx] = 1;
-              bfs_q[q_len++] = nidx;
-            }
-          } else {
-            int hx = clamp(cx_g + 3 * dx4[d], 1, gw - 2);
-            int hy = clamp(cy_g + 3 * dy4[d], 1, gh - 2);
-            halo_sum += sat4BoxMean(sat4, sx_stride, nx, ny, hx * 8 + 4.0,
-                                    hy * 8 + 4.0, 12.0);
-            ++halo_cnt;
-          }
-        }
-      }
-      if (touches_edge || q_len < 16 || halo_cnt < 10)
-        continue;
-      double halo_mean = halo_sum / halo_cnt;
-      if (halo_mean < 190.0)
-        continue;
-      double ccx = x_sum / w_sum, ccy = y_sum / w_sum;
-      if (known && known_count > 0 &&
-          insideKnownDetections(ccx, ccy, known, known_count))
-        continue;
-      double score = w_sum * (halo_mean - 170.0);
-      BlurCandidateComp cc{score, ccx, ccy};
-      if (n_cands < 4) {
-        cands[n_cands++] = cc;
-      } else {
-        int worst = 0;
-        for (int k = 1; k < 4; ++k)
-          if (cands[k].score < cands[worst].score)
-            worst = k;
-        if (score > cands[worst].score)
-          cands[worst] = cc;
-      }
-    }
+  for (int i = 0; i < pc.n_cands && n_cands < 4; ++i) {
+    if (known && known_count > 0 &&
+        insideKnownDetections(im, pc.cands[i].cx, pc.cands[i].cy, known,
+                              known_count))
+      continue;
+    cands[n_cands++] = pc.cands[i];
   }
   if (n_cands == 0)
     return {};
-
-  for (int i = 1; i < n_cands; ++i)
-    for (int j = i; j > 0 && cands[j].score > cands[j - 1].score; --j)
-      swap(cands[j], cands[j - 1]);
 
   const bool is_sheet = l.sheet;
   const int side = l.cells();
@@ -1773,7 +1896,8 @@ double estimateLocalQuadBlur(const Image &im, const H &h_centered, double edge_r
   Quad q = h_centered.corners(edge_r + 1.5);
   int x0 = im.w, y0 = im.h, x1 = 0, y1 = 0;
   for (int i = 0; i < 4; ++i) {
-    if (!isfinite(q[i].x) || !isfinite(q[i].y))
+    if (!isfinite(q[i].x) || !isfinite(q[i].y) ||
+        abs(q[i].x) > 1e7 || abs(q[i].y) > 1e7)
       return 0.0;
     x0 = min(x0, int(floor(q[i].x)));
     y0 = min(y0, int(floor(q[i].y)));
@@ -1883,8 +2007,7 @@ double estimateLocalQuadBlur(const Image &im, const H &h_centered, double edge_r
 }
 
 bool superResolveHitMotionBlur(Image im, Layout l, uint8_t *arena,
-                               size_t arena_bytes, double blur_len, Hit &hit) {
-  (void)blur_len;
+                               size_t arena_bytes, Hit &hit) {
   if (!arena || im.w < 96 || im.h < 96 || hit.id < 0)
     return false;
   const uintptr_t raw_addr = reinterpret_cast<uintptr_t>(arena);
@@ -1895,9 +2018,18 @@ bool superResolveHitMotionBlur(Image im, Layout l, uint8_t *arena,
     return false;
   auto *sc = reinterpret_cast<BlurFixedScratch *>(aligned_addr);
 
+  auto flipImgX = [](const H &h0, int w) -> H {
+    const double wm1 = double(w - 1);
+    return {wm1 * h0.g - h0.a, wm1 * h0.h - h0.b, wm1 - h0.c,
+            h0.d,              h0.e,              h0.f,
+            h0.g,              h0.h};
+  };
+
   const int side = l.cells();
   const double hc = 0.5 * side;
-  H pose_h = hit.mirrored ? hit.h.flipX() : hit.h;
+  // hit.h maps canonical unmirrored tag coords (u, v) directly to unflipped sensor pixels;
+  // flipImgX maps (u, v) into flipped image coordinates x_flip = (w - 1) - x_orig matching active_im.hflip!
+  H pose_h = hit.mirrored ? flipImgX(hit.h, im.w) : hit.h;
   Image active_im = im;
   if (hit.mirrored)
     active_im.hflip = !active_im.hflip;
@@ -1908,12 +2040,14 @@ bool superResolveHitMotionBlur(Image im, Layout l, uint8_t *arena,
     return false;
 
   H H_cell = pose_h.shift(-hc, -hc);
+  const H H_cell_init = H_cell;
 
   // Step 1: Pre-center H_cell against zero-phase-centered `K_dir * T_boundary`
   // so outer-contour threshold offset (+L/2) never creates a double-peaked symmetric PSF!
   const int sw = side * 4 + 2 * kBlurMPad;
   const int sh = sw;
   const int border_sub = int(lround((l.edge - hc) * 4.0));
+  buildErasedSubMask(l.mask, l.sheet, sw, sh, sc->erased_sub);
   buildSubpixelDirPsf(H_cell, side, loc_theta, loc_len, sc->K_dir);
   for (int sy = 0; sy < sh; ++sy) {
     for (int sx = 0; sx < sw; ++sx) {
@@ -1932,7 +2066,7 @@ bool superResolveHitMotionBlur(Image im, Layout l, uint8_t *arena,
       }
       sc->fit_mask[size_t(sy) * sw + sx] =
           (sy >= kBlurR + 1 && sy < sh - kBlurR - 1 && sx >= kBlurR + 1 &&
-           sx < sw - kBlurR - 1 &&
+           sx < sw - kBlurR - 1 && !sc->erased_sub[size_t(sy) * sw + sx] &&
            (((sx >> 2) + (sy >> 2) + sx + sy) & 1) == 0)
               ? 1u
               : 0u;
@@ -1950,14 +2084,62 @@ bool superResolveHitMotionBlur(Image im, Layout l, uint8_t *arena,
       sc->R_pip[size_t(sy) * sw + sx] = acc;
     }
   }
+
+  auto evalAffineResidual = [&](const H &hc_eval, const float *tpl) -> double {
+    double sI = 0.0, sB = 0.0, sII = 0.0, sBB = 0.0, sIB = 0.0;
+    int cnt = 0;
+    for (int sy = kBlurR + 1; sy < sh - kBlurR - 1; ++sy) {
+      for (int sx = kBlurR + 1; sx < sw - kBlurR - 1; ++sx) {
+        if (sc->erased_sub[size_t(sy) * sw + sx] ||
+            (((sx >> 2) + (sy >> 2) + sx + sy) & 1) != 0)
+          continue;
+        double u = (double(sx - kBlurMPad) + 0.5) * 0.25;
+        double v = (double(sy - kBlurMPad) + 0.5) * 0.25;
+        P ip = hc_eval(u, v);
+        if (!(isfinite(ip.x) && isfinite(ip.y) && ip.x >= 2.0 &&
+              ip.x < active_im.w - 3.0 && ip.y >= 2.0 &&
+              ip.y < active_im.h - 3.0))
+          continue;
+        double iv = sampleClamped(active_im, ip.x, ip.y);
+        double bv = double(tpl[size_t(sy) * sw + sx]);
+        sI += iv;
+        sB += bv;
+        sII += iv * iv;
+        sBB += bv * bv;
+        sIB += iv * bv;
+        ++cnt;
+      }
+    }
+    if (cnt < 40)
+      return 1e9;
+    const double inv_n = 1.0 / double(cnt);
+    const double varI = sII - sI * sI * inv_n;
+    const double varB = sBB - sB * sB * inv_n;
+    const double covIB = sIB - sI * sB * inv_n;
+    if (!(varI > 1.0 && varB > 1e-4 && covIB > 0.0))
+      return 1.0;
+    return max(0.0, 1.0 - (covIB * covIB) / (varI * varB));
+  };
+
+  memcpy(sc->sub_raw, sc->R_pip, size_t(sw * sh) * sizeof(float));
+  const double res_init = evalAffineResidual(H_cell_init, sc->sub_raw);
+
   alignHomographyToBlurredTemplate(active_im, side, sc->R_pip, sc->fit_mask, 4,
                                    8e-3, *sc, H_cell);
 
   // Step 2: Refine exact 2D motion+vibration Pilot-PSF & projective homography!
   superResolvePoseWithDecodedId(active_im, l, hit.id, hit.payload_inverted_only,
                                 *sc, H_cell);
+
+  const double res_final_dir = evalAffineResidual(H_cell, sc->sub_raw);
+  const double res_final_psf = evalAffineResidual(H_cell, sc->R_pip);
+  const double res_final = min(res_final_dir, res_final_psf);
+  if (!isfinite(res_final) || res_final >= 0.95 ||
+      (isfinite(res_init) && res_final > res_init * 1.03 + 0.01))
+    return false;
+
   H H_new = H_cell.shift(hc, hc);
-  hit.h = hit.mirrored ? H_new.flipX() : H_new;
+  hit.h = hit.mirrored ? flipImgX(H_new, im.w) : H_new;
   return true;
 }
 

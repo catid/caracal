@@ -125,7 +125,8 @@ def _check(status):
 
 
 def render(profile, marker_id, pixels=512, quiet=0.125):
-    if not (16 <= pixels <= 16384 and 0 <= profile <= 5 and 0 <= marker_id <= 4095):
+    max_id = 4095 if profile == ARRAY16 else 3663
+    if not (16 <= pixels <= 16384 and 0 <= profile <= 5 and 0 <= marker_id <= max_id):
         raise ValueError("invalid marker")
     options = RenderOptions()
     _render_init(C.byref(options))
@@ -162,10 +163,16 @@ class Detector:
                             points, len(points), C.byref(count)))
         return points[:count.value]
 
-    def detect(self, image, stride=None, capacity=1):
+    def detect(self, image, stride=None, capacity=None, max_detections=None):
         """Accept a contiguous byte buffer. Writable buffers are borrowed."""
         w, h = self._width, self._height
         stride = w if stride is None else stride
+        if capacity is not None and max_detections is not None and capacity != max_detections:
+            raise ValueError("conflicting capacity and max_detections")
+        if capacity is None:
+            capacity = max_detections if max_detections is not None else (
+                64 if (self.config.detect_flags & MULTIPLE) else 1
+            )
         view = memoryview(image).cast("B")
         if not (1 <= capacity <= 65536 and w <= stride < 2**31 and len(view) >= stride*(h-1)+w):
             raise ValueError("invalid capacity, stride or image length")
@@ -272,7 +279,8 @@ class Geometry:
         n = self._count(markers)
         data = (_Marker*n)()
         for i, (marker_id, profile, side, transform, points) in enumerate(markers):
-            if not (0 <= marker_id <= 4095 and 0 <= profile <= 5):
+            max_id = 4095 if profile == ARRAY16 else 3663
+            if not (0 <= profile <= 5 and 0 <= marker_id <= max_id):
                 raise ValueError("invalid marker")
             data[i] = _Marker(marker_id, profile, side, transform, _view(points))
         result = Pose()

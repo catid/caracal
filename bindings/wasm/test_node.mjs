@@ -259,6 +259,73 @@ for (const profile of [Profile.FAR, Profile.GRID]) {
   assert.equal(uv.v, 64);
   assert.equal(apiSimd.logoMask({profile: Profile.FAR, logo: Logo.CIRCLE, logo_width: 0.2}), 0x0000183c3c180000n);
 
+  // (b2) Round 3 WASM regressions: Flag.MOTION_BLUR (P1-16), allocAligned memory.grow
+  //      detachment safety (CARACAL-P2-08), and safe erasureMask validation (CARACAL-P2-09)
+  {
+    const freshApi = await createCaracal(simdBinary);
+    const sz = 256;
+    const sharpTile = freshApi.render(Profile.GRID, 195, sz, 0.16);
+    // Apply 9-tap horizontal motion blur so MOTION_BLUR flag is exercised!
+    const blurTile = new Uint8Array(sz * sz);
+    for (let y = 0; y < sz; ++y) {
+      for (let x = 0; x < sz; ++x) {
+        let s = 0;
+        for (let d = -4; d <= 4; ++d) {
+          const xx = Math.max(0, Math.min(sz - 1, x + d));
+          s += sharpTile[y * sz + xx];
+        }
+        blurTile[y * sz + x] = Math.round(s / 9);
+      }
+    }
+    const mbHits = freshApi.detect(blurTile, sz, sz, {
+      profile: Profile.GRID,
+      flags: Flag.POSE | Flag.REFINE | Flag.MOTION_BLUR,
+      camera: {fx: 500, fy: 500, cx: 127.5, cy: 127.5},
+    });
+    assert.equal(mbHits.length, 1);
+    assert.equal(mbHits[0].id, 195);
+
+    // CARACAL-P2-08: Pass allocAligned().view() directly into a detect() call whose
+    // large capacity forces WebAssembly.Memory.grow() (detaching the old view)!
+    const freshGrow = await createCaracal(simdBinary);
+    const aligned = freshGrow.allocAligned(sz * sz, 64);
+    const wasmView = aligned.view();
+    wasmView.set(sharpTile);
+    const growHits = freshGrow.detect(wasmView, sz, sz, {
+      profile: Profile.GRID,
+      capacity: 512,
+      points: true,
+      camera: {fx: 500, fy: 500, cx: 127.5, cy: 127.5},
+    });
+    assert.equal(growHits.length, 1);
+    assert.equal(growHits[0].id, 195);
+    aligned.free();
+
+    // CARACAL-P2-09: Unsafe JS number > 2^53-1 or negative/overflow BigInt erasureMask
+    assert.throws(
+      () => freshApi.detect(sharpTile, sz, sz, {erasureMask: Number.MAX_SAFE_INTEGER + 1}),
+      RangeError,
+    );
+    assert.throws(
+      () => freshApi.detect(sharpTile, sz, sz, {erasureMask: -1n}),
+      RangeError,
+    );
+    assert.throws(
+      () => freshApi.detect(sharpTile, sz, sz, {erasureMask: 1n << 64n}),
+      RangeError,
+    );
+    const farTile = freshApi.render(Profile.FAR, 195, sz, 0.16);
+    const emHits = freshApi.detect(farTile, sz, sz, {
+      profile: Profile.FAR,
+      erasureMask: 0x0000001818000000n,
+      camera: {fx: 500, fy: 500, cx: 127.5, cy: 127.5},
+    });
+    assert.equal(emHits.length, 1);
+    assert.equal(emHits[0].id, 195);
+    freshApi.destroy();
+    freshGrow.destroy();
+  }
+
   // (c) Post-destroy UAF protection on EVERY method and getter
   const postAlloc = apiSimd.allocAligned(256, 64);
   apiSimd.destroy();

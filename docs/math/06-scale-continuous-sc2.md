@@ -29,7 +29,7 @@ u_r[j] = 0.460 \times (0.60)^j, \qquad j \in \{0, 1, \dots, 15\},
 spanning outer radius $`u_r[0] = 0.460`$ (`1.84 m` radius on a `4.0 m` pad) down to $`u_r[15] = 2.16 \times 10^{-4}`$ (`0.86 mm` radius on a `4.0 m` pad). Each ring $`j`$ is rotated by the irrational golden angle $`\varphi_G = 2\pi / \Phi^2 \approx 137.507764^\circ`$ ($`\Phi = (1 + \sqrt{5})/2`$) so radial rays of adjacent scales never align or shadow one another:
 
 1. **Asymmetric `10`-Spot Acquisition & Pose Ring ($`r = u_r[j]`$, spot radius $`r_a = 0.046\, u_r[j]`$):** The `10` primary dark circular spots sit at golden-angle-offset azimuths $`\theta_{j, k} = j\varphi_G + 2\pi k / 10 + \delta_k`$ with non-uniform harmonic phase jitter $`\delta_k`$, breaking all $`C_{10}`$ rotational symmetry so a single ring uniquely determines in-plane yaw $`\psi \in (-\pi, \pi]`$ without reading the ID sub-ring first.
-2. **`24`-Slot Differential `12`-Bit ID Sub-Ring ($`r_{\mathrm{id}} = 0.78\, u_r[j]`$, spot radius $`r_b = 0.028\, u_r[j]`$):** Each bit $`b \in \{0, \dots, 11\}`$ of the whitened pad ID $`\tilde{w} = (\mathrm{id} \oplus \texttt{0xA53}) \mathbin{\&} \texttt{0xFFF}`$ occupies one of two differential angular slots $`2b`$ (bit `0`) or $`2b + 1`$ (bit `1`), yielding constant ink weight (`10 + 12 = 22` spots per ring regardless of `id`) and zero-threshold differential matched filtering:
+2. **`24`-Slot Differential `12`-Bit ID Sub-Ring ($`r_{\mathrm{id}} = 0.78\, u_r[j]`$, spot radius $`r_b = 0.028\, u_r[j]`$):** Each raw bit $`b \in \{0, \dots, 11\}`$ of $`\mathrm{id} \in \{0, \dots, 3{,}663\}`$ ($`(\mathrm{id} \gg b) \mathbin{\&} 1`$) occupies one of two differential angular slots $`2b`$ (bit `0`) or $`2b + 1`$ (bit `1`), yielding constant ink weight (`10 + 12 = 22` spots per ring regardless of `id`) and zero-threshold differential matched filtering:
 
 ```math
 \hat{b} = \mathbf{1}\!\left[\mathcal{M}(u_{j, 2b+1}, v_{j, 2b+1}) \gt \mathcal{M}(u_{j, 2b}, v_{j, 2b})\right].
@@ -58,7 +58,16 @@ Each active cell $`(i_x, i_y)`$ prints **only two small dark discs** (total area
 2. **Dual-Function `GF(8)` + `pad_id` Satellite Disc (`R_sat = 0.076 P`, mass ratio $`(0.076/0.111)^2 = 0.469`$):** Offset from its anchor along one of `8` quantized `45°` phase directions $`\theta_s = s \cdot (\pi / 4)`$ encoding symbol $`s = T(i_x, i_y) \in \mathrm{GF}(8) = \{0, \dots, 7\}`$:
 
 ```math
-(s_x, s_y) = (c_x, c_y) + r_{\mathrm{sat}}(i_x, i_y)\, u_P\, (\cos\theta_s,\; \sin\theta_s), \qquad r_{\mathrm{sat}}(i_x, i_y) = \begin{cases} 0.31, & \tilde{w}_{b(i_x, i_y)} = 0, \\ 0.43, & \tilde{w}_{b(i_x, i_y)} = 1. \end{cases}
+(s_x, s_y) = (c_x, c_y) + r_{\mathrm{sat}}(i_x, i_y)\, u_P\, (\cos\theta_s,\; \sin\theta_s), \qquad r_{\mathrm{sat}}(i_x, i_y) = \begin{cases} 0.31, & \tilde{w}_{b(i_x, i_y)} = 0, \\ 0.43, & \tilde{w}_{b(i_x, i_y)} = 1, \end{cases}
+```
+
+where $`\tilde{w} = (\mathrm{id} \oplus \texttt{0x053}) \mathbin{\&} \texttt{0xFFF}`$ whitens the low `8` micro-torus ID bits (so `id = 0` selects concentric slots $`\{0, 2, \dots, 22\}`$ and whitened micro-torus word `0x053`, while `id = 256` yields `0x153`):
+
+```text
+id =    0 (0x000) -> concentric raw = 0x000, micro-torus whitened = 0x053
+id =  195 (0x0C3) -> concentric raw = 0x0C3, micro-torus whitened = 0x090
+id =  256 (0x100) -> concentric raw = 0x100, micro-torus whitened = 0x153
+id = 3663 (0xE4F) -> concentric raw = 0xE4F, micro-torus whitened = 0xE1C
 ```
 
 ### Rotation-Unique `d_sym >= 2` Joint Torus Codebook & `1`-Erasure Healing
@@ -70,7 +79,7 @@ Under a clockwise `90°` camera roll ($`r_k \in \{0, 1, 2, 3\}`$), both the `3 �
 
 While an algebraic linear De Bruijn torus over $`\mathrm{GF}(8)`$ (Theorem `15`, `debruijn_gf8_3x3_dihedral_unique_torus_injectivity`, proving closed-form `O(1)` left-inversion across `512 × 512 × 4 = 1,048,576` oriented windows) achieves exact uniqueness ($`d_{\mathrm{sym}} \ge 1`$), two distinct windows at Hamming distance $`d_{\mathrm{sym}} = 1`$ collide whenever a single satellite suffers a `±45°` phase error under defocus or mud occlusion.
 
-By Theorem `17` (`sc2_multi_window_consensus_and_sphere_packing_bound`), the ambient space $`[\mathrm{GF}(8)]^9`$ contains $`8^9 = 134{,}217{,}728`$ words. Packing `273,440` oriented `3 × 3` windows (`4 × (62^2 + 254^2)` non-border windows across Tier M and Tier F combined) with disjoint radius-1 Hamming balls of volume $`1 + 9 \times 7 = 64`$ consumes only $`273{,}440 \times 64 = 17{,}500{,}160 \le 8^9`$ (`13.04%` of $`[\mathrm{GF}(8)]^9`$), whereas radius-2 balls ($`V_2 = 1{,}828`$) exceed $`8^9`$ (`479,199,232 > 134,217,728`, proving $`d_{\mathrm{sym}} \ge 5`$ impossible at $`N = 256`$). `CARACAL_SC2`'s precomputed `3`-bit packed tables (`kSc2TierMPacked[1536]` + `kSc2TierFPacked[24576]`, `~26 KiB` `.rodata`, `0 B` hash tables via on-stack `1024`-slot inverted window hashing) are exhaustively verified across **all `273,440` jointly oriented `3 × 3` windows** to satisfy:
+By Theorem `17` (`sc2_multi_window_consensus_and_sphere_packing_bound`), the ambient space $`[\mathrm{GF}(8)]^9`$ contains $`8^9 = 134{,}217{,}728`$ words. Packing `273,440` oriented `3 × 3` windows (`4 × (62^2 + 254^2)` non-border windows across Tier M and Tier F combined) with disjoint radius-1 Hamming balls of volume $`1 + 9 \times 7 = 64`$ consumes only $`273{,}440 \times 64 = 17{,}500{,}160 \le 8^9`$ (`13.04%` of $`[\mathrm{GF}(8)]^9`$), whereas radius-2 balls ($`V_2 = 1{,}828`$) exceed $`8^9`$ (`479,199,232 > 134,217,728`, proving $`d_{\mathrm{sym}} \ge 5`$ impossible at $`N = 256`$). `CARACAL_SC2`'s precomputed `3`-bit packed tables (`kSc2TierMPacked[1536]` + `kSc2TierFPacked[24576]`, `~26 KiB` `.rodata`, `0 B` hash tables via arena-resident `2048`-slot inverted window hashing) are exhaustively verified across **all `273,440` jointly oriented `3 × 3` windows** to satisfy:
 
 ```math
 d_{\mathrm{H}}\!\bigl(\mathcal{R}_{r_1} W_{t_1}(x_1, y_1),\; \mathcal{R}_{r_2} W_{t_2}(x_2, y_2)\bigr) \ge 2 \qquad \forall\, (t_1, x_1, y_1, r_1) \ne (t_2, x_2, y_2, r_2).

@@ -81,14 +81,12 @@ inline int sc2_id_bit_index(int ix, int iy) noexcept {
 }
 
 inline void tier_cell_geom(int tier, int ix, int iy, int id, double &cx,
-                           double &cy, double &sx, double &sy,
-                           uint8_t &sym_out) noexcept {
+                           double &cy, double &sx, double &sy) noexcept {
   const int n = (tier == 0) ? 64 : 256;
   const double uP = (tier == 0) ? kTierMPitchU : kTierFPitchU;
   cx = (double(ix) - (n - 1) * 0.5) * uP;
   cy = (double(iy) - (n - 1) * 0.5) * uP;
   const uint8_t sym = unpack_tier_sym(tier, ix, iy);
-  sym_out = sym;
   const int id_w = (id ^ kIdWhitenMask) & 0xFFFu;
   const int b_id = sc2_id_bit_index(ix, iy);
   const double r_sat = (((id_w >> b_id) & 1) ? kSatDist1 : kSatDist0) * uP;
@@ -96,96 +94,54 @@ inline void tier_cell_geom(int tier, int ix, int iy, int id, double &cx,
   sy = cy + r_sat * kSin8[sym];
 }
 
-bool tier_cell_active(int tier, int ix, int iy, int id) noexcept {
+inline bool tier_cell_active(int tier, int ix, int iy) noexcept {
+  if (tier == 0) {
+    if (unsigned(ix) >= 64u || unsigned(iy) >= 64u)
+      return false;
+    return ((kSc2TierMActive[iy] >> ix) & 1ULL) != 0ULL;
+  }
+  if (unsigned(ix) >= 256u || unsigned(iy) >= 256u)
+    return false;
+  return ((kSc2TierFActive[(iy << 2) | (ix >> 6)] >> (ix & 63)) & 1ULL) != 0ULL;
+}
+
+inline bool sample_tier_ink(int tier, int id, double u, double v) noexcept {
   const int n = (tier == 0) ? 64 : 256;
-  if (unsigned(ix) >= unsigned(n) || unsigned(iy) >= unsigned(n))
-    return false;
+  const double half = 0.5 * double(n);
   const double uP = (tier == 0) ? kTierMPitchU : kTierFPitchU;
-  const double cx = (double(ix) - (n - 1) * 0.5) * uP;
-  const double cy = (double(iy) - (n - 1) * 0.5) * uP;
-  const uint8_t sym = unpack_tier_sym(tier, ix, iy);
-  // Test actual anchor center (cx, cy) and both possible dual-radius satellite centers (s0, s1) along sym!
-  const double s0x = cx + kSatDist0 * uP * kCos8[sym], s0y = cy + kSatDist0 * uP * kSin8[sym];
-  const double s1x = cx + kSatDist1 * uP * kCos8[sym], s1y = cy + kSatDist1 * uP * kSin8[sym];
-  const double r_anc = kAncRadScale * uP;
-  const double r_sat = kSatRadScale * uP;
-  const double rc = std::hypot(cx, cy);
-  // Pristine central bullseye for inner concentric constellations (j=6..15 for Tier M, j=9..15 for Tier F):
-  if (rc < ((tier == 0) ? 0.0295 : 0.0085))
+  // Outer satellite disc extends to (0.430 + 0.076) * P = 0.506 * P (0.006 * P overhang across cell edge).
+  if (std::abs(u) >= (half + 0.01) * uP || std::abs(v) >= (half + 0.01) * uP)
     return false;
-
-  for (int j = 0; j < ((tier == 0) ? 6 : 8); ++j) {
-    const double ur = kSc2RingUR[j];
-    const double ra_spot = kPrimaryDiscScale * ur;
-    const double margin_shell = 1.50 * ra_spot + 0.55 * uP;
-    if (rc < 0.78 * ur - margin_shell || rc > ur + margin_shell)
+  const double fx = u / uP + half;
+  const double fy = v / uP + half;
+  const double flx = std::floor(fx), fly = std::floor(fy);
+  const int ix0 = int(flx), iy0 = int(fly);
+  const double tx = fx - flx, ty = fy - fly;
+  const int dx_lo = (tx < 0.01) ? -1 : 0;
+  const int dx_hi = (tx > 0.99) ? 1 : 0;
+  const int dy_lo = (ty < 0.01) ? -1 : 0;
+  const int dy_hi = (ty > 0.99) ? 1 : 0;
+  const double ra2 = (kAncRadScale * uP) * (kAncRadScale * uP);
+  const double rs2 = (kSatRadScale * uP) * (kSatRadScale * uP);
+  for (int dy = dy_lo; dy <= dy_hi; ++dy) {
+    const int iy = iy0 + dy;
+    if (unsigned(iy) >= unsigned(n))
       continue;
-    const double ga_anc = 1.38 * ra_spot + 1.10 * r_anc;
-    const double ga_sat = 1.38 * ra_spot + 1.10 * r_sat;
-    const double ga_anc2 = ga_anc * ga_anc, ga_sat2 = ga_sat * ga_sat;
-    for (int k = 0; k < 10; ++k) {
-      const double px = kSc2PrimaryU[j][k][0], py = kSc2PrimaryU[j][k][1];
-      if ((cx - px) * (cx - px) + (cy - py) * (cy - py) < ga_anc2)
-        return false;
-      if ((s0x - px) * (s0x - px) + (s0y - py) * (s0y - py) < ga_sat2)
-        return false;
-      if ((s1x - px) * (s1x - px) + (s1y - py) * (s1y - py) < ga_sat2)
-        return false;
-    }
-    const double rb_spot = kIdDiscScale * ur;
-    const double gb_anc = 1.22 * rb_spot + 1.08 * r_anc;
-    const double gb_sat = 1.22 * rb_spot + 1.08 * r_sat;
-    const double gb_anc2 = gb_anc * gb_anc, gb_sat2 = gb_sat * gb_sat;
-    for (int s_idx = 0; s_idx < 24; ++s_idx) {
-      const double px = kSc2IdSlotU[j][s_idx][0], py = kSc2IdSlotU[j][s_idx][1];
-      if ((cx - px) * (cx - px) + (cy - py) * (cy - py) < gb_anc2)
-        return false;
-      if ((s0x - px) * (s0x - px) + (s0y - py) * (s0y - py) < gb_sat2)
-        return false;
-      if ((s1x - px) * (s1x - px) + (s1y - py) * (s1y - py) < gb_sat2)
-        return false;
+    for (int dx = dx_lo; dx <= dx_hi; ++dx) {
+      const int ix = ix0 + dx;
+      if (unsigned(ix) >= unsigned(n) || !tier_cell_active(tier, ix, iy))
+        continue;
+      double cx, cy, sx, sy;
+      tier_cell_geom(tier, ix, iy, id, cx, cy, sx, sy);
+      const double dax = u - cx, day = v - cy;
+      if (dax * dax + day * day <= ra2)
+        return true;
+      const double dsx = u - sx, dsy = v - sy;
+      if (dsx * dsx + dsy * dsy <= rs2)
+        return true;
     }
   }
-
-  if (tier == 1) {
-    // Check enclosing and immediate neighbor Tier M cells so no Tier F dot ever touches a Tier M dot!
-    const int ixm0 = int(std::floor(cx / kTierMPitchU + 32.0));
-    const int iym0 = int(std::floor(cy / kTierMPitchU + 32.0));
-    const double rm_anc = kAncRadScale * kTierMPitchU;
-    const double rm_sat = kSatRadScale * kTierMPitchU;
-    const double clear_aa = rm_anc + r_anc + 0.14 * kTierFPitchU;
-    const double clear_as = rm_anc + r_sat + 0.14 * kTierFPitchU;
-    const double clear_sa = rm_sat + r_anc + 0.14 * kTierFPitchU;
-    const double clear_ss = rm_sat + r_sat + 0.14 * kTierFPitchU;
-    for (int dy = -1; dy <= 1; ++dy) {
-      for (int dx = -1; dx <= 1; ++dx) {
-        const int ixm = ixm0 + dx, iym = iym0 + dy;
-        if (unsigned(ixm) >= 64u || unsigned(iym) >= 64u ||
-            !tier_cell_active(0, ixm, iym, id))
-          continue;
-        const double cxm = (double(ixm) - 31.5) * kTierMPitchU;
-        const double cym = (double(iym) - 31.5) * kTierMPitchU;
-        if ((cx - cxm) * (cx - cxm) + (cy - cym) * (cy - cym) <= clear_aa * clear_aa)
-          return false;
-        if ((s0x - cxm) * (s0x - cxm) + (s0y - cym) * (s0y - cym) <= clear_as * clear_as)
-          return false;
-        if ((s1x - cxm) * (s1x - cxm) + (s1y - cym) * (s1y - cym) <= clear_as * clear_as)
-          return false;
-        const uint8_t sm = unpack_tier_sym(0, ixm, iym);
-        for (double dist_m : {kSatDist0, kSatDist1}) {
-          const double sxm = cxm + dist_m * kTierMPitchU * kCos8[sm];
-          const double sym_y = cym + dist_m * kTierMPitchU * kSin8[sm];
-          if ((cx - sxm) * (cx - sxm) + (cy - sym_y) * (cy - sym_y) <= clear_sa * clear_sa)
-            return false;
-          if ((s0x - sxm) * (s0x - sxm) + (s0y - sym_y) * (s0y - sym_y) <= clear_ss * clear_ss)
-            return false;
-          if ((s1x - sxm) * (s1x - sxm) + (s1y - sym_y) * (s1y - sym_y) <= clear_ss * clear_ss)
-            return false;
-        }
-      }
-    }
-  }
-  return true;
+  return false;
 }
 
 // Returns: 0 = dark ink, 1 = pure white, 2 = unresolved micro-tier region (~5.4% dark blend)
@@ -221,55 +177,23 @@ int sc2_sample_lod(int id, double u, double v, double min_ring_ur,
     }
   }
 
-  // 2. Tier M (64x64 @ uP = 0.0080)
   bool in_unresolved = false;
-  if (std::abs(u) < 32.0 * kTierMPitchU &&
-      std::abs(v) < 32.0 * kTierMPitchU) {
-    if (resolve_m) {
-      const int ix = int(std::floor(u / kTierMPitchU + 32.0));
-      const int iy = int(std::floor(v / kTierMPitchU + 32.0));
-      if (unsigned(ix) < 64u && unsigned(iy) < 64u &&
-          tier_cell_active(0, ix, iy, id)) {
-        double cx, cy, sx, sy;
-        uint8_t sym;
-        tier_cell_geom(0, ix, iy, id, cx, cy, sx, sy, sym);
-        const double ra = kAncRadScale * kTierMPitchU;
-        const double rs = kSatRadScale * kTierMPitchU;
-        const double dax = u - cx, day = v - cy;
-        if (dax * dax + day * day <= ra * ra)
-          return 0;
-        const double dsx = u - sx, dsy = v - sy;
-        if (dsx * dsx + dsy * dsy <= rs * rs)
-          return 0;
-      }
-    } else {
-      in_unresolved = true;
-    }
+  // 2. Tier M (64x64 @ uP = 0.0050)
+  if (resolve_m) {
+    if (sample_tier_ink(0, id, u, v))
+      return 0;
+  } else if (std::abs(u) < 32.0 * kTierMPitchU &&
+             std::abs(v) < 32.0 * kTierMPitchU) {
+    in_unresolved = true;
   }
 
-  // 3. Tier F (256x256 @ uP = 0.000875)
-  if (std::abs(u) < 128.0 * kTierFPitchU &&
-      std::abs(v) < 128.0 * kTierFPitchU) {
-    if (resolve_f) {
-      const int ix = int(std::floor(u / kTierFPitchU + 128.0));
-      const int iy = int(std::floor(v / kTierFPitchU + 128.0));
-      if (unsigned(ix) < 256u && unsigned(iy) < 256u &&
-          tier_cell_active(1, ix, iy, id)) {
-        double cx, cy, sx, sy;
-        uint8_t sym;
-        tier_cell_geom(1, ix, iy, id, cx, cy, sx, sy, sym);
-        const double ra = kAncRadScale * kTierFPitchU;
-        const double rs = kSatRadScale * kTierFPitchU;
-        const double dax = u - cx, day = v - cy;
-        if (dax * dax + day * day <= ra * ra)
-          return 0;
-        const double dsx = u - sx, dsy = v - sy;
-        if (dsx * dsx + dsy * dsy <= rs * rs)
-          return 0;
-      }
-    } else {
-      in_unresolved = true;
-    }
+  // 3. Tier F (256x256 @ uP = 0.00065)
+  if (resolve_f) {
+    if (sample_tier_ink(1, id, u, v))
+      return 0;
+  } else if (std::abs(u) < 128.0 * kTierFPitchU &&
+             std::abs(v) < 128.0 * kTierFPitchU) {
+    in_unresolved = true;
   }
   return in_unresolved ? 2 : 1;
 }
@@ -480,7 +404,7 @@ inline Mat3 project_so3(Mat3 R) noexcept {
     const int pairs[3][2] = {{0, 1}, {1, 2}, {2, 0}};
     for (int p = 0; p < 3; ++p) {
       const int a = pairs[p][0], b = pairs[p][1];
-      const double num = M[a][b] - M[b][a];
+      const double num = M[b][a] - M[a][b];
       const double den = M[a][a] + M[b][b];
       if (std::abs(num) < 1e-14 && den >= 0.0)
         continue;
@@ -906,6 +830,7 @@ int extract_blobs_rle(const uint8_t *gray, int w, int h, int stride,
     const uint8_t *grow = gray + ptrdiff_t(y) * stride;
     const uint16_t *brow = bg_q8 + size_t(y) * w;
     int n_cur = 0;
+    bool row_hit_max_runs = false;
     int x = roi_x0;
     while (x <= roi_x1) {
       const int px_q8 = int(grow[x]) << 8;
@@ -914,7 +839,11 @@ int extract_blobs_rle(const uint8_t *gray, int w, int h, int stride,
         ++x;
         continue;
       }
-      if (n_runs >= kMaxRuns || n_cur >= kMaxRowRuns)
+      if (n_runs >= kMaxRuns) {
+        row_hit_max_runs = true;
+        break;
+      }
+      if (n_cur >= kMaxRowRuns)
         break;
       const int x0 = x;
       int32_t area = 0;
@@ -947,6 +876,11 @@ int extract_blobs_rle(const uint8_t *gray, int w, int h, int stride,
       runs[rid] = {rid, int16_t(x0), int16_t(x1), area, touches,
                    sw,  sx,          sy,          sx2,  sy2,     sxy};
       cur_row[n_cur++] = rid;
+    }
+
+    if (row_hit_max_runs) {
+      n_runs -= n_cur;
+      break;
     }
 
     if (prev_y == y - 1 && n_prev > 0 && n_cur > 0) {
@@ -1669,7 +1603,7 @@ struct Sc2DeBruijnWork {
   static constexpr int kMaxBand = 1536;
   static constexpr int kMaxAnc = 384;
   static constexpr int kMaxSteps = 1536;
-  static constexpr int kHashSlots = 1024;
+  static constexpr int kHashSlots = 2048;
   static constexpr int kMaxVotes = 512;
 
   Sc2Blob sub[kMaxBand];
@@ -1713,6 +1647,100 @@ bool decode_torus_id_matched(const CamIntr &cam, double side_m, int tier,
                              int stride, const uint16_t *bg_q8, bool invert,
                              const double *blob_id_ev, const int *blob_id_cnt,
                              int &out_id) noexcept;
+
+// Clip image rectangle [0, w-1] x [0, h-1] against positive foreground marker-plane depth
+// (qz >= 1e-4, bounded by z_cap = 4 * (||t|| + side_m)) before taking projective AABB!
+inline bool compute_visible_torus_aabb(const CamIntr &cam, const Sc2Pose &pose,
+                                       const Vec3 &r0, const Vec3 &r1,
+                                       const Vec3 &nrm, double side_m, int Nc,
+                                       double uP, int pad_cells, int &ix_lo,
+                                       int &ix_hi, int &iy_lo,
+                                       int &iy_hi) noexcept {
+  ix_lo = Nc;
+  ix_hi = -1;
+  iy_lo = Nc;
+  iy_hi = -1;
+  const double d_plane = nrm.dot(pose.t);
+  const double abs_d = std::abs(d_plane);
+  if (!(abs_d > 1e-7 && std::isfinite(abs_d)))
+    return false;
+  const double sgn = (d_plane >= 0.0) ? 1.0 : -1.0;
+  const double t_norm = pose.t.norm();
+  const double z_cap = std::max(1e-2, 4.0 * (t_norm + side_m));
+  const double den_min = std::max(1e-6, abs_d / z_cap);
+
+  struct PolyPt {
+    double px, py, sden;
+  };
+  auto eval_pt = [&](double px, double py) -> PolyPt {
+    const Vec3 ray{(px - cam.cx) / cam.fx, (py - cam.cy) / cam.fy, 1.0};
+    return {px, py, sgn * nrm.dot(ray)};
+  };
+  PolyPt poly[4] = {
+      eval_pt(0.0, 0.0),
+      eval_pt(double(cam.w - 1), 0.0),
+      eval_pt(double(cam.w - 1), double(cam.h - 1)),
+      eval_pt(0.0, double(cam.h - 1)),
+  };
+  PolyPt clipped[8]{};
+  int n_clip = 0;
+  for (int i = 0; i < 4; ++i) {
+    const PolyPt &a = poly[i];
+    const PolyPt &b = poly[(i + 1) & 3];
+    const bool in_a = (a.sden >= den_min);
+    const bool in_b = (b.sden >= den_min);
+    if (in_a)
+      clipped[n_clip++] = a;
+    if (in_a != in_b) {
+      const double denom = a.sden - b.sden;
+      if (std::abs(denom) > 1e-15) {
+        const double t = clampd((a.sden - den_min) / denom, 0.0, 1.0);
+        const double mx = a.px + t * (b.px - a.px);
+        const double my = a.py + t * (b.py - a.py);
+        clipped[n_clip++] = {mx, my, den_min};
+      }
+    }
+  }
+  if (n_clip == 0)
+    return false;
+
+  const double lo_clamp = -double(pad_cells + 4);
+  const double hi_clamp = double(Nc + pad_cells + 4);
+  for (int i = 0; i < n_clip; ++i) {
+    const Vec3 ray{(clipped[i].px - cam.cx) / cam.fx,
+                   (clipped[i].py - cam.cy) / cam.fy, 1.0};
+    const double den = nrm.dot(ray);
+    if (sgn * den < den_min * 0.5)
+      continue;
+    const double lam = d_plane / den;
+    if (!(lam >= 1e-4 && std::isfinite(lam)))
+      continue;
+    const Vec3 p_cam = ray * lam - pose.t;
+    const double fx = (r0.dot(p_cam) / side_m) / uP + Nc * 0.5;
+    const double fy = (r1.dot(p_cam) / side_m) / uP + Nc * 0.5;
+    if (!std::isfinite(fx) || !std::isfinite(fy))
+      continue;
+    const int ix = int(std::floor(clampd(fx, lo_clamp, hi_clamp)));
+    const int iy = int(std::floor(clampd(fy, lo_clamp, hi_clamp)));
+    if (ix - pad_cells < ix_lo)
+      ix_lo = ix - pad_cells;
+    if (ix + pad_cells > ix_hi)
+      ix_hi = ix + pad_cells;
+    if (iy - pad_cells < iy_lo)
+      iy_lo = iy - pad_cells;
+    if (iy + pad_cells > iy_hi)
+      iy_hi = iy + pad_cells;
+  }
+  if (ix_lo < 0)
+    ix_lo = 0;
+  if (iy_lo < 0)
+    iy_lo = 0;
+  if (ix_hi >= Nc)
+    ix_hi = Nc - 1;
+  if (iy_hi >= Nc)
+    iy_hi = Nc - 1;
+  return ix_lo <= ix_hi && iy_lo <= iy_hi;
+}
 
 bool track_debruijn_from_pose(const CamIntr &cam, double side_m,
                               const uint8_t *gray, int stride,
@@ -1761,43 +1789,9 @@ bool track_debruijn_from_pose(const CamIntr &cam, double side_m,
   if (n_sub < 6)
     return false;
 
-  // Find bounding box of visible board cells by back-projecting 4 image corners onto z_obj = 0
-  int ix_lo = Nc, ix_hi = -1, iy_lo = Nc, iy_hi = -1;
-  const double corners_px[4][2] = {{0.0, 0.0},
-                                   {double(cam.w - 1), 0.0},
-                                   {double(cam.w - 1), double(cam.h - 1)},
-                                   {0.0, double(cam.h - 1)}};
-  for (int c = 0; c < 4; ++c) {
-    const Vec3 ray{(corners_px[c][0] - cam.cx) / cam.fx,
-                   (corners_px[c][1] - cam.cy) / cam.fy, 1.0};
-    const double den = nrm.dot(ray);
-    if (den <= 1e-6)
-      continue;
-    const double lam = nrm.dot(pose.t) / den;
-    if (lam <= 0.0)
-      continue;
-    const Vec3 p_cam = ray * lam - pose.t;
-    const double wx = r0.dot(p_cam), wy = r1.dot(p_cam);
-    const int ix = int(std::floor((wx / side_m) / uP + Nc * 0.5));
-    const int iy = int(std::floor((wy / side_m) / uP + Nc * 0.5));
-    if (ix - 3 < ix_lo)
-      ix_lo = ix - 3;
-    if (ix + 3 > ix_hi)
-      ix_hi = ix + 3;
-    if (iy - 3 < iy_lo)
-      iy_lo = iy - 3;
-    if (iy + 3 > iy_hi)
-      iy_hi = iy + 3;
-  }
-  if (ix_lo < 0)
-    ix_lo = 0;
-  if (iy_lo < 0)
-    iy_lo = 0;
-  if (ix_hi >= Nc)
-    ix_hi = Nc - 1;
-  if (iy_hi >= Nc)
-    iy_hi = Nc - 1;
-  if (ix_lo > ix_hi || iy_lo > iy_hi)
+  int ix_lo = 0, ix_hi = -1, iy_lo = 0, iy_hi = -1;
+  if (!compute_visible_torus_aabb(cam, pose, r0, r1, nrm, side_m, Nc, uP, 3,
+                                  ix_lo, ix_hi, iy_lo, iy_hi))
     return false;
 
   // Match prior-projected anchors & verify true GF(8) satellite angle + dual-radius ID bits!
@@ -1811,7 +1805,7 @@ bool track_debruijn_from_pose(const CamIntr &cam, double side_m,
   for (int iy = iy_lo; iy <= iy_hi && n_matched < Sc2DeBruijnWork::kMaxAnc; ++iy) {
     for (int ix = ix_lo; ix <= ix_hi && n_matched < Sc2DeBruijnWork::kMaxAnc; ++ix) {
       // Check concentric halo (independent of pad_id; for Tier F skip potential Tier M center overlap too)
-      if (!tier_cell_active(tier, ix, iy, -1))
+      if (!tier_cell_active(tier, ix, iy))
         continue;
       const double wx = (double(ix) - (Nc - 1) * 0.5) * pitch;
       const double wy = (double(iy) - (Nc - 1) * 0.5) * pitch;
@@ -1954,7 +1948,7 @@ bool decode_torus_id_matched(const CamIntr &cam, double side_m, int tier,
                              const double *blob_id_ev, const int *blob_id_cnt,
                              int &out_id) noexcept {
   const Vec3 r0 = pose.R.col(0), r1 = pose.R.col(1), nrm = r0.cross(r1);
-  if (std::abs(nrm.z) < 0.08)
+  if (std::abs(nrm.z) < 0.03)
     return false;
   const double f_mean = 0.5 * (cam.fx + cam.fy);
   double ev[12]{};
@@ -1972,39 +1966,15 @@ bool decode_torus_id_matched(const CamIntr &cam, double side_m, int tier,
     const double uP = (t_scan == 0) ? kTierMPitchU : kTierFPitchU;
     const double pitch = uP * side_m;
 
-    int ix_lo = Nc, ix_hi = -1, iy_lo = Nc, iy_hi = -1;
-    const double corners_px[4][2] = {{0.0, 0.0},
-                                     {double(cam.w - 1), 0.0},
-                                     {double(cam.w - 1), double(cam.h - 1)},
-                                     {0.0, double(cam.h - 1)}};
-    for (int c = 0; c < 4; ++c) {
-      const Vec3 ray{(corners_px[c][0] - cam.cx) / cam.fx,
-                     (corners_px[c][1] - cam.cy) / cam.fy, 1.0};
-      const double den = nrm.dot(ray);
-      if (den <= 1e-6)
-        continue;
-      const double lam = nrm.dot(pose.t) / den;
-      if (lam <= 0.0)
-        continue;
-      const Vec3 p_cam = ray * lam - pose.t;
-      const int ix = int(std::floor((r0.dot(p_cam) / side_m) / uP + Nc * 0.5));
-      const int iy = int(std::floor((r1.dot(p_cam) / side_m) / uP + Nc * 0.5));
-      if (ix - 2 < ix_lo) ix_lo = ix - 2;
-      if (ix + 2 > ix_hi) ix_hi = ix + 2;
-      if (iy - 2 < iy_lo) iy_lo = iy - 2;
-      if (iy + 2 > iy_hi) iy_hi = iy + 2;
-    }
-    if (ix_lo < 0) ix_lo = 0;
-    if (iy_lo < 0) iy_lo = 0;
-    if (ix_hi >= Nc) ix_hi = Nc - 1;
-    if (iy_hi >= Nc) iy_hi = Nc - 1;
-    if (ix_lo > ix_hi || iy_lo > iy_hi)
+    int ix_lo = 0, ix_hi = -1, iy_lo = 0, iy_hi = -1;
+    if (!compute_visible_torus_aabb(cam, pose, r0, r1, nrm, side_m, Nc, uP, 2,
+                                    ix_lo, ix_hi, iy_lo, iy_hi))
       continue;
     any_tier_scanned = true;
 
     for (int iy = iy_lo; iy <= iy_hi; ++iy) {
       for (int ix = ix_lo; ix <= ix_hi; ++ix) {
-        if (!tier_cell_active(t_scan, ix, iy, -1))
+        if (!tier_cell_active(t_scan, ix, iy))
           continue;
         const double wx = (double(ix) - (Nc - 1) * 0.5) * pitch;
         const double wy = (double(iy) - (Nc - 1) * 0.5) * pitch;
@@ -2017,7 +1987,7 @@ bool decode_torus_id_matched(const CamIntr &cam, double side_m, int tier,
                         wy + kSatDist1 * pitch * kSin8[sym], u1, v1, &z1))
           continue;
         const double s_cell = pitch * f_mean / (0.5 * (z0 + z1));
-        if (t_scan != tier && s_cell < 7.0)
+        if (s_cell < ((t_scan != tier) ? 7.0 : 2.2))
           continue;
         const double sig = std::hypot(0.056 * s_cell, 0.85);
         const double r_ap = std::min(14.0, 2.0 * sig);
@@ -2068,13 +2038,13 @@ bool decode_torus_id_matched(const CamIntr &cam, double side_m, int tier,
   int obs_buckets = 0;
   int id_w = 0;
   for (int b = 0; b < 12; ++b) {
-    if (cnt[b] > 0) {
+    if (cnt[b] > 0 && std::abs(ev[b]) > 1e-12) {
       ++obs_buckets;
       if (ev[b] > 0.0)
         id_w |= (1 << b);
     }
   }
-  if (obs_buckets < 8)
+  if (obs_buckets < 12)
     return false;
   const int dec = (id_w ^ kIdWhitenMask) & 0xFFFu;
   if (dec >= kMaxSc2Id)
@@ -2455,6 +2425,8 @@ bool match_debruijn_band(const Sc2Blob *blobs, int n_b, Sc2DeBruijnWork &dw,
 
   const int gw = u_max - u_min + 1;
   const int gh = v_max - v_min + 1;
+  constexpr int kMaxHashLoad = (Sc2DeBruijnWork::kHashSlots * 3) / 4;
+  int n_hash_used = 0;
   int n_obs_wins = 0;
   for (int rv = 0; rv <= gh - 3; ++rv) {
     for (int cu = 0; cu <= gw - 3; ++cu) {
@@ -2475,11 +2447,20 @@ bool match_debruijn_band(const Sc2Blob *blobs, int n_b, Sc2DeBruijnWork &dw,
       ++n_obs_wins;
       for (int rk = 0; rk < 4; ++rk) {
         const uint32_t k_canon = unrot_obs_3x3(k_obs, rk);
-        uint32_t slot = (k_canon * 0x9E3779B1u) >> 22;
+        if (n_hash_used >= kMaxHashLoad)
+          break;
+        uint32_t slot = (k_canon * 0x9E3779B1u) >> 21;
         for (int probe = 0; probe < Sc2DeBruijnWork::kHashSlots; ++probe) {
           if (!dw.win_hash[slot].used) {
             dw.win_hash[slot] = {k_canon, int16_t(u_min + cu),
                                  int16_t(v_min + rv), uint8_t(rk), 1};
+            ++n_hash_used;
+            break;
+          }
+          if (dw.win_hash[slot].key == k_canon &&
+              dw.win_hash[slot].u0 == int16_t(u_min + cu) &&
+              dw.win_hash[slot].v0 == int16_t(v_min + rv) &&
+              dw.win_hash[slot].rk == uint8_t(rk)) {
             break;
           }
           slot = (slot + 1u) & (Sc2DeBruijnWork::kHashSlots - 1u);
@@ -2517,12 +2498,21 @@ bool match_debruijn_band(const Sc2Blob *blobs, int n_b, Sc2DeBruijnWork &dw,
         for (uint32_t sym_fill = 0; sym_fill < 8; ++sym_fill) {
           const uint32_t k_obs = k_base | (sym_fill << (3 * miss_pos));
           for (int rk = 0; rk < 4; ++rk) {
+            if (n_hash_used >= kMaxHashLoad)
+              break;
             const uint32_t k_canon = unrot_obs_3x3(k_obs, rk);
-            uint32_t slot = (k_canon * 0x9E3779B1u) >> 22;
+            uint32_t slot = (k_canon * 0x9E3779B1u) >> 21;
             for (int probe = 0; probe < Sc2DeBruijnWork::kHashSlots; ++probe) {
               if (!dw.win_hash[slot].used) {
                 dw.win_hash[slot] = {k_canon, int16_t(u_min + cu),
                                      int16_t(v_min + rv), uint8_t(rk), 1};
+                ++n_hash_used;
+                break;
+              }
+              if (dw.win_hash[slot].key == k_canon &&
+                  dw.win_hash[slot].u0 == int16_t(u_min + cu) &&
+                  dw.win_hash[slot].v0 == int16_t(v_min + rv) &&
+                  dw.win_hash[slot].rk == uint8_t(rk)) {
                 break;
               }
               slot = (slot + 1u) & (Sc2DeBruijnWork::kHashSlots - 1u);
@@ -2553,23 +2543,32 @@ bool match_debruijn_band(const Sc2Blob *blobs, int n_b, Sc2DeBruijnWork &dw,
 
   for (int tier = 0; tier < 2; ++tier) {
     const int Nc = (tier == 0) ? 64 : 256;
+    uint8_t *row0 = dw.row0, *row1 = dw.row1, *row2 = dw.row2;
+    for (int c = 0; c < Nc; ++c) {
+      row0[c] = unpack_tier_sym(tier, c, 0);
+      row1[c] = unpack_tier_sym(tier, c, 1);
+    }
     for (int r0 = 0; r0 <= Nc - 3; ++r0) {
-      // Unpack 3 rows r0, r0+1, r0+2 once per row strip
-      uint8_t *row0 = dw.row0, *row1 = dw.row1, *row2 = dw.row2;
-      for (int c = 0; c < Nc; ++c) {
-        row0[c] = unpack_tier_sym(tier, c, r0);
-        row1[c] = unpack_tier_sym(tier, c, r0 + 1);
+      // Sliding row unpack: unpack each symbol row once instead of 3x!
+      for (int c = 0; c < Nc; ++c)
         row2[c] = unpack_tier_sym(tier, c, r0 + 2);
-      }
       for (int c0 = 0; c0 <= Nc - 3; ++c0) {
+        int active_in_win = 0;
+        for (int dy = 0; dy < 3; ++dy)
+          for (int dx = 0; dx < 3; ++dx)
+            active_in_win += int(tier_cell_active(tier, c0 + dx, r0 + dy));
+        if (active_in_win < (n_obs_wins > 0 ? 9 : 8))
+          continue;
         const uint32_t kc =
             uint32_t(row0[c0]) | (uint32_t(row0[c0 + 1]) << 3) |
             (uint32_t(row0[c0 + 2]) << 6) | (uint32_t(row1[c0]) << 9) |
             (uint32_t(row1[c0 + 1]) << 12) | (uint32_t(row1[c0 + 2]) << 15) |
             (uint32_t(row2[c0]) << 18) | (uint32_t(row2[c0 + 1]) << 21) |
             (uint32_t(row2[c0 + 2]) << 24);
-        uint32_t slot = (kc * 0x9E3779B1u) >> 22;
-        while (dw.win_hash[slot].used) {
+        uint32_t slot = (kc * 0x9E3779B1u) >> 21;
+        for (int probe = 0;
+             probe < Sc2DeBruijnWork::kHashSlots && dw.win_hash[slot].used;
+             ++probe) {
           if (dw.win_hash[slot].key == kc) {
             const int rk = dw.win_hash[slot].rk;
             // Canonical window [c0..c0+2] x [r0..r0+2] has local (u0, v0) corner at:
@@ -2585,15 +2584,15 @@ bool match_debruijn_band(const Sc2Blob *blobs, int n_b, Sc2DeBruijnWork &dw,
           slot = (slot + 1u) & (Sc2DeBruijnWork::kHashSlots - 1u);
         }
       }
+      uint8_t *tmp_r = row0;
+      row0 = row1;
+      row1 = row2;
+      row2 = tmp_r;
     }
   }
 
   if (n_votes == 0)
     return false;
-  int best_vi = 0;
-  for (int i = 1; i < n_votes; ++i)
-    if (dw.votes[i].count > dw.votes[best_vi].count)
-      best_vi = i;
 
   // Evaluate top-4 voted hypotheses and enforce strict multi-window / >=39-bit GF(8) global consensus gate!
   shell_sort(dw.votes, n_votes, [](const Sc2VoteEntry &a, const Sc2VoteEntry &b) {
@@ -2626,7 +2625,8 @@ bool match_debruijn_band(const Sc2Blob *blobs, int n_b, Sc2DeBruijnWork &dw,
       int ix, iy;
       map_uv_to_board_idx(dw.best_u[i], dw.best_v[i], cand_v.rk, cand_v.ix0,
                           cand_v.iy0, ix, iy);
-      if (ix < 0 || ix >= Nc_c || iy < 0 || iy >= Nc_c)
+      if (ix < 0 || ix >= Nc_c || iy < 0 || iy >= Nc_c ||
+          !tier_cell_active(cand_v.tier, ix, iy))
         continue;
       dw.world_pts[cur_pts] = {(double(ix) - (Nc_c - 1) * 0.5) * uP_c,
                                (double(iy) - (Nc_c - 1) * 0.5) * uP_c};
@@ -2651,7 +2651,7 @@ bool match_debruijn_band(const Sc2Blob *blobs, int n_b, Sc2DeBruijnWork &dw,
     // MANDATORY H0 CONSENSUS GATE (#4745 P0 #2):
     // Require EITHER >= 2 agreeing 3x3 windows (>= 12 matching GF(8) cells = 36 bits)
     // OR (1 seed 3x3 window + >= 5 exterior matching GF(8) cells = >= 14 cells = 42 bits AND >= 78% global cell agreement)!
-    const int min_gf8_cells = (cand_v.count >= 2) ? 11 : 14;
+    const int min_gf8_cells = (cand_v.count >= 2) ? 12 : 14;
     if (cur_pts >= 8 && cur_matched_gf8 >= min_gf8_cells &&
         cur_matched_gf8 * 100 >= 75 * cur_total_paired) {
       best = cand_v;
@@ -2674,13 +2674,13 @@ bool match_debruijn_band(const Sc2Blob *blobs, int n_b, Sc2DeBruijnWork &dw,
   int obs_buckets = 0;
   int id_w = 0;
   for (int b = 0; b < 12; ++b) {
-    if (id_cnt[b] > 0) {
+    if (id_cnt[b] > 0 && std::abs(id_ev[b]) > 1e-12) {
       ++obs_buckets;
       if (id_ev[b] > 0.0)
         id_w |= (1 << b);
     }
   }
-  if (obs_buckets < 8)
+  if (obs_buckets < 12)
     return false;
   const int dec_id = (id_w ^ kIdWhitenMask) & 0xFFFu;
   if (dec_id >= kMaxSc2Id)
@@ -2869,25 +2869,22 @@ void populate_detection_rect(const CamIntr &cam, double side_m,
   const double H22 = t.z;
 
   if (cam.mirror_x) {
-    // u_orig = (w - 1) - (H00*u + H01*v + H02) / (H20*u + H21*v + H22)
-    // In canonical caracal convention, mirrored board reflects object x (u -> -u):
-    // Wait: board_h maps canonical normalized board (u, v) in [-0.5, +0.5]^2 to image pixels,
-    // matching fromQuad(corners, 0.5)! Let us flip u -> -u AND reflect x -> (w - 1) - x:
+    // Reflect virtual camera x_flip back to sensor x_orig = (w - 1) - x_flip without
+    // negating canonical print coordinate u (matching pose.cpp & fromQuad(corners, 0.5)):
     const double wm1 = double(cam.w - 1);
-    H00 = wm1 * (-H20) - (-H00);
+    H00 = wm1 * H20 - H00;
     H01 = wm1 * H21 - H01;
     H02 = wm1 * H22 - H02;
   }
-  const double H20_m = cam.mirror_x ? -H20 : H20;
   const double inv_h22 =
       (std::abs(H22) > 1e-6) ? (1.0 / H22) : ((H22 >= 0.0) ? 1e6 : -1e6);
   out.board_h[0] = H00 * inv_h22;
   out.board_h[1] = H01 * inv_h22;
   out.board_h[2] = H02 * inv_h22;
-  out.board_h[3] = (cam.mirror_x ? -H10 : H10) * inv_h22;
+  out.board_h[3] = H10 * inv_h22;
   out.board_h[4] = H11 * inv_h22;
   out.board_h[5] = H12 * inv_h22;
-  out.board_h[6] = H20_m * inv_h22;
+  out.board_h[6] = H20 * inv_h22;
   out.board_h[7] = H21 * inv_h22;
 
   // Project 4 canonical print corners (-0.5,-0.5), (+0.5,-0.5), (+0.5,+0.5), (-0.5,+0.5),
@@ -2895,8 +2892,7 @@ void populate_detection_rect(const CamIntr &cam, double side_m,
   const double cu[4] = {-0.5, 0.5, 0.5, -0.5};
   const double cv[4] = {-0.5, -0.5, 0.5, 0.5};
   for (int i = 0; i < 4; ++i) {
-    const double u_eval = cam.mirror_x ? -cu[i] : cu[i];
-    const Vec3 q = r0 * u_eval + r1 * cv[i] + t;
+    const Vec3 q = r0 * cu[i] + r1 * cv[i] + t;
     const double safe_z = std::max(1e-3, q.z);
     double px = cam.fx * (q.x / safe_z) + cam.cx;
     const double py = cam.fy * (q.y / safe_z) + cam.cy;
@@ -2940,7 +2936,7 @@ bool run_polarity_chirality(const caracal_config_t &cfg,
 
   // Extract blobs once with border=0 (concentric rings) and border=1 (De Bruijn interior)
   // Using thr = 36.5 DN (9344 Q8 = 0.143 * 65280), dark_floor = 22.0 DN (5632 Q8 = 0.086 * 65280)
-  const int n_blobs_c =
+  int n_blobs_c =
       extract_blobs_rle(gray, w, h, stride, bg_q8, invert, mirror_x, 9344, 5632,
                         0, runs, prev_row, cur_row, blobs);
 
@@ -2981,6 +2977,7 @@ bool run_polarity_chirality(const caracal_config_t &cfg,
       if (n_tr_b >= kMaxBlobs - 16) {
         n_tr_b = extract_blobs_rle(gray, w, h, stride, bg_q8, invert, mirror_x,
                                    9344, 5632, 0, runs, prev_row, cur_row, blobs, 3);
+        n_blobs_c = n_tr_b;
       }
       if (n_tr_b >= 6) {
         Sc2Pose p_try = prior;
@@ -3214,11 +3211,10 @@ caracal_status_t sc2_render_svg(const caracal_render_options_t *o, char *buf,
       continue;
     for (int iy = 0; iy < Nc; ++iy) {
       for (int ix = 0; ix < Nc; ++ix) {
-        if (!tier_cell_active(tier, ix, iy, id))
+        if (!tier_cell_active(tier, ix, iy))
           continue;
         double cx, cy, sx, sy;
-        uint8_t sym;
-        tier_cell_geom(tier, ix, iy, id, cx, cy, sx, sy, sym);
+        tier_cell_geom(tier, ix, iy, id, cx, cy, sx, sy);
         if (!logo_blank(*o, cx, cy))
           a.circle_path((cx + 0.5) * side, (cy + 0.5) * side, ra * side);
         if (!logo_blank(*o, sx, sy))
@@ -3364,14 +3360,22 @@ int sc2_extract_points(const caracal_config_t &cfg, caracal_workspace_t ws,
       return std::isfinite(img_x) && std::isfinite(img_y);
     }
     const double *h_arr = det.board_h;
+    const double det3 =
+        h_arr[0] * (h_arr[4] - h_arr[5] * h_arr[7]) -
+        h_arr[1] * (h_arr[3] - h_arr[5] * h_arr[6]) +
+        h_arr[2] * (h_arr[3] * h_arr[7] - h_arr[4] * h_arr[6]);
+    if (!(std::isfinite(det3) && std::abs(det3) > 1e-12))
+      return false;
+    const double fg_sign = ((det.mirrored ? -det3 : det3) >= 0.0) ? 1.0 : -1.0;
     const double den = h_arr[6] * u_norm + h_arr[7] * v_norm + 1.0;
-    if (!(den > 1e-5 && std::isfinite(den)))
+    if (!(fg_sign * den > 1e-5 && std::isfinite(den)))
       return false;
     const double px = (h_arr[0] * u_norm + h_arr[1] * v_norm + h_arr[2]) / den;
     const double py = (h_arr[3] * u_norm + h_arr[4] * v_norm + h_arr[5]) / den;
     distort_px(px, py, img_x, img_y);
-    const double jx = std::hypot(h_arr[0] - px * h_arr[6], h_arr[3] - py * h_arr[6]) / den;
-    const double jy = std::hypot(h_arr[1] - px * h_arr[7], h_arr[4] - py * h_arr[7]) / den;
+    const double inv_abs_den = 1.0 / std::abs(den);
+    const double jx = std::hypot(h_arr[0] - px * h_arr[6], h_arr[3] - py * h_arr[6]) * inv_abs_den;
+    const double jy = std::hypot(h_arr[1] - px * h_arr[7], h_arr[4] - py * h_arr[7]) * inv_abs_den;
     scale_px = 0.5 * (jx + jy);
     return std::isfinite(img_x) && std::isfinite(img_y);
   };
@@ -3415,7 +3419,7 @@ int sc2_extract_points(const caracal_config_t &cfg, caracal_workspace_t ws,
         const double s_cell = uP * pad_px;
         if (s_cell < 6.0 || s_cell > 280.0)
           continue;
-        if (!tier_cell_active(tier, ix, iy, det.id))
+        if (!tier_cell_active(tier, ix, iy))
           continue;
         const double rad = std::max(2.2, 0.18 * s_cell + 1.1);
         double um, vm;

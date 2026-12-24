@@ -21,6 +21,25 @@ class TestCaracal(unittest.TestCase):
                 self.assertGreaterEqual(result[0].pose_ambiguity, 1)
                 self.assertGreaterEqual(len(reader.points(data, result[0])), 4)
 
+    def test_round3_multiple_and_render_bounds(self):
+        with self.assertRaises(ValueError):
+            caracal.render(caracal.GRID, 3664, 128)
+        self.assertEqual(len(caracal.render(caracal.ARRAY16, 4095, 128)), 128 * 128)
+
+        w, h, s = 560, 280, 240
+        t1 = caracal.render(caracal.GRID, 41, s)
+        t2 = caracal.render(caracal.GRID, 219, s)
+        frame = bytearray([235] * (w * h))
+        for y in range(s):
+            frame[(20 + y) * w + 20 : (20 + y) * w + 20 + s] = t1[y * s : (y + 1) * s]
+            frame[(20 + y) * w + 300 : (20 + y) * w + 300 + s] = t2[y * s : (y + 1) * s]
+        reader = caracal.Detector(w, h, caracal.GRID)
+        reader.config.camera.fx = reader.config.camera.fy = 500
+        reader.config.camera.cx, reader.config.camera.cy = 279.5, 139.5
+        reader.config.detect_flags |= caracal.MULTIPLE
+        hits = reader.detect(frame)
+        self.assertEqual(sorted(d.id for d in hits), [41, 219])
+
     def test_bad_frame(self):
         with self.assertRaises(ValueError):
             caracal.Detector(80, 80).detect(bytearray(6399))

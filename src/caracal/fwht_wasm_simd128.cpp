@@ -160,8 +160,6 @@ __attribute__((noinline)) void run_d4_coset_wasm_core(int16_t *t,
     }
   };
   int thresh = (next < 0) ? 0 : ((best == next) ? best : (next + 1));
-  if (cmax == best && thresh > best)
-    thresh = best;
   int hi_th = (next < 0 && cmax > 8) ? ((3 * cmax) >> 2) : thresh;
   if (hi_th < thresh)
     hi_th = thresh;
@@ -204,6 +202,7 @@ inline caracal_score_t reduce_signed_wasm(int16_t *t) {
   }
   int16_t next = hmax_s16_wasm(wasm_i16x8_max(wasm_i16x8_max(m0, m1),
                                               wasm_i16x8_max(m2, m3)));
+  t[id] = best;
   return {id, best, next, 0, 0, 0};
 }
 } // namespace
@@ -289,14 +288,6 @@ uint32_t wasm_edges_4x4_mask(const uint8_t *p, ptrdiff_t stride, int th, int pas
                         wasm_v128_and(wasm_u8x16_gt(peak, wasm_u8x16_splat(42)),
                                       wasm_u8x16_lt(z, wasm_u8x16_splat(12))));
   return uint32_t(wasm_i8x16_bitmask(wasm_v128_and(valid, keep)));
-}
-
-bool wasm_tile4x4_all_ge(const uint8_t *r0, ptrdiff_t stride, uint8_t th) {
-  v128_t rows = wasm_v128_load32_zero(r0);
-  rows = wasm_v128_load32_lane(r0 + stride, rows, 1);
-  rows = wasm_v128_load32_lane(r0 + 2 * stride, rows, 2);
-  rows = wasm_v128_load32_lane(r0 + 3 * stride, rows, 3);
-  return !wasm_v128_any_true(wasm_u8x16_lt(rows, wasm_u8x16_splat(th)));
 }
 
 int wasm_skip_ge_u8(const uint8_t *row, int x, int w, uint8_t th, bool invert) {

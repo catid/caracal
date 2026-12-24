@@ -207,11 +207,12 @@ struct Coset {
 };
 Coset coset512(const int16_t *pixels, int16_t *work, int q);
 void broadcast512(const int8_t *y, int16_t *pixels);
+Coset coset256(const int16_t *pixels, int16_t *work, int q);
+void broadcast256(const int8_t *y, int16_t *pixels);
 Coset coset128_neon(const int16_t *pixels, int16_t *work, int q);
 void broadcast128_neon(const int8_t *y, int16_t *pixels);
 Coset coset128_wasm(const int16_t *pixels, int16_t *work, int q);
 void broadcast128_wasm(const int8_t *y, int16_t *pixels);
 using Kernel = void (*)(int16_t *, int);
 Kernel kernel(cms_backend b = CARACAL_AUTO);
-bool verifyMsRowWrapAndAdditiveBound(uint8_t *scratch);
 } // namespace ms

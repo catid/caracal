@@ -43,8 +43,22 @@ int abs(int x) { return x < 0 ? -x : x; }
 double sqrt(double x) { return __builtin_sqrt(x); }
 double floor(double x) { return __builtin_floor(x); }
 double ceil(double x) { return __builtin_ceil(x); }
-double round(double x) { return x < 0 ? ceil(x - .5) : floor(x + .5); }
+double round(double x) {
+  if (!(__builtin_fabs(x) < 4503599627370496.0))
+    return x;
+  double t = __builtin_trunc(x);
+  double r = x - t;
+  if (r >= 0.5)
+    return t + 1.0;
+  if (r <= -0.5)
+    return t - 1.0;
+  return t;
+}
 long lround(double x) { return (long)round(x); }
+double fmax(double x, double y) { return x != x ? y : (y != y ? x : (x > y ? x : y)); }
+double fmin(double x, double y) { return x != x ? y : (y != y ? x : (x < y ? x : y)); }
+float fmaxf(float x, float y) { return x != x ? y : (y != y ? x : (x > y ? x : y)); }
+float fminf(float x, float y) { return x != x ? y : (y != y ? x : (x < y ? x : y)); }
 double hypot(double a, double b) { return sqrt(a * a + b * b); }
 static const double pi = 3.14159265358979323846, ln2 = .69314718055994530942;
 double atan(double x) {

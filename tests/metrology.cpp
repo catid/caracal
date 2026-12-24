@@ -782,5 +782,55 @@ int main() {
   pointSpans();
   largeRig();
   degeneracy();
+
+  // Round 3 & Round 4 Metrology Regressions (B-BUG-P2-20 & R4-CAR-P1-05)
+  {
+    // 1. R4-CAR-P1-05: Rank-deficient pure fronto-parallel (0 deg tilt) multi-view
+    //    dataset MUST return CARACAL_DEGENERATE with CARACAL_SINGULAR flag!
+    Cam c0 = lens(0);
+    Points fp_pts[6];
+    View fp_views[6];
+    for (int i = 0; i < 6; ++i) {
+      T pose{expR({0, 0, 0}), {0.06 * (i % 3 - 1), 0.05 * (i / 3 - 0.5), 0.65}};
+      fp_pts[i] = sample(c0, pose, 5, 0.28);
+      fp_views[i] = view(fp_pts[i]);
+    }
+    caracal_calibration_t cal_fp{};
+    watching = true;
+    auto st_fp = caracal_calibrate(CARACAL_PINHOLE, W, H, fp_views, 6,
+                                   testWorkspace, &cal_fp, nullptr);
+    watching = false;
+    REQUIRE(st_fp == CARACAL_DEGENERATE && (cal_fp.flags & CARACAL_SINGULAR) != 0);
+
+    // 2. B-BUG-P2-20: Virtual pinhole window offset (offset_x_px, offset_y_px)
+    //    on M1 and GRID recovers exact sensor-frame corners and 3D translation!
+    Cam cb = lens(1);
+    Renderer rend(cb);
+    const double ox = 75.0, oy = 55.0, z = 0.65;
+    T pose{expR({0.06, -0.05, 0.08}), {ox * z / cb.fx, oy * z / cb.fy, z}};
+    for (int prof : {int(CARACAL_GRID), int(CARACAL_M1)}) {
+      Bytes full_im = rend.render(prof, pose);
+      auto cfg_full = config(cb, prof);
+      auto cfg_off = cfg_full;
+      cfg_off.offset_x_px = ox;
+      cfg_off.offset_y_px = oy;
+      caracal_detection_t d_full, d_off;
+      caracal_detection_init(&d_full);
+      caracal_detection_init(&d_off);
+      int n_full = 0, n_off = 0;
+      watching = true;
+      REQUIRE(caracal_detect(&cfg_full, testWorkspace, full_im.data(), W, H, W,
+                             &d_full, 1, &n_full) == CARACAL_OK);
+      REQUIRE(caracal_detect(&cfg_off, testWorkspace, full_im.data(), W, H, W,
+                             &d_off, 1, &n_off) == CARACAL_OK);
+      watching = false;
+      REQUIRE(n_full == 1 && n_off == 1 && d_off.id == 195 && d_off.pose_valid == 1);
+      const double c_tol = (prof == CARACAL_GRID) ? 0.35 : 1.5;
+      for (int k = 0; k < 8; ++k)
+        REQUIRE(abs(d_full.corners[k] - d_off.corners[k]) < c_tol);
+      for (int k = 0; k < 3; ++k)
+        REQUIRE(abs(d_full.translation[k] - d_off.translation[k]) < 0.0025);
+    }
+  }
   REQUIRE(!calls);
 }

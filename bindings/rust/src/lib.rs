@@ -194,6 +194,26 @@ impl Detector {
             Err(Error(rc))
         }
     }
+    pub fn detect_all(
+        &mut self,
+        gray: &[u8],
+        stride: i32,
+        max_detections: Option<usize>,
+    ) -> Result<Vec<Detection>, Error> {
+        let default_cap = if (self.config.detect_flags & flags::MULTIPLE) != 0 {
+            64
+        } else {
+            1
+        };
+        let cap = max_detections.unwrap_or(default_cap);
+        if cap == 0 || cap > 65536 {
+            return Err(Error(1));
+        }
+        let mut out: Vec<Detection> = std::iter::repeat_with(Detection::default).take(cap).collect();
+        let n = self.detect(gray, stride, &mut out)?;
+        out.truncate(n);
+        Ok(out)
+    }
 }
 #[test]
 fn roundtrip() {
@@ -227,6 +247,35 @@ fn roundtrip() {
     let mut points = [Point::default(); 4];
     assert_eq!(reader.points(&img, 240, &d[0], &mut points), Ok(4));
     assert_eq!(reader.points(&[], 240, &d[0], &mut points), Err(Error(1)));
+}
+
+#[test]
+fn detect_all_multiple() {
+    let (w, h) = (480usize, 240usize);
+    let mut img = vec![128u8; w * h];
+    for (id, cx) in [(42, 119.5f64), (195, 359.5f64)] {
+        for y in 0..h {
+            for x in (cx as usize - 105)..(cx as usize + 105) {
+                let u = (x as f64 - cx) / 170.0;
+                let v = (y as f64 - 119.5) / 170.0;
+                img[y * w + x] = match unsafe { ffi::caracal_ink(0, id, 0.0, u, v) } {
+                    0 => 12,
+                    1 => 235,
+                    _ => 128,
+                };
+            }
+        }
+    }
+    let mut reader = Detector::new(w as i32, h as i32, 0).unwrap();
+    reader.config.camera.fx = 500.0;
+    reader.config.camera.fy = 500.0;
+    reader.config.camera.cx = 239.5;
+    reader.config.camera.cy = 119.5;
+    reader.config.detect_flags |= flags::MULTIPLE;
+    let hits = reader.detect_all(&img, w as i32, None).unwrap();
+    let mut ids: Vec<i32> = hits.iter().map(|d| d.id).collect();
+    ids.sort();
+    assert_eq!(ids, vec![42, 195]);
 }
 
 #[test]

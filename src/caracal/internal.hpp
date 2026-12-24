@@ -116,7 +116,6 @@ struct Layout {
   double width, edge;
   U mask = 0;
   uint32_t flags = 0;
-  bool linear = false;
   uint8_t *asym_lut = nullptr;
   uint8_t *scratch = nullptr;
   caracal_backend_t backend = CARACAL_AUTO;
@@ -131,7 +130,6 @@ inline Layout layout(caracal_profile_t p, double w) {
   bool sheet = p == CARACAL_ARRAY16;
   return {p != CARACAL_FAR, sheet, w, sheet ? 8 : w == 12 ? 5 : (w - 1) * .5};
 }
-extern const U generator[3][12];
 extern const array<array<uint16_t, 64>, 3> columns;
 extern const array<array<uint16_t, 64>, 2> gridFineColumns;
 extern const array<array<U, 8>, 2> gridFineCosetWords;
@@ -279,15 +277,15 @@ void pose(const ReaderConfig &cfg, Layout l, const Hit &hit,
 double estimateMotionBlurLength(Image im, double &theta_out);
 Hit detectMotionBlur(Image im, Layout l, uint8_t *arena, size_t arena_bytes,
                      const caracal_detection_t *known = nullptr,
-                     int known_count = 0);
+                     int known_count = 0, bool reuse_pass_sat = false,
+                     double pre_blur_len = -1.0, double pre_blur_theta = 0.0);
 bool superResolveHitMotionBlur(Image im, Layout l, uint8_t *arena,
-                               size_t arena_bytes, double blur_len, Hit &hit);
+                               size_t arena_bytes, Hit &hit);
 #if defined(CARACAL_WASM_SIMD128_ENABLED)
 void wasm_segment_4tiles(const uint8_t *r0, const uint8_t *r1,
                          const uint8_t *r2, const uint8_t *r3, bool invert,
                          uint32_t &lo_pack, uint32_t &hi_pack,
                          uint32_t &sat_mask4);
-bool wasm_tile4x4_all_ge(const uint8_t *r0, ptrdiff_t stride, uint8_t th);
 uint32_t wasm_edges_4x4_mask(const uint8_t *p, ptrdiff_t stride, int th,
                              int pass, int hi);
 int wasm_skip_ge_u8(const uint8_t *row, int x, int w, uint8_t th, bool invert);

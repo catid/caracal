@@ -27,7 +27,7 @@ Kernel kernel(cms_backend b) {
 #if defined(__x86_64__) || defined(__i386__)
   if (b == CARACAL_AVX2)
     return avx2;
-#elif defined(__aarch64__) || defined(__ARM_NEON)
+#elif defined(__aarch64__) || defined(_M_ARM64)
   if (b == CARACAL_AUTO || b == CARACAL_NEON)
     return neon;
 #elif defined(CARACAL_WASM_SIMD128_ENABLED)
@@ -65,10 +65,12 @@ cms_score search(const int8_t *y, cms_backend b, unsigned mask, bool early,
                  int *visited) {
   auto f = kernel(b);
   [[maybe_unused]] alignas(64) int16_t buf_all[64 * 32 + 64 * 32 + 96];
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(_M_X64)
   if (f == avx512)
     broadcast512(y, buf_all);
-#elif defined(__aarch64__) || defined(__ARM_NEON)
+  else if (f == avx2)
+    broadcast256(y, buf_all);
+#elif defined(__aarch64__) || defined(_M_ARM64)
   if (f == neon)
     broadcast128_neon(y, buf_all);
 #elif defined(CARACAL_WASM_SIMD128_ENABLED)
@@ -86,11 +88,13 @@ cms_score search(const int8_t *y, cms_backend b, unsigned mask, bool early,
     if (visited)
       ++*visited;
     Coset t;
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(_M_X64)
     if (f == avx512)
       t = coset512(buf_all, buf_all + 64 * 32, q);
+    else if (f == avx2)
+      t = coset256(buf_all, buf_all + 64 * 32, q);
     else
-#elif defined(__aarch64__) || defined(__ARM_NEON)
+#elif defined(__aarch64__) || defined(_M_ARM64)
     if (f == neon)
       t = coset128_neon(buf_all, buf_all + 64 * 8, q);
     else

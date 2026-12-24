@@ -1422,4 +1422,124 @@ int main() {
   regressionChecks();
   auditClassRegressionChecks();
   round2RegressionChecks();
+
+  // Round 3 Regression Checks (B-BUG-P2-24, B-BUG-P2-27, CARACAL-P2-05)
+  {
+    // 1. B-BUG-P2-27: transform(t, backend) preserves t[id] == best across all ISAs
+    alignas(64) int16_t t_seed[4096]{}, t_raw[4096]{};
+    for (int i = 0; i < 4096; ++i)
+      t_seed[i] = int16_t(((i * 73 + 19) % 31) - 15);
+    std::copy_n(t_seed, 4096, t_raw);
+    transformRaw(t_raw, CARACAL_SCALAR);
+    for (caracal_backend_t be :
+         {CARACAL_SCALAR, CARACAL_AVX2, CARACAL_AVX512BW, CARACAL_NEON,
+          CARACAL_WASM_SIMD128}) {
+      if (!caracal_available(be))
+        continue;
+      alignas(64) int16_t t[4096];
+      std::copy_n(t_seed, 4096, t);
+      auto sc = transform(t, be);
+      check(sc.id >= 0 && sc.id < 4096 && t[sc.id] == sc.best &&
+                std::memcmp(t, t_raw, sizeof(t)) == 0,
+            "B-BUG-P2-27 transform preserves full FWHT spectrum including t[id] == best");
+    }
+#ifdef CARACAL_TEST_LANES
+    {
+      alignas(64) int16_t t[4096];
+      std::copy_n(t_seed, 4096, t);
+      auto sc = fwht_neon(t, nullptr);
+      check(sc.id >= 0 && sc.id < 4096 && t[sc.id] == sc.best &&
+                std::memcmp(t, t_raw, sizeof(t)) == 0,
+            "B-BUG-P2-27 CARACAL_TEST_LANES fwht_neon preserves t[id] == best");
+    }
+#endif
+
+    // 2. B-BUG-P2-24: contours() processes collected upper-frame runs even when
+    //    bottom-of-frame high-frequency stripes saturate the 48,000-run cap!
+    {
+      constexpr int W = 512, H = 640, S = 220;
+      std::vector<uint8_t> tile(S * S);
+      caracal_render_options_t ro;
+      caracal_render_options_init(&ro);
+      ro.profile = CARACAL_GRID;
+      ro.id = 195;
+      ro.pixels = S;
+      ro.quiet = 0.125;
+      check(caracal_render_gray(&ro, tile.data(), S, tile.size()) == CARACAL_OK,
+            "B-BUG-P2-24 render GRID");
+      std::vector<uint8_t> frame(W * H, 232), scratch(caracal_workspace_size(W, H));
+      for (int y = 0; y < S; ++y)
+        for (int x = 0; x < S; ++x)
+          frame[(28 + y) * W + (146 + x)] = tile[y * S + x];
+      // Bottom 300 rows x 250 dark 1-px stripes = 75,000 runs > 48,000 run cap!
+      for (int y = 320; y < 632; ++y)
+        for (int x = 6; x < W - 6; ++x)
+          frame[y * W + x] = (x & 1) ? 238 : 10;
+      caracal_config_t cfg;
+      caracal_config_init(&cfg);
+      cfg.profile = CARACAL_GRID;
+      cfg.side_m = 0.16;
+      cfg.camera.fx = cfg.camera.fy = 600.0;
+      cfg.camera.cx = (W - 1) * 0.5;
+      cfg.camera.cy = (H - 1) * 0.5;
+      caracal_detection_t det;
+      caracal_detection_init(&det);
+      int n = 0;
+      watching = true;
+      check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, frame.data(),
+                           W, H, W, &det, 1, &n) == CARACAL_OK &&
+                n == 1 && det.id == 195,
+            "B-BUG-P2-24 upper marker survives bottom-of-frame >48k run saturation");
+      watching = false;
+      check(allocations == 0, "B-BUG-P2-24 zero allocations");
+    }
+
+    // 3. CARACAL-P2-05: Payload-only inverted CARACAL_FAR marker (white payload on
+    //    dark body surrounded by bright background) extracts 4 subpixel guard points
+    //    and solves rolling-shutter pose!
+    {
+      constexpr int S = 260;
+      std::vector<uint8_t> img(S * S, 232), scratch(caracal_workspace_size(S, S));
+      for (int y = 0; y < S; ++y) {
+        for (int x = 0; x < S; ++x) {
+          const double u = (x - 129.5) / 180.0;
+          const double v = (y - 129.5) / 180.0;
+          if (std::max(std::abs(u), std::abs(v)) > 5.0 / 12.0) {
+            img[y * S + x] = 232; // bright outer background outside 10/12 dark border!
+          } else if (std::max(std::abs(u), std::abs(v)) > 4.0 / 12.0) {
+            img[y * S + x] = 16; // dark 1-cell border ring!
+          } else {
+            // Invert ONLY the 8x8 interior payload bits!
+            int bit = caracal_ink(CARACAL_FAR, 195, 0.0, u, v);
+            img[y * S + x] = (bit == 0) ? 232 : 16;
+          }
+        }
+      }
+      caracal_config_t cfg;
+      caracal_config_init(&cfg);
+      cfg.profile = CARACAL_FAR;
+      cfg.side_m = 0.12;
+      cfg.detect_flags = CARACAL_FLAG_ALLOW_INVERTED | CARACAL_FLAG_POSE | CARACAL_FLAG_REFINE;
+      cfg.camera.fx = cfg.camera.fy = 500.0;
+      cfg.camera.cx = cfg.camera.cy = 129.5;
+      cfg.pose_options.readout_time_s = 0.015;
+      caracal_detection_t det;
+      caracal_detection_init(&det);
+      int n = 0;
+      watching = true;
+      check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, img.data(),
+                           S, S, S, &det, 1, &n) == CARACAL_OK &&
+                n == 1 && det.id == 195 && det.inverted == 1 && det.pose_valid == 1,
+            "CARACAL-P2-05 payload-only inverted CARACAL_FAR solves rolling-shutter pose");
+      caracal_point_t pts[16]{};
+      int npts = 0;
+      check(caracal_extract_points(&cfg, {scratch.data(), scratch.size()},
+                                   img.data(), S, S, S, &det, pts, 16,
+                                   &npts) == CARACAL_OK &&
+                npts == 4,
+            "CARACAL-P2-05 payload-only inverted CARACAL_FAR extracts 4 guard points");
+      watching = false;
+      check(allocations == 0, "CARACAL-P2-05 zero allocations");
+    }
+  }
 }

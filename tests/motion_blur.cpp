@@ -565,6 +565,235 @@ int main(int argc, char **argv) {
       std::printf("\n");
   }
 
+  // =========================================================================
+  // Round 3 Dedicated Motion-Blur Regression Suite (P1-12, P1-13, P1-14, P2-21, P2-22)
+  // =========================================================================
+  {
+    std::vector<uint8_t> r3_ws_buf(caracal_workspace_size(kW, kH) + 64);
+    caracal_workspace_t r3_ws{r3_ws_buf.data(), caracal_workspace_size(kW, kH)};
+
+    // 1. B-BUG-P1-12: Low/dimmed-contrast (black ~ 88, white ~ 146) 12 px blurred
+    //    marker under ESM photometric gain/bias super-resolution!
+    {
+      Mat3 R = Mat3::rotXYZ(0.08, -0.06, 0.15);
+      double t[3] = {0.0, 0.0, 0.62};
+      std::vector<float> sharp;
+      renderSharpPerspective(CARACAL_GRID, 195, 0.22, R, t, sharp);
+      for (float &px : sharp)
+        px = 88.0f + (px / 255.0f) * 58.0f; // compress dynamic range to [88, 146]!
+      std::vector<uint8_t> blurred;
+      applyShutterBlurAndVib(sharp, 12.0, 0.35, 0.0, 9101ULL, blurred);
+      caracal_config_t cfg;
+      caracal_config_init(&cfg);
+      cfg.profile = CARACAL_GRID;
+      cfg.side_m = 0.22;
+      cfg.detect_flags = CARACAL_FLAG_POSE | CARACAL_FLAG_REFINE | CARACAL_FLAG_MOTION_BLUR;
+      cfg.camera.fx = kFx;
+      cfg.camera.fy = kFy;
+      cfg.camera.cx = kCx;
+      cfg.camera.cy = kCy;
+      caracal_detection_t det;
+      caracal_detection_init(&det);
+      int cnt = 0;
+      g_watching = true;
+      REQUIRE(caracal_detect(&cfg, r3_ws, blurred.data(), kW, kH, kW, &det, 1, &cnt) == CARACAL_OK);
+      g_watching = false;
+      REQUIRE(g_alloc_calls == 0);
+      REQUIRE(cnt == 1 && det.id == 195 && det.pose_valid == 1);
+      REQUIRE(transErrMm(t, det.translation) < 6.0);
+    }
+
+    // 2. B-BUG-P1-13: Left-third (cx_marker ~ 204 in 800x800) horizontally mirrored
+    //    12 px motion-blurred FAR & GRID markers!
+    for (caracal_profile_t prof : {CARACAL_FAR, CARACAL_GRID}) {
+      Mat3 R = Mat3::rotXYZ(0.05, 0.04, -0.12);
+      // renderSharpPerspective(..., mirror_x=true) reflects sensor x -> kW - 1 - x,
+      // so t_ren[0] = +0.19 projects to 595 -> reflected to x ~ 204 (left quarter, true t[0] = -0.19)!
+      double t_ren[3] = {0.19, 0.02, 0.68};
+      std::vector<float> sharp;
+      renderSharpPerspective(prof, 195, 0.20, R, t_ren, sharp, false, /*mirror_x=*/true);
+      std::vector<uint8_t> blurred;
+      applyShutterBlurAndVib(sharp, 12.0, 0.25, 0.0, 9202ULL + unsigned(prof), blurred);
+      caracal_config_t cfg;
+      caracal_config_init(&cfg);
+      cfg.profile = prof;
+      cfg.side_m = 0.20;
+      cfg.detect_flags = CARACAL_FLAG_ALLOW_MIRRORED | CARACAL_FLAG_POSE |
+                         CARACAL_FLAG_REFINE | CARACAL_FLAG_MOTION_BLUR;
+      cfg.camera.fx = kFx;
+      cfg.camera.fy = kFy;
+      cfg.camera.cx = kCx;
+      cfg.camera.cy = kCy;
+      caracal_detection_t det;
+      caracal_detection_init(&det);
+      int cnt = 0;
+      g_watching = true;
+      REQUIRE(caracal_detect(&cfg, r3_ws, blurred.data(), kW, kH, kW, &det, 1, &cnt) == CARACAL_OK);
+      g_watching = false;
+      REQUIRE(g_alloc_calls == 0);
+      REQUIRE(cnt == 1 && det.id == 195 && det.mirrored == 1 && det.pose_valid == 1);
+      // Verify detected center is in the left quarter (< 260 px) and all 4 refined
+      // corners match the exact mirrored ground-truth projection within < 0.85 px RMSE!
+      double cx_det = 0.25 * (det.corners[0] + det.corners[2] + det.corners[4] + det.corners[6]);
+      const double cu[4] = {-0.5, 0.5, 0.5, -0.5};
+      const double cv[4] = {-0.5, -0.5, 0.5, 0.5};
+      double gt_xy[4][2];
+      for (int c = 0; c < 4; ++c) {
+        const double X = cu[c] * 0.20, Y = cv[c] * 0.20;
+        const double zc = R.m[6] * X + R.m[7] * Y + t_ren[2];
+        const double px = kCx + kFx * (R.m[0] * X + R.m[1] * Y + t_ren[0]) / zc;
+        const double py = kCy + kFy * (R.m[3] * X + R.m[4] * Y + t_ren[1]) / zc;
+        gt_xy[c][0] = double(kW - 1) - px;
+        gt_xy[c][1] = py;
+      }
+      // Match each GT corner to its nearest detected corner (D4 orientation-invariant):
+      double sq_sum = 0.0;
+      for (int c = 0; c < 4; ++c) {
+        double best_d2 = 1e18;
+        for (int k = 0; k < 4; ++k) {
+          double dx = det.corners[2 * k] - gt_xy[c][0];
+          double dy = det.corners[2 * k + 1] - gt_xy[c][1];
+          best_d2 = std::min(best_d2, dx * dx + dy * dy);
+        }
+        sq_sum += best_d2;
+      }
+      const double corner_rmse = std::sqrt(0.25 * sq_sum);
+      const double max_rmse = (prof == CARACAL_GRID) ? 1.8 : 2.5;
+      REQUIRE(cx_det < 260.0 && corner_rmse < max_rmse);
+
+      // Also verify exact horizontal mirror equivariance (< 0.05 px!) across both
+      // 12 px (superResolveHitMotionBlur) and 22 px (decodeFarFromUnmixedBodies hit_mir):
+      for (double L_eq : {18.0, 24.0}) {
+        std::vector<float> sharp_u;
+        renderSharpPerspective(prof, 195, 0.20, R, t_ren, sharp_u, false, /*mirror_x=*/false);
+        std::vector<uint8_t> blur_u, blur_m(size_t(kW) * kH);
+        applyShutterBlurAndVib(sharp_u, L_eq, 0.25, 0.0, 9250ULL + unsigned(prof), blur_u);
+        for (int y = 0; y < kH; ++y)
+          for (int x = 0; x < kW; ++x)
+            blur_m[size_t(y) * kW + x] = blur_u[size_t(y) * kW + (kW - 1 - x)];
+        caracal_detection_t du, dm;
+        caracal_detection_init(&du);
+        caracal_detection_init(&dm);
+        int nu = 0, nm = 0;
+        g_watching = true;
+        REQUIRE(caracal_detect(&cfg, r3_ws, blur_u.data(), kW, kH, kW, &du, 1, &nu) == CARACAL_OK);
+        REQUIRE(caracal_detect(&cfg, r3_ws, blur_m.data(), kW, kH, kW, &dm, 1, &nm) == CARACAL_OK);
+        g_watching = false;
+        REQUIRE(g_alloc_calls == 0);
+        REQUIRE(nu == 1 && nm == 1 && du.id == 195 && dm.id == 195 &&
+                du.mirrored == 0 && dm.mirrored == 1);
+        for (int k = 0; k < 4; ++k) {
+          REQUIRE(std::abs(dm.corners[2 * k] - (double(kW - 1) - du.corners[2 * k])) < 0.05);
+          REQUIRE(std::abs(dm.corners[2 * k + 1] - du.corners[2 * k + 1]) < 0.05);
+        }
+      }
+    }
+
+    // 3. B-BUG-P1-14: Multi-marker mirrored motion blur (both 2 mirrored markers AND
+    //    1 unmirrored + 1 mirrored placed at symmetric x and w - 1 - x)!
+    for (int mode = 0; mode < 2; ++mode) {
+      // mode 0: both mirrored at t_x = -0.19 (x ~ 204) and t_x = +0.19 (x ~ 596)
+      // mode 1: id 41 unmirrored at t_x = +0.19 (x ~ 596) and id 219 mirrored at t_x = -0.19 (x ~ 204 = 800 - 596!)
+      Mat3 R0 = Mat3::rotXYZ(0.03, -0.03, 0.08);
+      // When mirror_x=true, x -> kW - 1 - x:
+      // Right half (x ~ 595 >= 400): tA_ren[0] = -0.19 if mirrored else +0.19
+      // Left half  (x ~ 204 <  400): tB_ren[0] = +0.19 (mirrored -> reflected to 204!)
+      double tA_ren[3] = {mode == 0 ? -0.19 : 0.19, -0.04, 0.68};
+      double tB_ren[3] = {0.19, -0.04, 0.68};
+      std::vector<float> sA, sB, sharp(size_t(kW) * kH, 155.0f);
+      renderSharpPerspective(CARACAL_GRID, 41, 0.18, R0, tA_ren, sA, false, /*mirror_x=*/(mode == 0));
+      renderSharpPerspective(CARACAL_GRID, 219, 0.18, R0, tB_ren, sB, false, /*mirror_x=*/true);
+      for (size_t i = 0; i < sharp.size(); ++i)
+        sharp[i] = (i % kW >= 400) ? sA[i] : sB[i];
+      std::vector<uint8_t> blurred;
+      applyShutterBlurAndVib(sharp, 12.0, 0.15, 0.0, 9303ULL + unsigned(mode), blurred);
+
+      caracal_config_t cfg;
+      caracal_config_init(&cfg);
+      cfg.profile = CARACAL_GRID;
+      cfg.side_m = 0.18;
+      cfg.detect_flags = CARACAL_FLAG_MULTIPLE | CARACAL_FLAG_ALLOW_MIRRORED |
+                         CARACAL_FLAG_POSE | CARACAL_FLAG_REFINE |
+                         CARACAL_FLAG_MOTION_BLUR;
+      cfg.camera.fx = kFx;
+      cfg.camera.fy = kFy;
+      cfg.camera.cx = kCx;
+      cfg.camera.cy = kCy;
+      caracal_detection_t dets[4];
+      for (auto &d : dets)
+        caracal_detection_init(&d);
+      int cnt = 0;
+      g_watching = true;
+      REQUIRE(caracal_detect(&cfg, r3_ws, blurred.data(), kW, kH, kW, dets, 4, &cnt) == CARACAL_OK);
+      g_watching = false;
+      REQUIRE(g_alloc_calls == 0);
+      REQUIRE(cnt == 2);
+      bool saw41 = false, saw219 = false;
+      for (int i = 0; i < cnt; ++i) {
+        if (dets[i].id == 41)
+          saw41 = (dets[i].mirrored == (mode == 0 ? 1 : 0));
+        if (dets[i].id == 219)
+          saw219 = (dets[i].mirrored == 1);
+      }
+      REQUIRE(saw41 && saw219);
+    }
+
+    // 4. B-BUG-P2-21: Dimly exposed (white <= 112 DN) blurred CARACAL_FAR marker
+    {
+      Mat3 R = Mat3::rotXYZ(0.04, 0.03, 0.10);
+      double t[3] = {0.0, 0.0, 0.62};
+      std::vector<float> sharp;
+      renderSharpPerspective(CARACAL_FAR, 73, 0.22, R, t, sharp);
+      for (float &px : sharp)
+        px = 14.0f + (px / 255.0f) * 96.0f; // dim white ~ 101 DN!
+      std::vector<uint8_t> blurred;
+      applyShutterBlurAndVib(sharp, 12.0, 0.20, 0.0, 9404ULL, blurred);
+      caracal_config_t cfg;
+      caracal_config_init(&cfg);
+      cfg.profile = CARACAL_FAR;
+      cfg.side_m = 0.22;
+      cfg.detect_flags = CARACAL_FLAG_POSE | CARACAL_FLAG_REFINE | CARACAL_FLAG_MOTION_BLUR;
+      cfg.camera.fx = kFx;
+      cfg.camera.fy = kFy;
+      cfg.camera.cx = kCx;
+      cfg.camera.cy = kCy;
+      caracal_detection_t det;
+      caracal_detection_init(&det);
+      int cnt = 0;
+      REQUIRE(caracal_detect(&cfg, r3_ws, blurred.data(), kW, kH, kW, &det, 1, &cnt) == CARACAL_OK);
+      REQUIRE(cnt == 1 && det.id == 73);
+    }
+
+    // 5. B-BUG-P2-22: Blurred CARACAL_FAR with central 2x2 logo erasure_mask AND
+    //    uncalibrated placeholder camera (POSE flag OFF, fx = fy = 1)!
+    {
+      Mat3 R = Mat3::rotXYZ(0.05, -0.04, 0.08);
+      double t[3] = {0.0, 0.0, 0.62};
+      std::vector<float> sharp;
+      renderSharpPerspective(CARACAL_FAR, 195, 0.22, R, t, sharp);
+      // Paint a bright 18x18 logo patch right over the central 2x2 payload cells!
+      for (int y = 391; y <= 409; ++y)
+        for (int x = 391; x <= 409; ++x)
+          sharp[size_t(y) * kW + x] = 210.0f;
+      std::vector<uint8_t> blurred;
+      applyShutterBlurAndVib(sharp, 12.0, 0.18, 0.0, 9505ULL, blurred);
+      caracal_config_t cfg;
+      caracal_config_init(&cfg); // leaves placeholder camera fx = fy = 1!
+      cfg.profile = CARACAL_FAR;
+      cfg.erasure_mask = 0x0000001818000000ULL;
+      cfg.detect_flags = CARACAL_FLAG_REFINE | CARACAL_FLAG_MOTION_BLUR; // POSE OFF!
+      caracal_detection_t det;
+      caracal_detection_init(&det);
+      int cnt = 0;
+      g_watching = true;
+      REQUIRE(caracal_detect(&cfg, r3_ws, blurred.data(), kW, kH, kW, &det, 1, &cnt) == CARACAL_OK);
+      g_watching = false;
+      REQUIRE(g_alloc_calls == 0);
+      REQUIRE(cnt == 1 && det.id == 195 && det.pose_valid == 0);
+    }
+    std::printf("PASS: Round 3 motion_blur regressions (P1-12, P1-13, P1-14, P2-21, P2-22)\n");
+  }
+
   std::printf("PASS: motion_blur (%d trials/cell, 0 heap allocs, 0/120 H0 false accepts, cross-ISA bit-exact)\n",
               kTrials);
   return 0;

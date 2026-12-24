@@ -385,9 +385,23 @@ struct Survey {
       if (k == 99)
         return CARACAL_NO_CONVERGENCE;
     }
-    if (evaluate(m, false, &g, &stats, out) >= bad || !reduce(g, 0) ||
-        !g.inverse(cov, 0, dim))
+    if (evaluate(m, false, &g, &stats, out) >= bad)
       return CARACAL_DEGENERATE;
+    double raw_diag[9]{};
+    for (int i = 0; i < dim; ++i) {
+      raw_diag[i] = g.a[i][i];
+      if (!(raw_diag[i] > 0.0 && isfinite(raw_diag[i])))
+        return CARACAL_DEGENERATE;
+    }
+    if (!reduce(g, 0) || !g.inverse(cov, 0, dim))
+      return CARACAL_DEGENERATE;
+    // Scale-invariant Variance Inflation Factor (VIF_i = (S^{-1})_{ii} * (H_cc)_{ii} = 1 / (1 - R_i^2)):
+    // rejects focal-depth / parallel-tilt / gauge rank deficiency that Jacobi rescaling would mask!
+    for (int i = 0; i < dim; ++i) {
+      if (!(g.a[i][i] > 1e-7 * raw_diag[i] && cov[i][i] > 0.0 &&
+            isfinite(cov[i][i]) && cov[i][i] * raw_diag[i] < 1e7))
+        return CARACAL_DEGENERATE;
+    }
     int total = stats.n[0] + stats.n[1], dof = 2 * total - 6 * count - dim;
     if (dof <= 0 || stats.n[0] < 4 || (stereo() && stats.n[1] < 4))
       return CARACAL_DEGENERATE;

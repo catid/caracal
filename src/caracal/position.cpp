@@ -474,6 +474,7 @@ static int measure(const caracal_config_t &cfg, Image im,
     return project(c, {(p.x - c.cx) / c.fx, (p.y - c.cy) / c.fy});
   };
   int n = 0;
+  double guard_sign = d.inverted ? -1. : 1.;
   auto locate = [&](double x, double y, double pitch, bool corner) {
     P p = map(x, y), a = map(x + pitch, y) - p, b = map(x, y + pitch) - p;
     if (!(p.x >= 1 && p.y >= 1 && p.x < im.w - 1 && p.y < im.h - 1 &&
@@ -481,7 +482,7 @@ static int measure(const caracal_config_t &cfg, Image im,
       return;
     if (!corner && cfg.profile >= 3 && min(a.sq(), b.sq()) < 36)
       return;
-    const double sign = d.inverted ? -1. : 1.;
+    const double sign = corner ? guard_sign : (d.inverted ? -1. : 1.);
     double sx = x > 0 ? -1 : 1, sy = y > 0 ? -1 : 1;
     auto scan = [&](P u, P v, double dir, double orth, double &offset) {
       double prev = 0, sum = 0, moment = 0;
@@ -567,6 +568,13 @@ static int measure(const caracal_config_t &cfg, Image im,
     for (int i = 0; i < 4; i++)
       locate((i == 1 || i == 2 ? 5 : -5) * step, (i >= 2 ? 5 : -5) * step, step,
              true);
+    // Payload-only inverted FAR markers report d.inverted == 1 while retaining a normal dark-on-white guard:
+    if (n == 0 && d.inverted && cfg.profile == CARACAL_FAR) {
+      guard_sign = 1.;
+      for (int i = 0; i < 4; i++)
+        locate((i == 1 || i == 2 ? 5 : -5) * step, (i >= 2 ? 5 : -5) * step,
+               step, true);
+    }
     if (cfg.profile >= 3) {
       int size = cfg.profile == 3 ? 88 : 66;
       for (int y = 1; y < size; y++)

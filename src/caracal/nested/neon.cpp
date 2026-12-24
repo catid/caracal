@@ -1,4 +1,4 @@
-#if defined(__aarch64__) || defined(__ARM_NEON)
+#if defined(__aarch64__) || defined(_M_ARM64)
 #include "code.hpp"
 #include <arm_neon.h>
 #define LANES 8

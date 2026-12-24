@@ -148,7 +148,7 @@ if(NOT MSVC AND (_caracal_target_x86_64 OR _caracal_target_x86_32 OR _caracal_ap
         endif()
     endif()
 endif()
-if(_caracal_target_aarch64 OR _caracal_target_arm_neon OR _caracal_apple_universal)
+if(_caracal_target_aarch64 OR _caracal_apple_universal)
     target_sources(caracal_obj PRIVATE ${core}/fwht_neon.cpp ${ms}/neon.cpp)
     if(_caracal_target_aarch64 AND NOT MSVC)
         target_compile_options(caracal_obj PRIVATE -march=armv8-a)

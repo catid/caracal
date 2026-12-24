@@ -142,6 +142,48 @@ struct Scene {
             a.energy = en_row[k];
           }
         }
+#elif defined(__SSE2__)
+        if (!im.hflip && !im.invert) {
+          const uint8_t *r0 = im.data + ptrdiff_t(4 * y) * im.stride;
+          const uint8_t *r1 = r0 + im.stride;
+          const uint8_t *r2 = r1 + im.stride;
+          const uint8_t *r3 = r2 + im.stride;
+          const __m128i v246 = _mm_set1_epi8(char(uint8_t(246)));
+          const __m128i vz = _mm_setzero_si128();
+          for (; x + 4 <= nx; x += 4) {
+            __m128i v0 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(r0 + 4 * x));
+            __m128i v1 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(r1 + 4 * x));
+            __m128i v2 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(r2 + 4 * x));
+            __m128i v3 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(r3 + 4 * x));
+            __m128i mn = _mm_min_epu8(_mm_min_epu8(v0, v1), _mm_min_epu8(v2, v3));
+            __m128i mx = _mm_max_epu8(_mm_max_epu8(v0, v1), _mm_max_epu8(v2, v3));
+            mn = _mm_min_epu8(mn, _mm_srli_epi32(mn, 16));
+            mn = _mm_min_epu8(mn, _mm_srli_epi32(mn, 8));
+            mx = _mm_max_epu8(mx, _mm_srli_epi32(mx, 16));
+            mx = _mm_max_epu8(mx, _mm_srli_epi32(mx, 8));
+
+            __m128i c0 = _mm_cmpeq_epi8(_mm_max_epu8(v0, v246), v0);
+            __m128i c1 = _mm_cmpeq_epi8(_mm_max_epu8(v1, v246), v1);
+            __m128i c2 = _mm_cmpeq_epi8(_mm_max_epu8(v2, v246), v2);
+            __m128i c3 = _mm_cmpeq_epi8(_mm_max_epu8(v3, v246), v3);
+            __m128i s = _mm_sub_epi8(_mm_sub_epi8(vz, c0), c1);
+            s = _mm_sub_epi8(_mm_sub_epi8(s, c2), c3);
+
+            uint32_t lo_w[4], hi_w[4], sat_w[4];
+            _mm_storeu_si128(reinterpret_cast<__m128i *>(lo_w), mn);
+            _mm_storeu_si128(reinterpret_cast<__m128i *>(hi_w), mx);
+            _mm_storeu_si128(reinterpret_cast<__m128i *>(sat_w), s);
+            for (int k = 0; k < 4; ++k) {
+              auto &a = t[y * nx + x + k];
+              a.low = uint8_t(lo_w[k] & 0xFFu);
+              a.high = uint8_t(hi_w[k] & 0xFFu);
+              a.head = -1;
+              a.parent = -1;
+              a.count = 1;
+              a.energy = ((sat_w[k] * 0x01010101u) >> 24) >= 7u ? -1 : 0;
+            }
+          }
+        }
 #endif
         for (; x < nx; x++) {
           int lo = 255, hi = 0, sat = 0;
@@ -247,6 +289,22 @@ struct Scene {
             return n;
         }
         continue;
+      }
+#elif defined(__SSE2__)
+      if (!im.hflip && !im.invert && x >= 2 && x + 6 <= im.w && y >= 2 &&
+          y + 6 <= im.h) {
+        const ptrdiff_t s = im.stride;
+        const uint8_t *r0 = im.data + ptrdiff_t(y) * s + x;
+        uint32_t w0, w1, w2, w3;
+        memcpy(&w0, r0, 4);
+        memcpy(&w1, r0 + s, 4);
+        memcpy(&w2, r0 + 2 * s, 4);
+        memcpy(&w3, r0 + 3 * s, 4);
+        __m128i rows4 = _mm_setr_epi32(int(w0), int(w1), int(w2), int(w3));
+        __m128i vth = _mm_set1_epi8(char(uint8_t(th)));
+        if (_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_min_epu8(rows4, vth), vth)) ==
+            0xFFFF)
+          continue;
       }
 #endif
       for (int j = y; j < y + 4; j++)
@@ -548,7 +606,7 @@ Hit decode(Image im, Layout l, H h, double bs, bool raw = false, int small = 0,
     double mid = .5 * (levels.black + levels.white);
     double range = max(20., levels.white - levels.black);
     double val = 2 * (z - mid) / range;
-    if (!l.linear && !raw && pitch > 3.5 && light != Lighting::Clusters) {
+    if (!raw && pitch > 3.5 && light != Lighting::Clusters) {
       // The darker guard strip is the local illumination reference.
       // Compress bright outliers around the measured midpoint.
       double pivot = mid;
@@ -566,9 +624,6 @@ Hit decode(Image im, Layout l, H h, double bs, bool raw = false, int small = 0,
   if (norm < (small ? 6500 : 65000))
     return {};
   if (mlse) {
-#ifdef CARACAL_ABLATE_MLSE
-    return {};
-#endif
     if (!(farPitch < 1.8))
       return {};
     sequence(y, step);
@@ -795,7 +850,8 @@ bool contours(Image im, Run *runs, int capacity, P *points, int threshold,
     }
     return i;
   };
-  for (int y = 0; y < im.h; y++) {
+  bool saturated = false;
+  for (int y = 0; y < im.h && !saturated; y++) {
     int prev = first;
     first = n;
 #if defined(__aarch64__)
@@ -814,8 +870,10 @@ bool contours(Image im, Run *runs, int capacity, P *points, int threshold,
           x += 16;
         while (x < im.w && row[x] < th8)
           ++x;
-        if (n == capacity)
-          return false;
+        if (n == capacity) {
+          saturated = true;
+          break;
+        }
         runs[n] = {n, -1, -1, x - a, uint16_t(a), uint16_t(x), uint16_t(y)};
         while (prev < first && runs[prev].end < a + (threshold > 100))
           ++prev;
@@ -843,8 +901,10 @@ bool contours(Image im, Run *runs, int capacity, P *points, int threshold,
           break;
         int a = x++;
         x = wasm_skip_lt_u8(row, x, im.w, th8, im.invert);
-        if (n == capacity)
-          return false;
+        if (n == capacity) {
+          saturated = true;
+          break;
+        }
         runs[n] = {n, -1, -1, x - a, uint16_t(a), uint16_t(x), uint16_t(y)};
         while (prev < first && runs[prev].end < a + (threshold > 100))
           ++prev;
@@ -894,8 +954,10 @@ bool contours(Image im, Run *runs, int capacity, P *points, int threshold,
         }
         while (x < im.w && row[x] < threshold)
           ++x;
-        if (n == capacity)
-          return false;
+        if (n == capacity) {
+          saturated = true;
+          break;
+        }
         runs[n] = {n, -1, -1, x - a, uint16_t(a), uint16_t(x), uint16_t(y)};
         while (prev < first && runs[prev].end < a + (threshold > 100))
           ++prev;
@@ -922,8 +984,10 @@ bool contours(Image im, Run *runs, int capacity, P *points, int threshold,
       int a = x++;
       while (x < im.w && ink(im.at(x, y), x, y))
         ++x;
-      if (n == capacity)
-        return false;
+      if (n == capacity) {
+        saturated = true;
+        break;
+      }
       runs[n] = {n, -1, -1, x - a, uint16_t(a), uint16_t(x), uint16_t(y)};
       while (prev < first && runs[prev].end < a + (threshold > 100))
         ++prev;
@@ -1082,7 +1146,7 @@ size_t frameBytes(int w, int h) {
 //            -> evidence and support gates -> refinement -> metric pose
 static int detectImpl(const ReaderConfig *cfg, caracal_workspace_t ws,
                       const uint8_t *data, int w, int h, int stride,
-                      caracal_detection_t *out, int capacity, bool linear) {
+                      caracal_detection_t *out, int capacity) {
   using namespace caracal;
   auto need = frameBytes(w, h);
   if (!need || ws.bytes < need || !cfg || !data || !ws.data || !out ||
@@ -1094,7 +1158,6 @@ static int detectImpl(const ReaderConfig *cfg, caracal_workspace_t ws,
   Layout l = layout(cfg->profile, cfg->print_width);
   l.mask = cfg->erasure_mask;
   l.flags = cfg->detect_flags;
-  l.linear = linear;
   if (!l.valid() || (l.sheet && l.mask))
     return -1;
   bool allow_mir = (l.flags & CARACAL_FLAG_ALLOW_MIRRORED) != 0;
@@ -1138,11 +1201,30 @@ static int detectImpl(const ReaderConfig *cfg, caracal_workspace_t ws,
           : 0.0;
 
   auto project_hit_se3 = [&](Hit &hit) -> bool {
-    if (!(l.flags & CARACAL_FLAG_POSE) || !isfinite(cfg->fx) ||
-        !isfinite(cfg->fy) || !isfinite(cfg->cx) || !isfinite(cfg->cy) ||
-        !isfinite(cfg->side_m) || !(cfg->fx > 0 && cfg->fy > 0 &&
-                                    cfg->side_m > 0))
+    const bool valid_intrinsics =
+        (l.flags & CARACAL_FLAG_POSE) != 0 && isfinite(cfg->fx) &&
+        isfinite(cfg->fy) && isfinite(cfg->cx) && isfinite(cfg->cy) &&
+        isfinite(cfg->side_m) && cfg->fx > 4.0 && cfg->fy > 4.0 &&
+        cfg->side_m > 0.0;
+    if (!valid_intrinsics) {
+      Quad qc = hit.h.corners(l.width * 0.5);
+      double sgn0 = 0.0;
+      for (int i = 0; i < 4; ++i) {
+        if (!isfinite(qc[i].x) || !isfinite(qc[i].y) ||
+            abs(qc[i].x) > 1e6 || abs(qc[i].y) > 1e6)
+          return false;
+        P e1 = qc[(i + 1) & 3] - qc[i];
+        P e2 = qc[(i + 2) & 3] - qc[(i + 1) & 3];
+        double cr = e1.cross(e2);
+        if (!(abs(cr) > 4.0))
+          return false;
+        if (i == 0)
+          sgn0 = cr;
+        else if (cr * sgn0 <= 0.0)
+          return false;
+      }
       return true;
+    }
     const auto *ws_b = static_cast<const uint8_t *>(ws.data);
     const size_t sc_off = size_t(l.scratch - ws_b);
     double R_se3[9]{}, tr_se3[3]{};
@@ -1216,11 +1298,7 @@ static int detectImpl(const ReaderConfig *cfg, caracal_workspace_t ws,
     return true;
   };
 
-  auto commit_on = [&](Hit &&hit, Image active_im) {
-    if (hit.id < 0)
-      return false;
-    if (found >= capacity)
-      return true;
+  auto overlaps_committed = [&](const H &hh) {
     for (int j = 0; j < found; j++) {
       Quad qj;
       P cj{};
@@ -1228,15 +1306,25 @@ static int detectImpl(const ReaderConfig *cfg, caracal_workspace_t ws,
         qj[i] = {out[j].corners[2 * i], out[j].corners[2 * i + 1]};
         cj = cj + qj[i] * .25;
       }
-      P uv_in_j = fromQuad(qj, 1).inv()(hit.h().x, hit.h().y);
+      P uv_in_j = fromQuad(qj, 1).inv()(hh().x, hh().y);
       if (isfinite(uv_in_j.x) && isfinite(uv_in_j.y) &&
           max(abs(uv_in_j.x), abs(uv_in_j.y)) <= 1.05)
-        return false;
-      P j_in_hit = hit.h.inv()(cj.x, cj.y);
+        return true;
+      P j_in_hit = hh.inv()(cj.x, cj.y);
       if (isfinite(j_in_hit.x) && isfinite(j_in_hit.y) &&
           max(abs(j_in_hit.x), abs(j_in_hit.y)) <= l.width * .525)
-        return false;
+        return true;
     }
+    return false;
+  };
+
+  auto commit_on = [&](Hit &&hit, Image active_im) {
+    if (hit.id < 0)
+      return false;
+    if (found >= capacity)
+      return true;
+    if (overlaps_committed(hit.h))
+      return false;
     if (cfg->refine) {
       const auto *ws_base = static_cast<const uint8_t *>(ws.data);
       const size_t scratch_off = size_t(l.scratch - ws_base);
@@ -1273,7 +1361,7 @@ static int detectImpl(const ReaderConfig *cfg, caracal_workspace_t ws,
         // even when multiple == true, Scene/t/comps sit AFTER pts (l.scratch + 131072 + 393216 = +524 KiB >> sizeof(BlurFixedScratch))!
         H saved_h = hit.h;
         if (!superResolveHitMotionBlur(active_im, l, l.scratch,
-                                       ws.bytes - scratch_off, blur_len, hit) ||
+                                       ws.bytes - scratch_off, hit) ||
             !project_hit_se3(hit)) {
           hit.h = saved_h;
           refine(active_im, l, hit);
@@ -1312,23 +1400,7 @@ static int detectImpl(const ReaderConfig *cfg, caracal_workspace_t ws,
       return false;
     if (found >= capacity)
       return true;
-    for (int j = 0; j < found; j++) {
-      Quad qj;
-      P cj{};
-      for (int i = 0; i < 4; i++) {
-        qj[i] = {out[j].corners[2 * i], out[j].corners[2 * i + 1]};
-        cj = cj + qj[i] * .25;
-      }
-      P uv_in_j = fromQuad(qj, 1).inv()(hit.h().x, hit.h().y);
-      if (isfinite(uv_in_j.x) && isfinite(uv_in_j.y) &&
-          max(abs(uv_in_j.x), abs(uv_in_j.y)) <= 1.05)
-        return false;
-      P j_in_hit = hit.h.inv()(cj.x, cj.y);
-      if (isfinite(j_in_hit.x) && isfinite(j_in_hit.y) &&
-          max(abs(j_in_hit.x), abs(j_in_hit.y)) <= l.width * .525)
-        return false;
-    }
-    if (!project_hit_se3(hit))
+    if (overlaps_committed(hit.h) || !project_hit_se3(hit))
       return false;
     pose(*cfg, l, hit, out[found++]);
     return !cfg->multiple || found >= capacity;
@@ -1344,10 +1416,16 @@ static int detectImpl(const ReaderConfig *cfg, caracal_workspace_t ws,
       if (found >= capacity || (found && !cfg->multiple))
         return true;
       Image mim{data, w, h, stride, mir_mode != 0, inv_mode};
+      int pass_iter = 0;
+      const double pre_len = (!inv_mode && !l.sheet) ? blur_len : -1.0;
+      const double pre_theta =
+          (mir_mode && blur_theta > 1e-12) ? (numbers::pi - blur_theta) : blur_theta;
       do {
         int before = found;
         Hit bh = detectMotionBlur(mim, l, blur_mem, blur_bytes,
-                                  cfg->multiple ? out : nullptr, found);
+                                  cfg->multiple ? out : nullptr, found,
+                                  pass_iter > 0, pre_len, pre_theta);
+        ++pass_iter;
         if (bh.id < 0)
           break;
         if (mir_mode)
@@ -1705,5 +1783,5 @@ Hit tiny(Image im, Layout l, P center, double size) {
 int readFrame(const ReaderConfig *cfg, caracal_workspace_t ws,
               const uint8_t *data, int w, int h, int stride,
               caracal_detection_t *out, int capacity) {
-  return detectImpl(cfg, ws, data, w, h, stride, out, capacity, false);
+  return detectImpl(cfg, ws, data, w, h, stride, out, capacity);
 }

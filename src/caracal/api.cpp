@@ -249,11 +249,13 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
     gray = buffer;
     stride = w;
   }
+  const double rect_cx = shifted ? (c.cx - cfg->offset_x_px) : c.cx;
+  const double rect_cy = shifted ? (c.cy - cfg->offset_y_px) : c.cy;
   ReaderConfig rc{caracal_profile_t(cfg->profile),
                   c.fx,
                   c.fy,
-                  c.cx,
-                  c.cy,
+                  rect_cx,
+                  rect_cy,
                   cfg->side_m,
                   0,
                   capacity > 1,
@@ -424,8 +426,8 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
     cms_config mc{{cfg->profile == CARACAL_M1 ? CMS_M1 : CMS_M3, 0, backend},
                   c.fx,
                   c.fy,
-                  c.cx,
-                  c.cy,
+                  rect_cx,
+                  rect_cy,
                   1,
                   rc.side_m,
                   bool(f & CARACAL_FLAG_FAST),

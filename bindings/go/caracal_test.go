@@ -114,3 +114,58 @@ func TestEnumAndStatusParityWithCHeader(t *testing.T) {
 		t.Fatal("active backend mismatch")
 	}
 }
+
+func TestRound3FlagsAndRenderBounds(t *testing.T) {
+	if _, err := Render(Grid, 3664, 128); err == nil {
+		t.Fatal("expected invalid marker for Grid ID 3664")
+	}
+	if _, err := Render(Array16, 4095, 128); err != nil {
+		t.Fatalf("expected Array16 ID 4095 valid, got %v", err)
+	}
+	const w, h, s = 560, 280, 240
+	t1, err := Render(Grid, 41, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t2, err := Render(Grid, 219, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := make([]byte, w*h)
+	for i := range frame {
+		frame[i] = 235
+	}
+	for y := 0; y < s; y++ {
+		for x := 0; x < s; x++ {
+			frame[(20+y)*w+(20+x)] = t1[y*s+x]
+			frame[(20+y)*w+(300+x)] = t2[y*s+x]
+		}
+	}
+	blur := make([]byte, w*h)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			sum := 0
+			for d := -3; d <= 3; d++ {
+				xx := x + d
+				if xx < 0 {
+					xx = 0
+				} else if xx >= w {
+					xx = w - 1
+				}
+				sum += int(frame[y*w+xx])
+			}
+			blur[y*w+x] = byte((sum + 3) / 7)
+		}
+	}
+	det, err := New(w, h, Grid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cam := Camera{Fx: 500, Fy: 500, Cx: 279.5, Cy: 139.5}
+	hits, err := det.DetectWithOptions(blur, w, cam, 0.16, 4, Options{
+		Flags: FlagPose | FlagRefine | FlagMotionBlur,
+	})
+	if err != nil || len(hits) != 2 {
+		t.Fatalf("expected 2 motion-blurred hits, got %d (err=%v)", len(hits), err)
+	}
+}

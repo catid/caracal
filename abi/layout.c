@@ -3,11 +3,12 @@
 #define CHECK(x, tag) typedef char check_##tag[(x) ? 1 : -1]
 #define SIZE(t, v) CHECK(sizeof(caracal_##t##_t) == (v), size_##t)
 #define OFFSET(t, f, v) CHECK(offsetof(caracal_##t##_t, f) == (v), t##_##f)
+SIZE(score, 20);
+#if UINTPTR_MAX == UINT64_MAX
 SIZE(camera, 96);
 SIZE(config, 320);
 SIZE(detection, 4192);
 SIZE(render_options, 64);
-SIZE(score, 20);
 OFFSET(config, side_m, 24);
 OFFSET(config, erasure_mask, 32);
 OFFSET(config, camera, 40);
@@ -27,10 +28,8 @@ OFFSET(calibration, yaw_std_deg, 296);
 SIZE(view_result, 112);
 SIZE(stereo, 440);
 SIZE(hand_eye, 408);
-#if UINTPTR_MAX == UINT64_MAX
 SIZE(view, 16);
 SIZE(rig_marker, 128);
-#endif
 OFFSET(calibration, sigma_dist, 136);
 OFFSET(calibration, fov_coverage_mask, 288);
 OFFSET(stereo, pose_cov, 136);
@@ -52,6 +51,7 @@ struct aligned {
   caracal_detection_t d;
 };
 CHECK(offsetof(struct aligned, d) == 8, alignment);
+#endif
 int main(void) {
   caracal_config_t c;
   caracal_config_init(&c);

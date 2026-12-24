@@ -84,6 +84,8 @@ type Options struct {
 	Prior                                  *Detection
 	ReadoutTime, SigmaPx, OffsetX, OffsetY float64
 	Angular, Linear                        [3]float64
+	Flags                                  uint32
+	RawFlags                               bool
 	Points                                 bool
 }
 type Detection struct {
@@ -123,6 +125,9 @@ func (r *Detector) DetectWithOptions(gray []byte, stride int, camera Camera, sid
 	if len(r.scratch) == 0 || stride < r.w || stride > 2147483647 || int64(stride)*int64(r.h-1)+int64(r.w) > int64(len(gray)) || capacity < 1 || capacity > 65536 {
 		return nil, errors.New("invalid frame or capacity")
 	}
+	if options.Flags > 255 {
+		return nil, errors.New("invalid flags")
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var cfg C.caracal_config_t
@@ -152,7 +157,10 @@ func (r *Detector) DetectWithOptions(gray []byte, stride int, camera Camera, sid
 	c.fx, c.fy, c.cx, c.cy = C.double(camera.Fx), C.double(camera.Fy), C.double(camera.Cx), C.double(camera.Cy)
 	c.k1, c.k2, c.k3, c.k4 = C.double(camera.K[0]), C.double(camera.K[1]), C.double(camera.K[2]), C.double(camera.K[3])
 	c.p1, c.p2 = C.double(camera.P[0]), C.double(camera.P[1])
-	if capacity > 1 {
+	if options.RawFlags || options.Flags != 0 {
+		cfg.detect_flags = C.uint32_t(options.Flags)
+	}
+	if capacity > 1 && !options.RawFlags {
 		cfg.detect_flags |= C.CARACAL_FLAG_MULTIPLE
 	}
 	out := make([]C.caracal_detection_t, capacity)
@@ -213,7 +221,11 @@ func (r *Detector) DetectWithOptions(gray []byte, stride int, camera Camera, sid
 
 // Render returns an antialiased square print with the default quiet zone.
 func Render(profile, id, pixels int) ([]byte, error) {
-	if profile < Far || profile > SC2 || id < 0 || id > 4095 || pixels < 16 || pixels > 16384 {
+	maxID := 3663
+	if profile == Array16 {
+		maxID = 4095
+	}
+	if profile < Far || profile > SC2 || id < 0 || id > maxID || pixels < 16 || pixels > 16384 {
 		return nil, errors.New("invalid marker")
 	}
 	var o C.caracal_render_options_t
