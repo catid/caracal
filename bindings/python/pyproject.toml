@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "purrfec-caracal"
-version = "1.0.0"
+version = "1.0.1"
 description = "Occlusion-tolerant Walsh-Hadamard fiducial marker detection, 6-DoF pose estimation, and camera calibration (CARACAL_1.0)"
 readme = "README.md"
 license = "BSD-3-Clause"
