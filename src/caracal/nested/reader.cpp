@@ -170,11 +170,12 @@ int cms_detect(const cms_config *c, void *mem, size_t bytes,
     }
   bool textured = turns > 12 || extreme > 135;
   bool local = extreme > 440 && textured;
+  ProjPatch proj{};
   auto hit =
-      local ? mesh(p, c->print, scratch) : coarse(p, c->print, scratch, false);
+      local ? mesh(p, *c, scratch, &proj) : coarse(p, c->print, scratch, false);
   if (hit.id < 0)
     hit = local      ? coarse(p, c->print, scratch, false)
-          : textured ? mesh(p, c->print, scratch)
+          : textured ? mesh(p, *c, scratch, &proj)
                      : Hit{};
   if (hit.id < 0 && projective(p, *c, scratch, *out))
     return 1;
@@ -200,6 +201,6 @@ int cms_detect(const cms_config *c, void *mem, size_t bytes,
   }
   if (!pose(*c, hit, *out))
     return 0;
-  quadfit::meshPose(p, *c, hit, *out);
+  quadfit::meshPose(p, *c, hit, *out, &proj);
   return 1;
 }

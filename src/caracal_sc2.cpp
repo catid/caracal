@@ -1011,6 +1011,152 @@ bool measure_subpixel_spot(const uint8_t *gray, int w, int h, int stride,
   return true;
 }
 
+// Pose-projected elliptical-aperture subpixel spot detector with exact 10-FLOP
+// pole-polar perspective disk-center bias correction (CA-ALG-R4-03):
+//   p = m - 4 * C * c / (1 + c^T * (m - x_pp)) = m - (4 / d_m) * C * g,
+// where g = [n_x / f_x, n_y / f_y]^T and d_m = n_z + g_x*(m_x - c_x) + g_y*(m_y - c_y).
+bool measure_subpixel_spot_persp(const uint8_t *gray, const CamIntr &cam,
+                                 int stride, const uint16_t *bg_q8,
+                                 bool invert, const Sc2Pose &pose, double wx,
+                                 double wy, double r_disk_m, double r_iso_m,
+                                 double dark_floor_norm, double min_norm,
+                                 double &out_u, double &out_v,
+                                 double *out_up = nullptr,
+                                 double *out_vp = nullptr) noexcept {
+  const Vec3 q = pose.R * Vec3{wx, wy, 0.0} + pose.t;
+  if (!(q.z > 1e-6))
+    return false;
+  const double inv_z = 1.0 / q.z;
+  const double inv_z2 = inv_z * inv_z;
+  const double u_pred = cam.fx * (q.x * inv_z) + cam.cx;
+  const double v_pred = cam.fy * (q.y * inv_z) + cam.cy;
+  if (!std::isfinite(u_pred) || !std::isfinite(v_pred))
+    return false;
+  if (out_up)
+    *out_up = u_pred;
+  if (out_vp)
+    *out_vp = v_pred;
+
+  // Exact 2x2 local board-to-pixel Jacobian J = d(u, v) / d(X, Y)
+  const double j00 = cam.fx * (pose.R.m[0][0] * q.z - q.x * pose.R.m[2][0]) * inv_z2;
+  const double j01 = cam.fx * (pose.R.m[0][1] * q.z - q.x * pose.R.m[2][1]) * inv_z2;
+  const double j10 = cam.fy * (pose.R.m[1][0] * q.z - q.y * pose.R.m[2][0]) * inv_z2;
+  const double j11 = cam.fy * (pose.R.m[1][1] * q.z - q.y * pose.R.m[2][1]) * inv_z2;
+
+  const double jj_xx = j00 * j00 + j01 * j01;
+  const double jj_xy = j00 * j10 + j01 * j11;
+  const double jj_yy = j10 * j10 + j11 * j11;
+
+  // Regularized elliptical isolation metric S = r_iso^2 * J * J^T + r_psf^2 * I_2
+  const double r_iso2 = r_iso_m * r_iso_m;
+  constexpr double kPsfPad2 = 1.25 * 1.25;
+  const double s_xx = r_iso2 * jj_xx + kPsfPad2;
+  const double s_xy = r_iso2 * jj_xy;
+  const double s_yy = r_iso2 * jj_yy + kPsfPad2;
+  const double det_s = s_xx * s_yy - s_xy * s_xy;
+  if (!(det_s > 1e-4 && std::isfinite(det_s)))
+    return false;
+  const double inv_det_s = 1.0 / det_s;
+
+  const double rx_box = std::max(2.2, std::sqrt(s_xx));
+  const double ry_box = std::max(2.2, std::sqrt(s_yy));
+  const double raw_u = cam.mirror_x ? (double(cam.w - 1) - u_pred) : u_pred;
+  if (raw_u < rx_box + 1.0 || v_pred < ry_box + 1.0 ||
+      raw_u > double(cam.w - 1) - rx_box - 1.0 ||
+      v_pred > double(cam.h - 1) - ry_box - 1.0)
+    return false;
+
+  const int x0 = int(std::floor(raw_u - ( bg_q8 ? rx_box : (1.25 * rx_box) )));
+  const int x1 = int(std::ceil(raw_u + ( bg_q8 ? rx_box : (1.25 * rx_box) )));
+  const int y0 = int(std::floor(v_pred - ( bg_q8 ? ry_box : (1.25 * ry_box) )));
+  const int y1 = int(std::ceil(v_pred + ( bg_q8 ? ry_box : (1.25 * ry_box) )));
+  if (x0 < 0 || y0 < 0 || x1 >= cam.w || y1 >= cam.h)
+    return false;
+
+  double local_bg = 0.0;
+  if (!bg_q8) {
+    double bsum = 0.0;
+    int bcnt = 0;
+    for (int y = y0; y <= y1; ++y) {
+      const uint8_t *grow = gray + ptrdiff_t(y) * stride;
+      const double dy = double(y) - v_pred;
+      for (int x = x0; x <= x1; ++x) {
+        const double dx_raw = double(x) - raw_u;
+        const double dx = cam.mirror_x ? -dx_raw : dx_raw;
+        const double d2 = (s_yy * dx * dx - 2.0 * s_xy * dx * dy + s_xx * dy * dy) * inv_det_s;
+        if (d2 >= 0.6724 && d2 <= 1.5625) { // d_norm in [0.82, 1.25]
+          const double val = double(grow[x]) * (1.0 / 255.0);
+          bsum += invert ? (1.0 - val) : val;
+          ++bcnt;
+        }
+      }
+    }
+    if (bcnt < 4)
+      return false;
+    local_bg = bsum / bcnt;
+  }
+
+  constexpr double kInvTaper = 1.0 / 0.27;
+  const int ix0 = std::max(0, int(std::floor(raw_u - rx_box)));
+  const int ix1 = std::min(cam.w - 1, int(std::ceil(raw_u + rx_box)));
+  const int iy0 = std::max(0, int(std::floor(v_pred - ry_box)));
+  const int iy1 = std::min(cam.h - 1, int(std::ceil(v_pred + ry_box)));
+
+  double sw = 0.0, sdx = 0.0, sdy = 0.0;
+  for (int y = iy0; y <= iy1; ++y) {
+    const uint8_t *grow = gray + ptrdiff_t(y) * stride;
+    const uint16_t *brow = bg_q8 ? (bg_q8 + size_t(y) * cam.w) : nullptr;
+    const double dy = double(y) - v_pred;
+    for (int x = ix0; x <= ix1; ++x) {
+      const double dx_raw = double(x) - raw_u;
+      const double dx = cam.mirror_x ? -dx_raw : dx_raw;
+      const double d2 = (s_yy * dx * dx - 2.0 * s_xy * dx * dy + s_xx * dy * dy) * inv_det_s;
+      if (d2 >= 1.0)
+        continue;
+      double hp_norm = 0.0;
+      if (brow) {
+        const int pq = int(grow[x]) << 8;
+        const int hq = invert ? (pq - int(brow[x])) : (int(brow[x]) - pq);
+        hp_norm = double(hq) * (1.0 / 65280.0);
+      } else {
+        const double val = double(grow[x]) * (1.0 / 255.0);
+        hp_norm = local_bg - (invert ? (1.0 - val) : val);
+      }
+      if (hp_norm <= dark_floor_norm)
+        continue;
+      const double d_norm = std::sqrt(std::max(0.0, d2));
+      const double wt = (hp_norm - dark_floor_norm) * taper((1.0 - d_norm) * kInvTaper);
+      sw += wt;
+      sdx += wt * dx;
+      sdy += wt * dy;
+    }
+  }
+  if (!(sw >= min_norm))
+    return false;
+
+  double um = u_pred + sdx / sw;
+  double vm = v_pred + sdy / sw;
+
+  // 10-FLOP pole-polar disk-center perspective bias correction:
+  const Vec3 n = pose.R.col(0).cross(pose.R.col(1));
+  const double gx = n.x / cam.fx;
+  const double gy = n.y / cam.fy;
+  const double dm = n.z + gx * (um - cam.cx) + gy * (vm - cam.cy);
+  if (std::abs(dm) > 0.05) {
+    const double c_scale = 0.25 * r_disk_m * r_disk_m;
+    const double Cxx = c_scale * jj_xx;
+    const double Cxy = c_scale * jj_xy;
+    const double Cyy = c_scale * jj_yy;
+    const double k = 4.0 / dm;
+    um -= k * (Cxx * gx + Cxy * gy);
+    vm -= k * (Cxy * gx + Cyy * gy);
+  }
+
+  out_u = um;
+  out_v = vm;
+  return true;
+}
+
 // ============================================================================
 // PATH A: 16-Ring Golden-Angle Concentric Constellation Acquisition & Fit
 // ============================================================================
@@ -1409,17 +1555,26 @@ bool fit_concentric_from_pose(const CamIntr &cam, double side_m,
       const double rad = 0.115 * s + 1.5;
       const double min_norm = 0.08 * s * s * (0.030 * 0.030);
 
+      const double r_disk_m = kPrimaryDiscScale * kSc2RingUR[j] * side_m;
+      const double r_iso_m = 0.115 * kSc2RingUR[j] * side_m;
       for (int k = 0; k < 10 && n_obs < 192; ++k) {
         const double wx = kSc2PrimaryU[j][k][0] * side_m;
         const double wy = kSc2PrimaryU[j][k][1] * side_m;
-        double up, vp;
-        if (!project_pt(cam, pose, wx, wy, up, vp))
-          continue;
         double um, vm;
-        if (!measure_subpixel_spot(gray, cam.w, cam.h, stride, bg_q8, invert,
-                                   cam.mirror_x, up, vp, rad, 0.048, min_norm,
-                                   um, vm))
-          continue;
+        if (outer == 0 || !(rmse <= 1.20)) {
+          double up, vp;
+          if (!project_pt(cam, pose, wx, wy, up, vp))
+            continue;
+          if (!measure_subpixel_spot(gray, cam.w, cam.h, stride, bg_q8, invert,
+                                     cam.mirror_x, up, vp, rad, 0.048, min_norm,
+                                     um, vm))
+            continue;
+        } else {
+          if (!measure_subpixel_spot_persp(gray, cam, stride, bg_q8, invert, pose,
+                                           wx, wy, r_disk_m, r_iso_m, 0.048,
+                                           min_norm, um, vm))
+            continue;
+        }
         const double edge_d =
             std::min(std::min(um, double(cam.w - 1) - um),
                       std::min(vm, double(cam.h - 1) - vm)) -
@@ -1895,16 +2050,16 @@ bool track_debruijn_from_pose(const CamIntr &cam, double side_m,
   int n_refined = 0;
   for (int outer = 0; outer < 3; ++outer) {
     const double rad = std::max(2.2, 0.18 * s_cell + 1.1);
+    const double pitch_m = ((tier == 0) ? kTierMPitchU : kTierFPitchU) * side_m;
+    const double r_disk_m = kAncRadScale * pitch_m;
+    const double r_iso_m = 0.195 * pitch_m;
     n_refined = 0;
     for (int i = 0; i < n_matched; ++i) {
-      double up, vp;
-      if (!project_pt(cam, pose, dw.world_pts[i].x, dw.world_pts[i].y, up, vp))
-        continue;
-      // Reject gross dirt-occluded outliers (> 0.22 * s_cell from initial blob)
-      double um, vm;
-      if (!measure_subpixel_spot(gray, cam.w, cam.h, stride, bg_q8, invert,
-                                 cam.mirror_x, up, vp, rad, 0.042, 0.035, um,
-                                 vm))
+      double up, vp, um, vm;
+      if (!measure_subpixel_spot_persp(gray, cam, stride, bg_q8, invert, pose,
+                                       dw.world_pts[i].x, dw.world_pts[i].y,
+                                       r_disk_m, r_iso_m, 0.042, 0.035, um, vm,
+                                       &up, &vp))
         continue;
       if (std::hypot(um - up, vm - vp) > 0.28 * s_cell)
         continue;
@@ -2778,16 +2933,25 @@ bool detect_debruijn_blind(const CamIntr &cam, double side_m,
     const double s_cur = pitch * f_mean / z_vis;
     const double rad = std::max(2.2, 0.18 * s_cur + 1.1);
 
+    const double r_disk_m = kAncRadScale * pitch;
+    const double r_iso_m = 0.195 * pitch;
     int n_ok = 0;
     for (int k = 0; k < n_cur; ++k) {
-      double up, vp;
-      if (!project_pt(cam, pose, dw.world_pts[k].x, dw.world_pts[k].y, up, vp))
-        continue;
-      double um, vm;
-      if (!measure_subpixel_spot(gray, cam.w, cam.h, stride, bg_q8, invert,
-                                 cam.mirror_x, up, vp, rad, 0.042, 0.035, um,
-                                 vm))
-        continue;
+      double up, vp, um, vm;
+      if (outer == 0 || !(rmse <= 1.20)) {
+        if (!project_pt(cam, pose, dw.world_pts[k].x, dw.world_pts[k].y, up, vp))
+          continue;
+        if (!measure_subpixel_spot(gray, cam.w, cam.h, stride, bg_q8, invert,
+                                   cam.mirror_x, up, vp, rad, 0.042, 0.035, um,
+                                   vm))
+          continue;
+      } else {
+        if (!measure_subpixel_spot_persp(gray, cam, stride, bg_q8, invert, pose,
+                                         dw.world_pts[k].x, dw.world_pts[k].y,
+                                         r_disk_m, r_iso_m, 0.042, 0.035, um, vm,
+                                         &up, &vp))
+          continue;
+      }
       if (std::hypot(um - up, vm - vp) > 0.30 * s_cur + 1.8)
         continue;
       const double ed = std::min(std::min(um, double(cam.w - 1) - um),
@@ -3384,8 +3548,166 @@ int sc2_extract_points(const caracal_config_t &cfg, caracal_workspace_t ws,
   const bool inv = det.inverted != 0;
   const double mir_sign = det.mirrored ? -1.0 : 1.0;
 
+  // Unified 3x3 normalized-board (u_n, v_n) -> undistorted-pixel homography H for BOTH
+  // det.pose_valid == 1 and det.pose_valid == 0 (board_h), giving identical point sets & pole-polar debiasing!
+  double h_mat[9]{};
+  bool can_homog = !use_lens;
+  if (det.pose_valid) {
+    if (!(c.fx > 4.0 && c.fy > 4.0 && cfg.side_m > 0.0))
+      can_homog = false;
+    const double sx = mir_sign * cfg.side_m;
+    const double sy = cfg.side_m;
+    const double r00 = det.rotation[0] * sx, r01 = det.rotation[1] * sy, t0 = det.translation[0];
+    const double r10 = det.rotation[3] * sx, r11 = det.rotation[4] * sy, t1 = det.translation[1];
+    const double r20 = det.rotation[6] * sx, r21 = det.rotation[7] * sy, t2 = det.translation[2];
+    h_mat[0] = c.fx * r00 + c.cx * r20;
+    h_mat[1] = c.fx * r01 + c.cx * r21;
+    h_mat[2] = c.fx * t0 + c.cx * t2;
+    h_mat[3] = c.fy * r10 + c.cy * r20;
+    h_mat[4] = c.fy * r11 + c.cy * r21;
+    h_mat[5] = c.fy * t1 + c.cy * t2;
+    h_mat[6] = r20;
+    h_mat[7] = r21;
+    h_mat[8] = t2;
+  } else {
+    for (int i = 0; i < 8; ++i)
+      h_mat[i] = det.board_h[i];
+    h_mat[8] = 1.0;
+  }
+  const double m20 = h_mat[3] * h_mat[7] - h_mat[4] * h_mat[6];
+  const double m21 = h_mat[1] * h_mat[6] - h_mat[0] * h_mat[7];
+  const double m22 = h_mat[0] * h_mat[4] - h_mat[1] * h_mat[3];
+
+  auto extract_spot_homog = [&](double un, double vn, double r_disk_u,
+                                double r_iso_u, double fallback_rad,
+                                double dark_fl, double min_nm,
+                                double &out_u, double &out_v) -> bool {
+    double up, vp, pad_px;
+    if (!project_uv(un, vn, up, vp, pad_px))
+      return false;
+    if (!can_homog) {
+      return measure_subpixel_spot(gray, w, h, stride, bg_q8, inv, false, up,
+                                   vp, fallback_rad, dark_fl, min_nm, out_u,
+                                   out_v);
+    }
+    const double den = h_mat[6] * un + h_mat[7] * vn + h_mat[8];
+    if (!(std::isfinite(den) && std::abs(den) > 1e-9))
+      return false;
+    const double inv_den = 1.0 / den;
+    const double j00 = (h_mat[0] - up * h_mat[6]) * inv_den;
+    const double j01 = (h_mat[1] - up * h_mat[7]) * inv_den;
+    const double j10 = (h_mat[3] - vp * h_mat[6]) * inv_den;
+    const double j11 = (h_mat[4] - vp * h_mat[7]) * inv_den;
+    const double jj_xx = j00 * j00 + j01 * j01;
+    const double jj_xy = j00 * j10 + j01 * j11;
+    const double jj_yy = j10 * j10 + j11 * j11;
+
+    const double r_iso2 = r_iso_u * r_iso_u;
+    constexpr double kPsfPad2 = 1.25 * 1.25;
+    const double s_xx = r_iso2 * jj_xx + kPsfPad2;
+    const double s_xy = r_iso2 * jj_xy;
+    const double s_yy = r_iso2 * jj_yy + kPsfPad2;
+    const double det_s = s_xx * s_yy - s_xy * s_xy;
+    if (!(det_s > 1e-4 && std::isfinite(det_s)))
+      return false;
+    const double inv_det_s = 1.0 / det_s;
+
+    const double rx_box = std::max(2.2, std::sqrt(s_xx));
+    const double ry_box = std::max(2.2, std::sqrt(s_yy));
+    if (up < rx_box + 1.0 || vp < ry_box + 1.0 ||
+        up > double(w - 1) - rx_box - 1.0 ||
+        vp > double(h - 1) - ry_box - 1.0)
+      return false;
+
+    const double hpad = bg_q8 ? 1.0 : 1.25;
+    const int x0 = int(std::floor(up - hpad * rx_box));
+    const int x1 = int(std::ceil(up + hpad * rx_box));
+    const int y0 = int(std::floor(vp - hpad * ry_box));
+    const int y1 = int(std::ceil(vp + hpad * ry_box));
+    if (x0 < 0 || y0 < 0 || x1 >= w || y1 >= h)
+      return false;
+
+    double local_bg = 0.0;
+    if (!bg_q8) {
+      double bsum = 0.0;
+      int bcnt = 0;
+      for (int y = y0; y <= y1; ++y) {
+        const uint8_t *grow = gray + ptrdiff_t(y) * stride;
+        const double dy = double(y) - vp;
+        for (int x = x0; x <= x1; ++x) {
+          const double dx = double(x) - up;
+          const double d2 = (s_yy * dx * dx - 2.0 * s_xy * dx * dy + s_xx * dy * dy) * inv_det_s;
+          if (d2 >= 0.6724 && d2 <= 1.5625) {
+            const double val = double(grow[x]) * (1.0 / 255.0);
+            bsum += inv ? (1.0 - val) : val;
+            ++bcnt;
+          }
+        }
+      }
+      if (bcnt < 4)
+        return false;
+      local_bg = bsum / bcnt;
+    }
+
+    constexpr double kInvTaper = 1.0 / 0.27;
+    const int ix0 = std::max(0, int(std::floor(up - rx_box)));
+    const int ix1 = std::min(w - 1, int(std::ceil(up + rx_box)));
+    const int iy0 = std::max(0, int(std::floor(vp - ry_box)));
+    const int iy1 = std::min(h - 1, int(std::ceil(vp + ry_box)));
+
+    double sw = 0.0, sdx = 0.0, sdy = 0.0;
+    for (int y = iy0; y <= iy1; ++y) {
+      const uint8_t *grow = gray + ptrdiff_t(y) * stride;
+      const uint16_t *brow = bg_q8 ? (bg_q8 + size_t(y) * w) : nullptr;
+      const double dy = double(y) - vp;
+      for (int x = ix0; x <= ix1; ++x) {
+        const double dx = double(x) - up;
+        const double d2 = (s_yy * dx * dx - 2.0 * s_xy * dx * dy + s_xx * dy * dy) * inv_det_s;
+        if (d2 >= 1.0)
+          continue;
+        double hp_norm = 0.0;
+        if (brow) {
+          const int pq = int(grow[x]) << 8;
+          const int hq = inv ? (pq - int(brow[x])) : (int(brow[x]) - pq);
+          hp_norm = double(hq) * (1.0 / 65280.0);
+        } else {
+          const double val = double(grow[x]) * (1.0 / 255.0);
+          hp_norm = local_bg - (inv ? (1.0 - val) : val);
+        }
+        if (hp_norm <= dark_fl)
+          continue;
+        const double wt = (hp_norm - dark_fl) * taper((1.0 - std::sqrt(std::max(0.0, d2))) * kInvTaper);
+        sw += wt;
+        sdx += wt * dx;
+        sdy += wt * dy;
+      }
+    }
+    if (!(sw >= min_nm))
+      return false;
+
+    double um = up + sdx / sw;
+    double vm = vp + sdy / sw;
+
+    // 10-FLOP homogeneous pole-polar disk-center perspective bias correction:
+    const double dm = m20 * um + m21 * vm + m22;
+    if (std::isfinite(dm) && std::abs(dm) > 1e-9) {
+      const double c_scale = 0.25 * r_disk_u * r_disk_u;
+      const double Cxx = c_scale * jj_xx;
+      const double Cxy = c_scale * jj_xy;
+      const double Cyy = c_scale * jj_yy;
+      const double k = 4.0 / dm;
+      um -= k * (Cxx * m20 + Cxy * m21);
+      vm -= k * (Cxy * m20 + Cyy * m21);
+    }
+    out_u = um;
+    out_v = vm;
+    return true;
+  };
+
   if (det.tier <= 1) {
     for (int j = 0; j < 16 && count < cap; ++j) {
+      const double r_disk_u = kPrimaryDiscScale * kSc2RingUR[j];
+      const double r_iso_u = 0.115 * kSc2RingUR[j];
       for (int k = 0; k < 10 && count < cap; ++k) {
         const double un = kSc2PrimaryU[j][k][0];
         const double vn = kSc2PrimaryU[j][k][1];
@@ -3395,10 +3717,9 @@ int sc2_extract_points(const caracal_config_t &cfg, caracal_workspace_t ws,
         const double s = kSc2RingUR[j] * pad_px;
         if (s <= 11.0 || s >= 450.0)
           continue;
-        const double rad = 0.115 * s + 1.5;
         double um, vm;
-        if (measure_subpixel_spot(gray, w, h, stride, bg_q8, inv, false, up, vp,
-                                  rad, 0.048, 0.08 * s * s * 0.0009, um, vm)) {
+        if (extract_spot_homog(un, vn, r_disk_u, r_iso_u, 0.115 * s + 1.5,
+                               0.048, 0.08 * s * s * 0.0009, um, vm)) {
           out[count++] = {mir_sign * un * cfg.side_m, vn * cfg.side_m, um, vm};
         }
       }
@@ -3407,6 +3728,8 @@ int sc2_extract_points(const caracal_config_t &cfg, caracal_workspace_t ws,
     const int tier = (det.tier == 2) ? 0 : 1;
     const int Nc = (tier == 0) ? 64 : 256;
     const double uP = (tier == 0) ? kTierMPitchU : kTierFPitchU;
+    const double r_disk_u = kAncRadScale * uP;
+    const double r_iso_u = 0.195 * uP;
     for (int iy = 0; iy < Nc && count < cap; ++iy) {
       for (int ix = 0; ix < Nc && count < cap; ++ix) {
         const double un = (double(ix) - (Nc - 1) * 0.5) * uP;
@@ -3421,10 +3744,10 @@ int sc2_extract_points(const caracal_config_t &cfg, caracal_workspace_t ws,
           continue;
         if (!tier_cell_active(tier, ix, iy))
           continue;
-        const double rad = std::max(2.2, 0.18 * s_cell + 1.1);
         double um, vm;
-        if (measure_subpixel_spot(gray, w, h, stride, bg_q8, inv, false, up, vp,
-                                  rad, 0.042, 0.035, um, vm)) {
+        if (extract_spot_homog(un, vn, r_disk_u, r_iso_u,
+                               std::max(2.2, 0.18 * s_cell + 1.1), 0.042, 0.035,
+                               um, vm)) {
           out[count++] = {mir_sign * un * cfg.side_m, vn * cfg.side_m, um, vm};
         }
       }

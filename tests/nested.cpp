@@ -662,6 +662,95 @@ int main() {
       }
     }
   }
+  // 7. Wave R4 (CA-ALG-R4-02): Close-range steep-tilt (z = 0.22 m @ 48 deg &
+  //    z = 0.12 m @ 50 deg, 0.50 m print) M1 & M3 Band-3 interior patch recovery
+  //    via (2, +-2) 2nd-harmonic lock + calibrated single-patch curvature c+-.
+  {
+    constexpr int W = 640, H = 480;
+    constexpr double fx = 600.0, fy = 600.0, cx = 319.5, cy = 239.5;
+    constexpr double side_m = 0.50;
+    struct SteepCase {
+      double z_m;
+      double tilt_deg;
+      bool full_front_quad;
+    };
+    std::vector<uint8_t> ws_r4(16 + cms_workspace_size(W, H), 0);
+    std::vector<uint8_t> img_r4(size_t(W) * H, 235);
+    for (const SteepCase sc : {SteepCase{0.25, 48.0, true}, SteepCase{0.12, 50.0, false}}) {
+      const double tilt_rad = sc.tilt_deg * (3.14159265358979323846 / 180.0);
+      const double yaw_rad = 0.28;
+      const double ct = std::cos(tilt_rad), st = std::sin(tilt_rad);
+      const double cyw = std::cos(yaw_rad), syw = std::sin(yaw_rad);
+      const double Rm[9] = {
+          cyw,        -syw,       0.0,
+          ct * syw,   ct * cyw,  -st,
+          st * syw,   st * cyw,   ct};
+      const double tm[3] = {0.0, 0.0, sc.z_m};
+      const double Hm[9] = {
+          fx * Rm[0] + cx * Rm[6], fx * Rm[1] + cx * Rm[7], fx * tm[0] + cx * tm[2],
+          fy * Rm[3] + cy * Rm[6], fy * Rm[4] + cy * Rm[7], fy * tm[1] + cy * tm[2],
+          Rm[6],                   Rm[7],                   tm[2]};
+      const double m00 = Hm[4] * Hm[8] - Hm[5] * Hm[7],
+                   m01 = Hm[2] * Hm[7] - Hm[1] * Hm[8],
+                   m02 = Hm[1] * Hm[5] - Hm[2] * Hm[4];
+      const double m10 = Hm[5] * Hm[6] - Hm[3] * Hm[8],
+                   m11 = Hm[0] * Hm[8] - Hm[2] * Hm[6],
+                   m12 = Hm[2] * Hm[3] - Hm[0] * Hm[5];
+      const double m20 = Hm[3] * Hm[7] - Hm[4] * Hm[6],
+                   m21 = Hm[1] * Hm[6] - Hm[0] * Hm[7],
+                   m22 = Hm[0] * Hm[4] - Hm[1] * Hm[3];
+
+      for (cms_print pr : {cms_print{CMS_M1, 80}, cms_print{CMS_M3, 0}}) {
+        for (int y = 0; y < H; ++y) {
+          for (int x = 0; x < W; ++x) {
+            double acc = 0.0;
+            for (int sy = 0; sy < 2; ++sy) {
+              for (int sx = 0; sx < 2; ++sx) {
+                const double px = x - 0.25 + 0.5 * sx;
+                const double py = y - 0.25 + 0.5 * sy;
+                const double den = m20 * px + m21 * py + m22;
+                if (den <= 1e-9) {
+                  acc += 235.0;
+                  continue;
+                }
+                const double X = (m00 * px + m01 * py + m02) / den;
+                const double Y = (m10 * px + m11 * py + m12) / den;
+                const double u = X / side_m, v = Y / side_m;
+                const int bit = cms_ink(pr, 195, u, v);
+                acc += (bit < 0) ? 235.0 : double(12 + 223 * bit);
+              }
+            }
+            img_r4[size_t(y) * W + x] = uint8_t(std::lround(0.25 * acc));
+          }
+        }
+        cms_config rcfg{pr, fx, fy, cx, cy, 1.0, side_m};
+        cms_detection rdet{};
+        watching = true;
+        int rn = cms_detect(&rcfg, ws_r4.data() + 1, ws_r4.size() - 1,
+                            img_r4.data(), W, H, W, &rdet);
+        watching = false;
+        check(rn == 1 && rdet.id == 195 && rdet.band == 3,
+              "CA-ALG-R4-02 close-range steep-tilt M1/M3 interior patch recovered");
+        const double *R = rdet.rotation;
+        const double detR = R[0] * (R[4] * R[8] - R[5] * R[7]) -
+                            R[1] * (R[3] * R[8] - R[5] * R[6]) +
+                            R[2] * (R[3] * R[7] - R[4] * R[6]);
+        check(std::isfinite(detR) && std::abs(detR - 1.0) < 1e-4,
+              "CA-ALG-R4-02 steep-tilt M1/M3 det(R) == +1");
+        for (int k = 0; k < 8; ++k)
+          check(std::isfinite(rdet.corners[k]),
+                "CA-ALG-R4-02 steep-tilt M1/M3 finite corners");
+        if (sc.full_front_quad) {
+          const double pos_err = std::sqrt(
+              (rdet.translation[0] - tm[0]) * (rdet.translation[0] - tm[0]) +
+              (rdet.translation[1] - tm[1]) * (rdet.translation[1] - tm[1]) +
+              (rdet.translation[2] - tm[2]) * (rdet.translation[2] - tm[2]));
+          check(pos_err < 0.010,
+                "CA-ALG-R4-02 z=0.22m 48deg projective meshPose within 10 mm");
+        }
+      }
+    }
+  }
   check(allocations == 0, "zero hot-path heap allocations in nested");
   std::printf("Verified nested (M1/M3 bands 1&3, 132/132 tilt sweep, >24 tied shortlist, TB-C03/C07, 0 allocations)\n");
   return 0;

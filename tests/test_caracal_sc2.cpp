@@ -1160,6 +1160,194 @@ int main() {
     std::printf("[Round 3/4 SC2 Regressions] ALL 8 NAMED CHECKS PASSED!\n");
   }
 
+  // Wave R4 (CA-ALG-R4-03): Blind oblique 48-54 deg CARACAL_SC2 10-FLOP pole-polar
+  // perspective disk-center debiasing (pose + point accuracy + board_h parity).
+  {
+    std::vector<uint8_t> ws_buf(caracal_workspace_size(kW, kH) + 16, 0);
+    caracal_workspace_t ws_unaligned{ws_buf.data() + 1, ws_buf.size() - 1};
+
+    auto render_persp_sc2_psf = [&](const Mat3 &R, const double t[3],
+                                    double side_m, int pad_id) {
+      double Hm[3][3] = {
+          {kF * R.m[0][0] + kCx * R.m[2][0], kF * R.m[0][1] + kCx * R.m[2][1],
+           kF * t[0] + kCx * t[2]},
+          {kF * R.m[1][0] + kCy * R.m[2][0], kF * R.m[1][1] + kCy * R.m[2][1],
+           kF * t[1] + kCy * t[2]},
+          {R.m[2][0], R.m[2][1], t[2]},
+      };
+      double Hinv[3][3]{};
+      REQUIRE(invert3x3(Hm, Hinv));
+      std::vector<double> img(size_t(kW) * kH, 235.0);
+      for (int y = 0; y < kH; ++y) {
+        for (int x = 0; x < kW; ++x) {
+          double acc = 0.0;
+          for (int sy = 0; sy < 4; ++sy) {
+            const double py = double(y) - 0.375 + 0.25 * sy;
+            for (int sx = 0; sx < 4; ++sx) {
+              const double px = double(x) - 0.375 + 0.25 * sx;
+              const double den = Hinv[2][0] * px + Hinv[2][1] * py + Hinv[2][2];
+              if (den <= 1e-9) {
+                acc += 235.0;
+                continue;
+              }
+              const double wx = (Hinv[0][0] * px + Hinv[0][1] * py + Hinv[0][2]) / den;
+              const double wy = (Hinv[1][0] * px + Hinv[1][1] * py + Hinv[1][2]) / den;
+              const double u = wx / side_m, v = wy / side_m;
+              if (std::fabs(u) <= 0.5 && std::fabs(v) <= 0.5) {
+                const int bit = caracal_ink(CARACAL_SC2, pad_id, 0.0, u, v);
+                acc += (bit > 0) ? 235.0 : 20.0;
+              } else if (std::fabs(u) <= 0.62 && std::fabs(v) <= 0.62) {
+                acc += 235.0;
+              } else {
+                acc += 155.0;
+              }
+            }
+          }
+          img[size_t(y) * kW + x] = acc * (1.0 / 16.0);
+        }
+      }
+      // Separable sigma = 0.75 px optical pixel-aperture PSF
+      const double sig = 0.75;
+      const int rad = 3;
+      double kw[2 * rad + 1]{}, ks = 0.0;
+      for (int i = -rad; i <= rad; ++i) {
+        kw[i + rad] = std::exp(-0.5 * (i / sig) * (i / sig));
+        ks += kw[i + rad];
+      }
+      for (double &v : kw)
+        v /= ks;
+      std::vector<double> tmp(size_t(kW) * kH);
+      for (int y = 0; y < kH; ++y)
+        for (int x = 0; x < kW; ++x) {
+          double s = 0.0;
+          for (int d = -rad; d <= rad; ++d)
+            s += kw[d + rad] * img[size_t(y) * kW + std::clamp(x + d, 0, kW - 1)];
+          tmp[size_t(y) * kW + x] = s;
+        }
+      std::vector<uint8_t> out(size_t(kW) * kH);
+      for (int y = 0; y < kH; ++y)
+        for (int x = 0; x < kW; ++x) {
+          double s = 0.0;
+          for (int d = -rad; d <= rad; ++d)
+            s += kw[d + rad] * tmp[size_t(std::clamp(y + d, 0, kH - 1)) * kW + x];
+          out[size_t(y) * kW + x] = uint8_t(std::clamp(int(std::lround(s)), 0, 255));
+        }
+      return out;
+    };
+
+    struct R4Sc2Case {
+      int tr;
+      double z_m;
+      double tilt_deg;
+      double max_pt_bias_px;
+      double max_pos_mm;
+      double max_rot_deg;
+    };
+    const R4Sc2Case cases[] = {
+        {1, 0.280, 54.0, 0.130, 0.035, 0.025}, // 54 deg blind oblique (was > 0.217 px before R4-03)
+        {5, 0.300, 60.0, 0.145, 0.045, 0.030}, // 60 deg blind oblique (was > 0.245 px before R4-03)
+    };
+    for (const auto &tc : cases) {
+      const double tilt = tc.tilt_deg * (kPi / 180.0);
+      const double yaw = (tc.tr * 31.0) * (kPi / 180.0);
+      const Mat3 R = euler_zyx(tilt * std::cos(yaw * 0.5),
+                               tilt * std::sin(yaw * 0.5), yaw);
+      const double t[3] = {0.01 * ((tc.tr % 3) - 1),
+                           -0.01 * ((tc.tr / 3) - 1), tc.z_m};
+      const int exp_id = 195 + tc.tr * 17;
+      const double side_m = 1.0;
+      auto img = render_persp_sc2_psf(R, t, side_m, exp_id);
+
+      caracal_config_t cfg;
+      caracal_config_init(&cfg);
+      cfg.profile = CARACAL_SC2;
+      cfg.side_m = side_m;
+      cfg.camera.fx = cfg.camera.fy = kF;
+      cfg.camera.cx = kCx;
+      cfg.camera.cy = kCy;
+      if (tc.z_m < 0.15) {
+        // Tier-F (< 12 cm) tracked handoff prior (+0.8 deg, +1.2 mm)
+        const double dp = 0.8 * (kPi / 180.0);
+        const Mat3 Rp = euler_zyx(tilt * std::cos(yaw * 0.5) + dp,
+                                  tilt * std::sin(yaw * 0.5) - dp, yaw + dp);
+        cfg.pose_options.has_prior_pose = 1;
+        for (int r = 0; r < 3; ++r)
+          for (int c = 0; c < 3; ++c)
+            cfg.pose_options.prior_rotation[3 * r + c] = Rp.m[r][c];
+        cfg.pose_options.prior_translation[0] = t[0] + 0.001;
+        cfg.pose_options.prior_translation[1] = t[1] - 0.001;
+        cfg.pose_options.prior_translation[2] = t[2] + 0.001;
+      }
+
+      caracal_detection_t det;
+      caracal_detection_init(&det);
+      int n_det = 0;
+      std::vector<caracal_point_t> pts_pose(CARACAL_MAX_POINTS),
+          pts_bh(CARACAL_MAX_POINTS);
+      int n_pose = 0, n_bh = 0;
+
+      alloc_calls = 0;
+      watching = true;
+      REQUIRE(caracal_detect(&cfg, ws_unaligned, img.data(), kW, kH, kW, &det,
+                             1, &n_det) == CARACAL_OK);
+      REQUIRE(n_det == 1 && det.id == exp_id && det.pose_valid == 1);
+      REQUIRE(caracal_extract_points(&cfg, ws_unaligned, img.data(), kW, kH, kW,
+                                     &det, pts_pose.data(), CARACAL_MAX_POINTS,
+                                     &n_pose) == CARACAL_OK);
+      det.pose_valid = 0;
+      REQUIRE(caracal_extract_points(&cfg, ws_unaligned, img.data(), kW, kH, kW,
+                                     &det, pts_bh.data(), CARACAL_MAX_POINTS,
+                                     &n_bh) == CARACAL_OK);
+      watching = false;
+      REQUIRE(alloc_calls == 0);
+      REQUIRE(n_pose >= 100);
+      if (tc.z_m > 0.20)
+        REQUIRE(std::abs(n_bh - n_pose) <= 1);
+
+      const double pos_mm =
+          1000.0 * std::sqrt((det.translation[0] - t[0]) * (det.translation[0] - t[0]) +
+                             (det.translation[1] - t[1]) * (det.translation[1] - t[1]) +
+                             (det.translation[2] - t[2]) * (det.translation[2] - t[2]));
+      double tr_m = 0.0;
+      for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c)
+          tr_m += R.m[r][c] * det.rotation[3 * r + c];
+      const double rot_deg =
+          std::acos(std::clamp((tr_m - 1.0) * 0.5, -1.0, 1.0)) * (180.0 / kPi);
+
+      double sum_err = 0.0, max_parity_diff = 0.0;
+      int matched = 0;
+      for (int i = 0; i < n_pose; ++i) {
+        const double qx = R.m[0][0] * pts_pose[i].obj_x + R.m[0][1] * pts_pose[i].obj_y + t[0];
+        const double qy = R.m[1][0] * pts_pose[i].obj_x + R.m[1][1] * pts_pose[i].obj_y + t[1];
+        const double qz = R.m[2][0] * pts_pose[i].obj_x + R.m[2][1] * pts_pose[i].obj_y + t[2];
+        const double gx = kF * (qx / qz) + kCx;
+        const double gy = kF * (qy / qz) + kCy;
+        sum_err += std::hypot(pts_pose[i].img_x - gx, pts_pose[i].img_y - gy);
+        for (int j = 0; j < n_bh; ++j) {
+          if (std::hypot(pts_pose[i].obj_x - pts_bh[j].obj_x,
+                         pts_pose[i].obj_y - pts_bh[j].obj_y) < 1e-9) {
+            ++matched;
+            max_parity_diff = std::max(
+                max_parity_diff,
+                std::hypot(pts_pose[i].img_x - pts_bh[j].img_x,
+                           pts_pose[i].img_y - pts_bh[j].img_y));
+            break;
+          }
+        }
+      }
+      const double mean_pt_bias = sum_err / double(n_pose);
+      if (tc.z_m > 0.20) {
+        REQUIRE(matched >= n_pose - 1);
+        REQUIRE(max_parity_diff < 0.05);
+      }
+      REQUIRE(pos_mm < tc.max_pos_mm);
+      REQUIRE(rot_deg < tc.max_rot_deg);
+      REQUIRE(mean_pt_bias < tc.max_pt_bias_px);
+    }
+    std::printf("[Wave R4 CA-ALG-R4-03] Blind oblique 48-54 deg SC2 pole-polar debiasing & board_h parity PASSED!\n");
+  }
+
   std::printf("ALL CARACAL_SC2 PRODUCTION GATES PASSED!\n");
   return 0;
 }

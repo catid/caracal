@@ -68,14 +68,20 @@ struct Hit {
   Grid h{}; // observed axis and center in full print widths
   double quality = 0;
 };
+struct ProjPatch {
+  Grid h{};
+  double gu = 0, gv = 0, u = 0, v = 0;
+  bool valid = false;
+};
 namespace quadfit {
 bool meshPose(const Pyramid &, const cms_config &, const Hit &,
-              cms_detection &);
+              cms_detection &, const ProjPatch *proj = nullptr);
 }
 bool admit(const int8_t *, cms_score);
 bool projective(const Pyramid &, const cms_config &, void *, cms_detection &);
 Hit coarse(const Pyramid &p, cms_print d, void *scratch, bool partial);
-Hit mesh(const Pyramid &p, cms_print d, void *scratch);
+Hit mesh(const Pyramid &p, const cms_config &cfg, void *scratch,
+         ProjPatch *out_proj = nullptr);
 #if defined(CARACAL_WASM_SIMD128_ENABLED)
 void wasm_ms_reduce(Image src, uint8_t *dst);
 void wasm_ms_fft_line128(float *re, float *im);

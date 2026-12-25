@@ -488,7 +488,7 @@ bool detect(const Pyramid &p, const cms_config &cfg, void *scratch,
 // Fit a homography in local lattice coordinates near the principal ray,
 // where a cropped target can still support several saddle observations.
 bool meshPose(const Pyramid &py, const cms_config &c, const Hit &hit,
-              cms_detection &out) {
+              cms_detection &out, const ProjPatch *proj) {
   if (hit.band != 3 || hit.h.axis.sq() == 0)
     return false;
   auto a = hit.h.a, b = hit.h.b();
@@ -505,6 +505,16 @@ bool meshPose(const Pyramid &py, const cms_config &c, const Hit &hit,
          v = round(local.a.perp().dot(d) / det);
   auto o = local(u, v);
   H h{local.a.x, local.b().x, o.x, local.a.y, local.b().y, o.y};
+  if (proj && proj->valid) {
+    const auto &ph = proj->h;
+    const auto pb = ph.b();
+    o = {ph.o.x, ph.o.y};
+    u = proj->u;
+    v = proj->v;
+    h = H{ph.a.x + o.x * proj->gu, pb.x + o.x * proj->gv, o.x,
+          ph.a.y + o.y * proj->gu, pb.y + o.y * proj->gv, o.y,
+          proj->gu, proj->gv};
+  }
   auto im = py.im[0];
   double corner = .115;
   int good = 0;

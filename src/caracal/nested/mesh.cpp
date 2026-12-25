@@ -144,20 +144,35 @@ int bases(Image im, Grid *grids, P o, double corner, bool affine) {
         }
         P u = l.perp() * (-N / det), v = k.perp() * (N / det);
         Grid grid{o + u * (phase + .5) + v * second, u - v, u + v};
-        if (min(grid.a.len(), grid.b().len()) < 3 ||
-            max(grid.a.len(), grid.b().len()) > 45)
+        const double min_l = min(grid.a.len(), grid.b().len());
+        const double max_l = max(grid.a.len(), grid.b().len());
+        if (min_l < 2.1 || max_l > 45)
           continue;
         double best = 0;
         Grid chosen{};
-        for (int x : {-1, 0})
-          for (int y : {0, 1}) {
-            auto t = grid.shift(.5 * x, .5 * y);
-            double sc = cross(im, t, 1, corner);
-            if (abs(sc) > abs(best)) {
-              best = sc;
-              chosen = sc > 0 ? t : t.quarter();
+        if (min_l >= 3.0) {
+          for (int x : {-1, 0})
+            for (int y : {0, 1}) {
+              auto t = grid.shift(.5 * x, .5 * y);
+              double sc = cross(im, t, 1, corner);
+              if (abs(sc) > abs(best)) {
+                best = sc;
+                chosen = sc > 0 ? t : t.quarter();
+              }
             }
-          }
+        }
+        // (2, +-2) diagonal 2nd-harmonic lift when fundamental (1, +-1) is fill-canceled on tilted patches:
+        if (abs(best) < 46 && max_l <= 22.5) {
+          for (int x = -1; x <= 2; ++x)
+            for (int y = -1; y <= 2; ++y) {
+              auto t2 = grid.shift(.5 * x, .5 * y).scale(2);
+              double sc2 = cross(im, t2, 1, corner);
+              if (abs(sc2) > max(42.0, abs(best) * 1.18)) {
+                best = sc2;
+                chosen = sc2 > 0 ? t2 : t2.quarter();
+              }
+            }
+        }
         if (abs(best) < 42)
           continue;
         double weight = abs(best) * pow(peaks[i].score * peaks[j].score, .12);
@@ -757,7 +772,181 @@ Hit window(const Pyramid &p, Grid h, cms_print d) {
   return joint(pattern(n), h, z, m, d, p.im[0].scratch);
 }
 } // namespace
-Hit mesh(const Pyramid &p, cms_print d, void *scratch) {
+namespace {
+struct ProjGrid {
+  P o, a, b;
+  double gu = 0, gv = 0;
+  P operator()(double u, double v) const noexcept {
+    double d = 1.0 + gu * u + gv * v;
+    if (!(d > 0.08))
+      return {NAN, NAN};
+    return o + (a * u + b * v) * (1.0 / d);
+  }
+  Grid cellTangent(double x, double y) const noexcept {
+    double d = 1.0 + gu * x + gv * y;
+    if (!(abs(d) > 0.08))
+      return {{NAN, NAN}, a, b};
+    double inv_d = 1.0 / d, inv_d2 = inv_d * inv_d;
+    P p = o + (a * x + b * y) * inv_d;
+    P na = (a * (1.0 + gv * y) - b * (gu * y)) * inv_d2;
+    P nb = (b * (1.0 + gu * x) - a * (gv * x)) * inv_d2;
+    return {p, na, nb};
+  }
+};
+
+double crossProj(Image im, const ProjGrid &hp, int r, double corner) noexcept {
+  double s = 0;
+  int m = 0;
+  for (int y = -r; y <= r; ++y)
+    for (int x = -r; x <= r; ++x) {
+      Grid tg = hp.cellTangent(x, y);
+      if (!isfinite(tg.o.x) || !im.inside(tg.o, .2 * tg.a.len()))
+        continue;
+      P ca = tg.a * corner, cb = tg.b() * corner;
+      double v = im(tg.o + ca + cb) + im(tg.o - ca - cb) -
+                 im(tg.o - ca + cb) - im(tg.o + ca - cb);
+      if (!isfinite(v))
+        continue;
+      s += v;
+      ++m;
+    }
+  return m >= 6 ? s / m : 0;
+}
+
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+Hit windowProj(const Pyramid &p, const Grid &h_base, double gu, double gv,
+               cms_print d, ProjPatch *out_proj) noexcept {
+  const ProjGrid hp{h_base.o, h_base.a, h_base.b(), gu, gv};
+  int n = side(d);
+  Read cells[64];
+  int count = 0;
+  int index[8][8];
+  memset(index, -1, sizeof(index));
+  for (int y = -4; y < 4; ++y)
+    for (int x = -4; x < 4; ++x) {
+      Grid cell_g = hp.cellTangent(x, y);
+      if (!isfinite(cell_g.o.x))
+        continue;
+      Read z{};
+      z.x = x;
+      z.y = y;
+      if (sample(p, cell_g, z)) {
+        cells[count] = z;
+        index[y + 4][x + 4] = count++;
+      }
+    }
+  if (count < 9)
+    return {};
+  int start = 0;
+  for (int i = 1; i < count; ++i) {
+    auto radius = [&](int k) {
+      auto &r = cells[k];
+      return abs(r.x + .5) + abs(r.y + .5);
+    };
+    if (radius(i) < radius(start))
+      start = i;
+  }
+  Read z[36];
+  bool seen[64]{};
+  z[0] = cells[start];
+  seen[start] = true;
+  int m = 1;
+  for (int i = 0; i < m && m < 36; ++i)
+    for (XY delta : {XY{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+      int a = z[i].x + 4 + delta.x, b = z[i].y + 4 + delta.y;
+      if (unsigned(a) >= 8 || unsigned(b) >= 8)
+        continue;
+      int k = index[b][a];
+      if (k < 0 || seen[k])
+        continue;
+      seen[k] = true;
+      z[m++] = cells[k];
+      if (m == 36)
+        break;
+    }
+  Hit hit = joint(pattern(n), h_base, z, m, d, p.im[0].scratch);
+  if (hit.id >= 0 && out_proj) {
+    const P pb = h_base.b();
+    const double det = h_base.a.x * pb.y - h_base.a.y * pb.x;
+    if (abs(det) > 1e-6) {
+      const P delta = h_base.o - hit.h.o;
+      out_proj->h = h_base;
+      out_proj->gu = gu;
+      out_proj->gv = gv;
+      out_proj->u = 0.5 * round(2.0 * (delta.x * pb.y - delta.y * pb.x) / det);
+      out_proj->v = 0.5 * round(2.0 * (h_base.a.x * delta.y - h_base.a.y * delta.x) / det);
+      out_proj->valid = true;
+    }
+  }
+  return hit;
+}
+
+// Closed-form calibrated single-patch projective curvature c+- = (gu+-, gv+-) (CA-ALG-R4-02 Sec. 2.1.F):
+bool analyticPatchCurvature(const Grid &h, const cms_config &cfg,
+                            double gu_out[2], double gv_out[2]) noexcept {
+  if (!(isfinite(cfg.fx) && isfinite(cfg.fy) && cfg.fx > 4.0 && cfg.fy > 4.0))
+    return false;
+  const P a = h.a, b = h.b();
+  const double la = a.len(), lb = b.len();
+  if (!(la >= 3.0 && lb >= 3.0))
+    return false;
+  // Gate strictly on measurable perspective foreshortening / shear
+  if (max(la, lb) < 1.07 * min(la, lb) && abs(a.dot(b)) < 0.07 * la * lb)
+    return false;
+
+  const double rx = (h.o.x - cfg.cx) / cfg.fx;
+  const double ry = (h.o.y - cfg.cy) / cfg.fy;
+  const double rl = sqrt(rx * rx + ry * ry + 1.0);
+  const double rh0 = rx / rl, rh1 = ry / rl, rh2 = 1.0 / rl;
+
+  const double ta0 = a.x / cfg.fx, ta1 = a.y / cfg.fy;
+  const double tb0 = b.x / cfg.fx, tb1 = b.y / cfg.fy;
+  const double da = rh0 * ta0 + rh1 * ta1;
+  const double db = rh0 * tb0 + rh1 * tb1;
+
+  // D1 = (I - r_hat r_hat^T) [ta, tb]
+  const double d00 = ta0 - da * rh0, d10 = ta1 - da * rh1, d20 = -da * rh2;
+  const double d01 = tb0 - db * rh0, d11 = tb1 - db * rh1, d21 = -db * rh2;
+
+  const double g11 = d00 * d00 + d10 * d10 + d20 * d20;
+  const double g12 = d00 * d01 + d10 * d11 + d20 * d21;
+  const double g22 = d01 * d01 + d11 * d11 + d21 * d21;
+  const double tr = g11 + g22;
+  const double disc = sqrt(max(0.0, (g11 - g22) * (g11 - g22) + 4.0 * g12 * g12));
+  const double lmax = 0.5 * (tr + disc);
+  if (!(lmax > 1e-12 && isfinite(lmax)))
+    return false;
+  const double rho = sqrt(lmax);
+  const double inv_lmax = 1.0 / lmax;
+
+  // M = I_2 - D_tilde^T D_tilde = v v^T (rank-1 PSD)
+  const double m11 = max(0.0, 1.0 - g11 * inv_lmax);
+  const double m22 = max(0.0, 1.0 - g22 * inv_lmax);
+  const double m12 = -g12 * inv_lmax;
+  double v1 = 0.0, v2 = 0.0;
+  if (m11 >= m22) {
+    v1 = sqrt(m11);
+    v2 = (v1 > 1e-9) ? (m12 / v1) : sqrt(m22);
+  } else {
+    v2 = sqrt(m22);
+    v1 = (v2 > 1e-9) ? (m12 / v2) : sqrt(m11);
+  }
+  // R_{i, +- , z} = d_{2,i} / rho +- rh2 * v_i => g_i^+- = rho * R_{i,+-,z} = d_{2,i} +- rho * rh2 * v_i!
+  gu_out[0] = d20 + rho * rh2 * v1;
+  gv_out[0] = d21 + rho * rh2 * v2;
+  gu_out[1] = d20 - rho * rh2 * v1;
+  gv_out[1] = d21 - rho * rh2 * v2;
+  if (max(abs(gu_out[0]) + abs(gv_out[0]), abs(gu_out[1]) + abs(gv_out[1])) > 0.24)
+    return false;
+  return true;
+}
+} // namespace
+
+Hit mesh(const Pyramid &p, const cms_config &cfg, void *scratch,
+         ProjPatch *out_proj) {
+  const cms_print d = cfg.print;
   (void)scratch;
   constexpr double corner = .115;
   for (int pass : {0, 1, 2})
@@ -808,15 +997,49 @@ Hit mesh(const Pyramid &p, cms_print d, void *scratch) {
       for (int i = 0; i < k; i++) {
         auto raw = b[i].up(1 << l);
         auto h = refine(p.im[0], raw, corner);
+        auto tryWindowWithProj = [&](Grid hg) -> Hit {
+          auto hit = window(p, hg, d);
+          if (hit.id >= 0 || pass == 0)
+            return hit;
+          double gu[2], gv[2];
+          if (!analyticPatchCurvature(hg, cfg, gu, gv))
+            return {};
+          ProjGrid hp0{hg.o, hg.a, hg.b(), gu[0], gv[0]};
+          ProjGrid hp1{hg.o, hg.a, hg.b(), gu[1], gv[1]};
+          double c0 = crossProj(p.im[0], hp0, 3, corner);
+          double c1 = crossProj(p.im[0], hp1, 3, corner);
+          int ord[2] = {0, 1};
+          if (c1 > c0) {
+            swap(ord[0], ord[1]);
+            swap(c0, c1);
+          }
+          if (c0 > 95) {
+            auto h0 = windowProj(p, hg, gu[ord[0]], gv[ord[0]], d, out_proj);
+            if (h0.id >= 0)
+              return h0;
+          }
+          if (c1 > 95) {
+            auto h1 = windowProj(p, hg, gu[ord[1]], gv[ord[1]], d, out_proj);
+            if (h1.id >= 0)
+              return h1;
+          }
+          return {};
+        };
+
         double s = cross(p.im[0], h, pass ? 2 : 3, corner);
         if (s > 155) {
-          auto hit = window(p, h, d);
+          auto hit = tryWindowWithProj(h);
           if (hit.id >= 0)
             return hit;
         }
-        if (s >= 15 && s < 200 && h.a.len() > 7) {
-          // A strong second harmonic is common at small pitches.
-          Grid b{};
+        const double min_hl = min(h.a.len(), h.b().len());
+        const double max_hl = max(h.a.len(), h.b().len());
+        const bool try_2nd = (pass == 0)
+                                 ? (s >= 15 && s < 200 && h.a.len() > 7)
+                                 : (s < 200 && min_hl >= 3.6 && max_hl <= 26.0);
+        if (try_2nd) {
+          // A strong second harmonic (2, +-2) is guaranteed by fixed alternating X-corners.
+          Grid b2{};
           double score = 0;
           for (int y = -2; y <= 2; y++)
             for (int x = -2; x <= 2; x++) {
@@ -825,19 +1048,19 @@ Hit mesh(const Pyramid &p, cms_print d, void *scratch) {
               double r = cross(p.im[0], t, 2);
               if (abs(r) > abs(score)) {
                 score = r;
-                b = t;
+                b2 = t;
               }
             }
-          if (abs(score) > 170) {
+          if (abs(score) > (pass ? 135 : 170)) {
             if (score < 0)
-              b = b.quarter();
-            auto hit = window(p, refine(p.im[0], b), d);
+              b2 = b2.quarter();
+            auto hit = tryWindowWithProj(refine(p.im[0], b2));
             if (hit.id >= 0)
               return hit;
           }
         }
-        if (s > 90 && s <= 155 && h.a.len() < 8) {
-          auto hit = window(p, h, d);
+        if (s > (pass ? 75 : 90) && s <= 155 && (pass ? (min_hl < 16) : (h.a.len() < 8))) {
+          auto hit = tryWindowWithProj(h);
           if (hit.id >= 0)
             return hit;
         }

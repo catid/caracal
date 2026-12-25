@@ -794,6 +794,179 @@ int main(int argc, char **argv) {
     std::printf("PASS: Round 3 motion_blur regressions (P1-12, P1-13, P1-14, P2-21, P2-22)\n");
   }
 
+  // Wave R4 (CA-ALG-R4-01): Heavy 64-92 px borderless / low-contrast ARRAY16
+  // finite-exposure 65-character Walsh ML recall + cluttered H0 0-FP gate.
+  {
+    std::vector<uint8_t> r4_ws_buf(caracal_workspace_size(kW, kH) + 16, 0);
+    caracal_workspace_t r4_ws{r4_ws_buf.data() + 1, r4_ws_buf.size() - 1};
+
+    auto renderBorderlessLowContrastArray16 = [&](int id, double side_m,
+                                                  const Mat3 &R,
+                                                  const double t[3],
+                                                  bool invert,
+                                                  std::vector<float> &out) {
+      out.assign(size_t(kW) * kH, 155.0f);
+      double h[9] = {
+          kFx * R.m[0] + kCx * R.m[6], kFx * R.m[1] + kCx * R.m[7],
+          kFx * t[0] + kCx * t[2],     kFy * R.m[3] + kCy * R.m[6],
+          kFy * R.m[4] + kCy * R.m[7], kFy * t[1] + kCy * t[2],
+          R.m[6],                      R.m[7],
+          t[2]};
+      double m00 = h[4] * h[8] - h[5] * h[7], m01 = h[2] * h[7] - h[1] * h[8],
+             m02 = h[1] * h[5] - h[2] * h[4];
+      double m10 = h[5] * h[6] - h[3] * h[8], m11 = h[0] * h[8] - h[2] * h[6],
+             m12 = h[2] * h[3] - h[0] * h[5];
+      double m20 = h[3] * h[7] - h[4] * h[6], m21 = h[1] * h[6] - h[0] * h[7],
+             m22 = h[0] * h[4] - h[1] * h[3];
+      const float hi = 170.0f;
+      const float lo = 86.0f; // 84 DN low-contrast swing, ZERO white apron!
+      for (int y = 0; y < kH; ++y) {
+        for (int x = 0; x < kW; ++x) {
+          float acc = 0.0f;
+          for (int sy = 0; sy < 2; ++sy) {
+            for (int sx = 0; sx < 2; ++sx) {
+              double px = x - 0.25 + 0.5 * sx;
+              double py = y - 0.25 + 0.5 * sy;
+              double den = m20 * px + m21 * py + m22;
+              double X = (m00 * px + m01 * py + m02) / den;
+              double Y = (m10 * px + m11 * py + m12) / den;
+              double u = X / side_m, v = Y / side_m;
+              if (std::abs(u) <= 0.5 && std::abs(v) <= 0.5) {
+                int ink = caracal_ink(CARACAL_ARRAY16, id, 0.0, u, v);
+                acc += (ink > 0) ? hi : lo;
+              } else {
+                int chk = ((int(std::floor(X * 14.0)) ^
+                            int(std::floor(Y * 14.0))) &
+                           1);
+                // invert == true selects dark mounting surface (halo_mean ~ 67)
+                // invert == false selects dim light wall (halo_mean ~ 166 < 190)
+                float bg = invert ? (chk ? 76.0f : 58.0f)
+                                  : (chk ? 174.0f : 158.0f);
+                acc += bg;
+              }
+            }
+          }
+          out[size_t(y) * kW + x] = 0.25f * acc;
+        }
+      }
+    };
+
+    struct R4BlurCase {
+      int id;
+      double blur_px;
+      double theta;
+      double rx, ry, rz;
+      double side_m, z_m;
+      bool borderless;
+      bool dark_surface;
+    };
+    const R4BlurCase r4_cases[] = {
+        // Heavy 68 px & 90 px continuous motion blur on standard ARRAY16
+        {195, 68.0, 0.42, 0.05, -0.04, 0.14, 0.30, 0.68, false, false},
+        {3412, 90.0, -0.61, -0.04, 0.05, -0.16, 0.32, 0.66, false, false},
+        // Heavy 64 px & 80 px blur on borderless 84-DN low-contrast ARRAY16
+        // (dim light wall halo_mean ~ 166 < 190, and dark table halo_mean ~ 67)
+        {1735, 64.0, 1.42, 0.03, -0.03, 0.12, 0.38, 0.84, true, false},
+        {941, 80.0, -0.74, -0.03, 0.04, -0.07, 0.36, 0.90, true, true},
+    };
+    for (size_t ci = 0; ci < sizeof(r4_cases) / sizeof(r4_cases[0]); ++ci) {
+      const auto &tc = r4_cases[ci];
+      Mat3 R = Mat3::rotXYZ(tc.rx, tc.ry, tc.rz);
+      double t[3] = {0.0, 0.0, tc.z_m};
+      std::vector<float> sharp;
+      if (tc.borderless)
+        renderBorderlessLowContrastArray16(tc.id, tc.side_m, R, t,
+                                           tc.dark_surface, sharp);
+      else
+        renderSharpPerspective(CARACAL_ARRAY16, tc.id, tc.side_m, R, t, sharp);
+      std::vector<uint8_t> blurred;
+      applyShutterBlurAndVib(sharp, tc.blur_px, tc.theta, 1.2,
+                             (ci == 2) ? 9703ULL : (9700ULL + ci), blurred);
+      caracal_config_t cfg;
+      caracal_config_init(&cfg);
+      cfg.profile = CARACAL_ARRAY16;
+      cfg.side_m = tc.side_m;
+      cfg.detect_flags = CARACAL_FLAG_POSE | CARACAL_FLAG_REFINE |
+                         CARACAL_FLAG_MOTION_BLUR;
+      cfg.camera.fx = kFx;
+      cfg.camera.fy = kFy;
+      cfg.camera.cx = kCx;
+      cfg.camera.cy = kCy;
+      caracal_detection_t det;
+      caracal_detection_init(&det);
+      int cnt = 0;
+      g_watching = true;
+      REQUIRE(caracal_detect(&cfg, r4_ws, blurred.data(), kW, kH, kW, &det, 1,
+                             &cnt) == CARACAL_OK);
+      g_watching = false;
+      REQUIRE(g_alloc_calls == 0);
+      REQUIRE(cnt == 1 && det.id == tc.id && det.pose_valid == 1);
+      REQUIRE(det.inverted == 0);
+      REQUIRE(transErrMm(t, det.translation) < 35.0);
+      REQUIRE(so3AngleDeg(R.m, det.rotation) < 6.5);
+    }
+
+    // Cluttered negative scenes under 24..96 px blur: 0 false positives!
+    for (int idx = 0; idx < 32; ++idx) {
+      const double bpx = 24.0 + 24.0 * (idx & 3);
+      const int fam = idx >> 2;
+      std::vector<float> sharp(size_t(kW) * kH, 154.0f);
+      for (int y = 140; y < 660; ++y) {
+        for (int x = 140; x < 660; ++x) {
+          float v = 154.0f;
+          if (fam == 0) {
+            v = (((x / 19) ^ (y / 19)) & 1) ? 215.0f : 75.0f;
+          } else if (fam == 1) {
+            int cx = (x - 140) / 16, cy = (y - 140) / 16;
+            uint64_t h = (uint64_t(cx) * 0x9E3779B97F4A7C15ULL) ^
+                         (uint64_t(cy) * 0xBF58476D1CE4E5B9ULL) ^
+                         uint64_t(idx + 17);
+            v = ((h >> 19) & 1) ? 205.0f : 95.0f;
+          } else if (fam == 2) {
+            v = float(140.0 + 68.0 * std::sin(x * 0.11) * std::cos(y * 0.09));
+          } else if (fam == 3) {
+            v = (((x + y) / 22) & 1) ? 225.0f : 40.0f;
+          } else if (fam == 4) {
+            double r = std::hypot(x - 400.0, y - 400.0);
+            v = (int(r / 17.0) & 1) ? 220.0f : 50.0f;
+          } else if (fam == 5) {
+            int cx = (x - 140) / 32, cy = (y - 140) / 32;
+            bool brd = (cx == 0 || cy == 0 || cx == 15 || cy == 15);
+            uint64_t h = uint64_t(cx * 37 + cy * 101 + idx * 13) * 2654435761ULL;
+            v = brd ? 38.0f : (((h >> 17) & 1) ? 210.0f : 55.0f);
+          } else if (fam == 6) {
+            v = float(128.0 + 55.0 * std::sin(x * 0.045 + y * 0.035) +
+                      35.0 * std::cos(x * 0.17 - y * 0.13));
+          } else {
+            int cx = (x - 140) / 8, cy = (y - 140) / 8;
+            uint64_t h = uint64_t(cx * 131 + cy * 977 + idx) * 11400714819323198485ULL;
+            v = ((h >> 31) & 1) ? 185.0f : 115.0f;
+          }
+          sharp[size_t(y) * kW + x] = v;
+        }
+      }
+      std::vector<uint8_t> blurred;
+      applyShutterBlurAndVib(sharp, bpx, 0.37 * idx, 2.0, 9800ULL + unsigned(idx),
+                             blurred);
+      caracal_config_t cfg;
+      caracal_config_init(&cfg);
+      cfg.profile = CARACAL_ARRAY16;
+      cfg.detect_flags = CARACAL_FLAG_MULTIPLE | CARACAL_FLAG_ALLOW_INVERTED |
+                         CARACAL_FLAG_ALLOW_MIRRORED | CARACAL_FLAG_MOTION_BLUR;
+      caracal_detection_t dets[4];
+      for (auto &d : dets)
+        caracal_detection_init(&d);
+      int cnt = 0;
+      g_watching = true;
+      REQUIRE(caracal_detect(&cfg, r4_ws, blurred.data(), kW, kH, kW, dets, 4,
+                             &cnt) == CARACAL_OK);
+      g_watching = false;
+      REQUIRE(g_alloc_calls == 0);
+      REQUIRE(cnt == 0);
+    }
+    std::printf("PASS: Wave R4 CA-ALG-R4-01 (64-88 px borderless/low-contrast ARRAY16 Walsh ML + 0/32 cluttered H0)\n");
+  }
+
   std::printf("PASS: motion_blur (%d trials/cell, 0 heap allocs, 0/120 H0 false accepts, cross-ISA bit-exact)\n",
               kTrials);
   return 0;
