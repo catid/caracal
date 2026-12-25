@@ -345,8 +345,8 @@ def classify_mode(meta: dict, override: str = ""):
     tier = d0.get("tier", 1)
     pts_cnt = d0.get("extracted_points_count", d0.get("mesh_count", 0))
 
-    if fam in ("CARACAL_M3", "CARACAL_M1"):
-        tag = "M3" if fam == "CARACAL_M3" else "M1"
+    if fam == "CARACAL_SC2":
+        tag = "SC2"
         if vis_c == 0:
             return f"{tag} ZERO-CORNER LATTICE ({pts_cnt} PTS)", (255, 224, 0)
         if pts_cnt >= 100:
@@ -389,9 +389,8 @@ def run_detector_v1(
         "far": (caracal.FAR, "CARACAL_FAR"),
         "grid": (caracal.GRID, "CARACAL_GRID"),
         "array16": (caracal.ARRAY16, "CARACAL_ARRAY16"),
-        "m1": (caracal.M1, "CARACAL_M1"),
-        "m3": (caracal.M3, "CARACAL_M3"),
-        "auto": (caracal.M3, "CARACAL_M3"),
+        "sc2": (caracal.SC2, "CARACAL_SC2"),
+        "auto": (caracal.SC2, "CARACAL_SC2"),
     }
     if profile not in prof_map:
         raise ValueError(f"Unsupported CARACAL_1.0 profile: {profile}")
@@ -959,7 +958,7 @@ def main():
     p_hud = sub.add_parser("hud", help="Run real libcaracal 1.0 detector on a rendered frame and overlay HUD")
     p_hud.add_argument("--image", required=True)
     p_hud.add_argument("--out", required=True)
-    p_hud.add_argument("--profile", default="m3", choices=["auto", "far", "grid", "array16", "m1", "m3"])
+    p_hud.add_argument("--profile", default="sc2", choices=["auto", "far", "grid", "array16", "sc2"])
     p_hud.add_argument("--fx", type=float, default=600.0)
     p_hud.add_argument("--fy", type=float, default=600.0)
     p_hud.add_argument("--cx", type=float, default=-1.0)

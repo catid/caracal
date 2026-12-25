@@ -1,6 +1,6 @@
 [package]
 name = "purrfec-caracal"
-version = "1.0.0"
+version = "2.0.0"
 edition = "2021"
 license = "BSD-3-Clause"
 repository = "https://github.com/catid/caracal"
@@ -21,4 +21,4 @@ include = [
 members = ["caracal-sys"]
 
 [dependencies]
-purrfec-caracal-sys = { version = "1.0.0", path = "caracal-sys" }
+purrfec-caracal-sys = { version = "2.0.0", path = "caracal-sys" }

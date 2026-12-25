@@ -202,7 +202,7 @@ int main() {
   caracal::detector session(W, W);
   caracal_detection_t d[4];
   caracal_config_t c;
-  for (int p = 0; p < 5; p++) {
+  for (int p = 0; p < 4; p++) {
     caracal_config_init(&c);
     c.profile = p;
     c.side_m = .30;

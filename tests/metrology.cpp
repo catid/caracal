@@ -609,16 +609,16 @@ void edges() {
   }
   Cam c = lens(0);
   Renderer r(c);
-  for (int p : {0, 3, 4}) {
+  for (int p : {0, 3}) {
     T pose{expR({.09, .06, .02}), {0, 0, .51}};
     caracal_detection_t d;
     auto pts = read(r.render(p, pose), config(c, p), d);
     double err = 0;
     for (auto v : pts)
       err += (forward(c, pose * obj(v)) - img(v)).sq();
-    REQUIRE(pts.size() == 4 && err < 4);
-    printf("other %d points %zu rms %.4f\n", p, pts.size(),
-           sqrt(err / max<size_t>(1, pts.size())));
+    const double rms = sqrt(err / max<size_t>(1, pts.size()));
+    REQUIRE((p == 0 ? pts.size() == 4 : pts.size() >= 16) && rms < 0.65);
+    printf("other %d points %zu rms %.4f\n", p, pts.size(), rms);
   }
 }
 void singleEdge() {
@@ -783,7 +783,7 @@ int main() {
   largeRig();
   degeneracy();
 
-  // Round 3 & Round 4 Metrology Regressions (B-BUG-P2-20 & R4-CAR-P1-05)
+  // Metrology Edge & Disjoint-Stereo Regressions
   {
     // 1. R4-CAR-P1-05: Rank-deficient pure fronto-parallel (0 deg tilt) multi-view
     //    dataset MUST return CARACAL_DEGENERATE with CARACAL_SINGULAR flag!
@@ -802,13 +802,13 @@ int main() {
     watching = false;
     REQUIRE(st_fp == CARACAL_DEGENERATE && (cal_fp.flags & CARACAL_SINGULAR) != 0);
 
-    // 2. B-BUG-P2-20: Virtual pinhole window offset (offset_x_px, offset_y_px)
-    //    on M1 and GRID recovers exact sensor-frame corners and 3D translation!
+    // 2. Virtual pinhole window offset (offset_x_px, offset_y_px)
+    //    on SC2 and GRID recovers exact sensor-frame corners and 3D translation
     Cam cb = lens(1);
     Renderer rend(cb);
     const double ox = 75.0, oy = 55.0, z = 0.65;
     T pose{expR({0.06, -0.05, 0.08}), {ox * z / cb.fx, oy * z / cb.fy, z}};
-    for (int prof : {int(CARACAL_GRID), int(CARACAL_M1)}) {
+    for (int prof : {int(CARACAL_GRID), int(CARACAL_SC2)}) {
       Bytes full_im = rend.render(prof, pose);
       auto cfg_full = config(cb, prof);
       auto cfg_off = cfg_full;

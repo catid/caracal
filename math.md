@@ -1,19 +1,17 @@
 # How a square becomes a pose
 
-Think of a marker as a message printed twice. From across the room you see the average brightness of large cells. Move closer and the little patterns inside those cells start to carry useful information of their own.
+Think of a marker as a message printed across scales. From across the room you see the average brightness of large cells or concentric rings. Move closer and the fine structure inside the print carries full orientation and identity of its own.
 
-## Six ways to spend ink
+## Four ways to spend ink
 
 | Profile | Whole side | What the reader looks for |
 | --- | --- | --- |
 | FAR | 12 coarse pitches | A quiet rim, a dark guard and 64 solid signs |
 | GRID | 11 coarse pitches | A guard and 8 × 8 cells with alternating corners and a rim pip |
 | ARRAY16 | 16 pitches | A borderless 16 × 16 lattice with position-dependent offsets |
-| M1 | 11 coarse pitches | An 8 × 8 coarse word and an 88 × 88 fine lattice |
-| M3 | 11 coarse pitches | The same coarse geometry with a 66 × 66 fine lattice |
-| SC2 | Normalized pad | Sixteen golden-angle spot rings over two sparse dot lattices |
+| SC2 | Normalized pad | A Golay outer border, four 18-sector Reed–Solomon rings and a two-tier bullseye micro-field |
 
-The M profiles center the payload inside concentric square bands. Each coarse pitch spans eight M1 or six M3 fine cells. Every fine cell carries a synchronization dot and a data dot at separate positions along the rim, while opposite corners form a saddle. A local crop can identify its place on the original sheet even when the outer guard leaves the frame.
+Print and detect with the same profile. FAR and GRID index `3,664` mirror- and polarity-free IDs; ARRAY16 and SC2 index `4,096` IDs (`0..4095`). On GRID, ARRAY16 and SC2, a close-up crop can recover its exact place on the target even after the outer square border leaves the camera frame.
 
 ## Soft votes and fast sums
 
@@ -23,7 +21,7 @@ Let $`y_i`$ be the signed contrast of cell $`i`$, positive for white. Weak or mi
 C(s) = \sum_i y_i s_i.
 ```
 
-An 8 × 8 square has eight spatial symmetries ($`D_4`$). Including both polarities gives sixteen states per free orbit. FAR, GRID, M1, M3 and SC2 index 3,664 IDs; ARRAY16 indexes 4,096.
+An 8 × 8 square has eight spatial symmetries ($`D_4`$). Including both polarities gives sixteen states per free orbit.
 
 For one coset, write $`s_i=b_i(-1)^{\langle u,c_i\rangle}`$, where $`b_i`$ is a known sign, $`c_i`$ is a 12-bit column and the inner product is binary. Scatter each signed observation into its column so a Walsh–Hadamard transform scores every candidate simultaneously:
 
@@ -79,7 +77,7 @@ Kannala–Brandt fisheye distortion uses the ray angle $`\theta=\arctan r`$:
 \qquad (x_d,y_d)=\frac{\theta_d}{r}(x,y),
 ```
 
-using the continuous limit at $`r=0`$, followed by $`(f_x x_d+c_x,f_y y_d+c_y)`$ and Newton inversion for undistortion.
+using the continuous limit at $`r=0`$, followed by $`(f_x x_d+c_x,f_y y_d+c_y)`$ and Newton inversion for undistortion. Before sampling, Caracal linearizes approximate sRGB gamma and normalizes regional illumination gain so cast shadows do not skew edge centroids.
 
 ## Measured points and two poses
 
@@ -92,13 +90,7 @@ e_i=q_i-\pi(RP_i+t),\qquad
 E=\sqrt{\frac{1}{N}\sum_i \lVert e_i\rVert_2^2}.
 ```
 
-The ambiguity ratio $`\max\bigl(1,\, E_2/\max(E_1,10^{-10})\bigr)`$ flags near-planar flip sensitivity; an optional prior pose selects the continuous branch within the noise band. Linearizing inliers with respect to a left camera-frame rotation increment $`R \leftarrow \exp([\delta\omega]_\times) R`$ and additive translation $`t \leftarrow t + \delta t`$ gives local covariance
-
-```math
-\Sigma=\sigma^2(J^\mathsf{T}J)^{-1}.
-```
-
-For a rolling shutter with readout duration $`T`$, image height $`h`$, linear velocity $`u`$ and angular velocity $`\omega`$ in midpoint camera axes, row $`v`$ is evaluated at
+The ambiguity ratio $`\max\bigl(1,\, E_2/\max(E_1,10^{-10})\bigr)`$ flags near-planar flip sensitivity; an optional prior pose selects the continuous branch when both hypotheses fit within sensor noise. For a rolling shutter with readout duration $`T`$, image height $`h`$, linear velocity $`u`$ and angular velocity $`\omega`$ in midpoint camera axes, row $`v`$ is evaluated at
 
 ```math
 \Delta t=T(v/h-1/2),\qquad
@@ -145,8 +137,8 @@ initialized in closed form via Park–Martin rotation-log alignment and refined 
 
 Descending from `50 m` to `3 cm` onto a `4 m` pad (`1,667:1`) stresses two regimes simultaneously: dense nested checkerboards lose macro contrast at long range, while lateral wind drift at touchdown leaves only a small off-center patch inside the camera frustum with outer pad corners behind the camera plane ($`Z \lt 0`$).
 
-`SC2` leaves `94.6%` of the pad white and combines two non-overlapping structures: sixteen golden-angle concentric spot rings for distant centered acquisition and ID recovery, and two sparse dot lattices across the surrounding white canvas for off-center close-up positioning and centroid-recentered `SE(3)` pose estimation. Chapter 6 details the ring geometry, `3 × 3` `GF(8)` De Bruijn micro-torus and multi-window consensus bounds.
+`SC2` partitions the unit square into three `100%`-binary, radially disjoint bands separated by pure white moats: an outer `[24, 12, 8]` Extended Binary Golay + `8`-sync square border for `27–64 px` small-card and grazing-tilt acquisition, four `18`-sector `[9, 4, 6]_8` Reed–Solomon circular rings for mid-range and partial-arc recovery, and a central punctured two-tier (`64 × 64` and `256 × 256`) concentric-bullseye `[9, 6, 3]_8` coupled-LFSR micro-field with pole-polar perspective disk debiasing and visible-centroid `SE(3)` PnP. Chapter 6 details the ring codes, `511`-period LFSR patch solver and `H0` consensus bounds.
 
 ## Further reading and formal proofs
 
-The [six-chapter mathematical reference](math_details.md) derives the codebook bounds, window thresholds, spectral pruning rules, lens Jacobians and `SC2` constructions. Seventeen core discrete, fixed-point and scale-coverage theorems are machine-checked in Zero-Mathlib Lean 4 under [proofs/caracal_bounds](proofs/caracal_bounds/README.md).
+The [five-chapter mathematical reference](math_details.md) derives the codebook bounds, window thresholds, suffix pruning rules, lens Jacobians and `SC2` constructions. Seventeen core discrete, fixed-point and scale-coverage theorems are machine-checked in Zero-Mathlib Lean 4 under [proofs/caracal_bounds](proofs/caracal_bounds/README.md).

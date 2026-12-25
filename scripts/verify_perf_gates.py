@@ -101,6 +101,8 @@ def check_source_tree(repo: Path) -> list[str]:
         "src/caracal_ms.map",
         "src/caracal_ms.exports",
         "src/caracal_ms",
+        "src/caracal/nested",
+        "tests/nested.cpp",
     ]:
         if (repo / retired).exists():
             errs.append(f"Retired legacy split path reintroduced: {retired}")
@@ -139,11 +141,11 @@ def check_source_tree(repo: Path) -> list[str]:
         if sym not in src_concat:
             errs.append(f"Exported symbol {sym} missing production definition under src/")
 
-    # Check all 15 standard printable SVG sheets exist and carry the 100 mm verification ruler
+    # Check all 12 standard printable SVG sheets exist and carry the 100 mm verification ruler
     pdir = repo / "docs" / "printables"
     svgs = sorted(pdir.glob("*.svg")) if pdir.is_dir() else []
-    if len(svgs) != 15:
-        errs.append(f"Expected 15 printable SVGs in docs/printables/, found {len(svgs)}")
+    if len(svgs) != 12:
+        errs.append(f"Expected 12 printable SVGs in docs/printables/, found {len(svgs)}")
     for svg in svgs:
         head_tail = svg.read_text(encoding="utf-8")
         if "100 mm" not in head_tail or "Print at 100% Actual Size" not in head_tail:
@@ -227,7 +229,7 @@ def main() -> int:
         else:
             print(
                 "PASS: verify_perf_gates.py --check-source clean "
-                "(27/27 CARACAL_1.0 exports, 15/15 printables, 13/13 Lean 4 proofs, 0 legacy leaks)"
+                "(27/27 CARACAL_1.0 exports, 12/12 printables, 17/17 Lean 4 proofs, 0 legacy leaks)"
             )
 
     if args.csv:

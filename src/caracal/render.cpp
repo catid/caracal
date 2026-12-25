@@ -14,7 +14,7 @@ caracal_status_t caracal_logo_mask(const Options *o, uint64_t *mask) {
     return CARACAL_INVALID_ARGUMENT;
   if (o->abi_version != 1 || o->struct_size != sizeof(*o))
     return CARACAL_ABI_MISMATCH;
-  if (o->profile > CARACAL_SC2 || o->id >= (o->profile == 2 ? 4096u : 3664u) ||
+  if (o->profile > CARACAL_SC2 || o->id >= (o->profile >= CARACAL_ARRAY16 ? 4096u : 3664u) ||
       o->pixels < 16 || o->pixels > 16384 || o->white > 255 ||
       o->black >= o->white ||
       !(o->side_mm >= .001 && o->side_mm <= 100000 && o->quiet >= 0 &&
@@ -90,17 +90,7 @@ struct Writer {
     put(')');
   }
 };
-// Exact boundaries in units of 1/40 microcell, including the central
-// compensation stripe of M1. Other profiles use uniform square cells.
-int boundary(int p, int i, bool vertical) {
-  if (p < 3)
-    return i;
-  constexpr int edge[] = {0, 10, 15, 20, 25, 30};
-  constexpr int compensated[] = {0, 10, 15, 19, 20, 21, 25, 30};
-  if (p == 3 && vertical)
-    return 40 * (i / 8) + compensated[i % 8];
-  return 40 * (i / 6) + edge[i % 6];
-}
+int boundary(int, int i, bool) { return i; }
 } // namespace
 caracal_status_t caracal_render_gray(const Options *o, uint8_t *gray,
                                      int stride, size_t bytes) {
@@ -144,8 +134,8 @@ caracal_status_t caracal_render_svg(const Options *o, char *buf, size_t bytes,
     return status;
   Writer a{buf, bytes};
   int p = o->profile;
-  constexpr int widths[] = {12, 44, 64, 528, 396};
-  int nx = widths[p], ny = p == 3 ? 704 : nx, side = boundary(p, nx, false);
+  constexpr int widths[] = {12, 44, 64};
+  int nx = widths[p], ny = nx, side = boundary(p, nx, false);
   double q = side * o->quiet, size = o->side_mm * (1 + 2 * o->quiet);
   a.text("<svg xmlns='http://www.w3.org/2000/svg' width='");
   a.decimal(size);

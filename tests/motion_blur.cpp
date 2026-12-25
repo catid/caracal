@@ -254,12 +254,12 @@ int main(int argc, char **argv) {
   std::vector<uint8_t> raw_ws(need_ws + 17, 0);
   caracal_workspace_t ws{raw_ws.data() + 1, need_ws};
 
-  // 1. Tiny-frame & boundary safety + zero-alloc check across all 5 profiles
+  // 1. Tiny-frame & boundary safety + zero-alloc check across all 4 profiles
   {
     std::vector<uint8_t> small_img(64 * 64, 180);
     const size_t small_need = caracal_workspace_size(64, 64);
     std::vector<uint8_t> small_ws(small_need + 7, 0);
-    for (int prof = 0; prof < 5; ++prof) {
+    for (int prof = 0; prof < 4; ++prof) {
       caracal_config_t cfg{};
       caracal_config_init(&cfg);
       cfg.profile = uint32_t(prof);
@@ -566,7 +566,7 @@ int main(int argc, char **argv) {
   }
 
   // =========================================================================
-  // Round 3 Dedicated Motion-Blur Regression Suite (P1-12, P1-13, P1-14, P2-21, P2-22)
+  // Dedicated Motion-Blur Regression Suite
   // =========================================================================
   {
     std::vector<uint8_t> r3_ws_buf(caracal_workspace_size(kW, kH) + 64);
@@ -791,10 +791,10 @@ int main(int argc, char **argv) {
       REQUIRE(g_alloc_calls == 0);
       REQUIRE(cnt == 1 && det.id == 195 && det.pose_valid == 0);
     }
-    std::printf("PASS: Round 3 motion_blur regressions (P1-12, P1-13, P1-14, P2-21, P2-22)\n");
+    std::printf("PASS: motion_blur regressions\n");
   }
 
-  // Wave R4 (CA-ALG-R4-01): Heavy 64-92 px borderless / low-contrast ARRAY16
+  // Heavy 64-92 px borderless / low-contrast ARRAY16
   // finite-exposure 65-character Walsh ML recall + cluttered H0 0-FP gate.
   {
     std::vector<uint8_t> r4_ws_buf(caracal_workspace_size(kW, kH) + 16, 0);
@@ -964,7 +964,7 @@ int main(int argc, char **argv) {
       REQUIRE(g_alloc_calls == 0);
       REQUIRE(cnt == 0);
     }
-    std::printf("PASS: Wave R4 CA-ALG-R4-01 (64-88 px borderless/low-contrast ARRAY16 Walsh ML + 0/32 cluttered H0)\n");
+    std::printf("PASS: borderless ARRAY16 (64-88 px borderless/low-contrast ARRAY16 Walsh ML + 0/32 cluttered H0)\n");
   }
 
   std::printf("PASS: motion_blur (%d trials/cell, 0 heap allocs, 0/120 H0 false accepts, cross-ISA bit-exact)\n",

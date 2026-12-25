@@ -1,6 +1,6 @@
 # Chapter 2: Occlusion Bounds, `CSHC-16` Interior `X`-Saddle Windows & Verify-Then-Commit Gates
 
-> **Navigation:** [5-Min Overview](../../math.md) · [Chapter Index](../../math_details.md) · [Prev: Ch. 1](01-d4-codebook-and-fwht.md) · [Next: Ch. 3](03-multiscale-m1-m3-and-pruning.md)
+> **Navigation:** [5-Min Overview](../../math.md) · [Chapter Index](../../math_details.md) · [Prev: Ch. 1](01-d4-codebook-and-fwht.md) · [Next: Ch. 4](04-distortion-pose-and-rig.md)
 
 ---
 
@@ -130,3 +130,18 @@ Solving $`\hat{\delta}_i = (G_{\mathrm{pip}} + \mu I_8)^{-1} m_i`$ from matched-
 
 ### Stage 3 — Decision-Directed Pilot-PSF Pose Refinement
 Once `FWHT` and the five-axis `VTC` gate verify `id`, the exact binary artwork $`M_{\mathrm{id}}`$ serves as a known pilot. Pre-aligning $`H`$ against zero-phase $`h_{\mathrm{dir}} * M_{\mathrm{id}}`$ removes outer-contour threshold shift, after which alternating centrosymmetric Pilot-PSF refits and projective Gauss–Newton alignment of $`I`$ against $`\hat{h} * M_{\mathrm{id}}`$, projected onto $`\mathrm{SE}(3)`$, refine pose without image deconvolution.
+
+---
+
+## 2.6 Strict 2D Window Bounds, $`q`$-ary Walsh Pip Inversion & Suffix Pruning (Lean Theorems `10..12`)
+
+Three foundational discrete invariants in [CaracalBounds/MultiScale.lean](../../proofs/caracal_bounds/CaracalBounds/MultiScale.lean) govern 2D lattice-offset indexing and exact branch-and-bound codeword evaluation:
+
+1. **Strict 2D Lattice Offset Bounds (`ms_prefix_2d_no_row_wrap`, Theorem `10`):** Flattening an $`n \times n`$ grid to linear index $`k = y n + x`$ and checking only $`0 \le k + \Delta k \lt n^2`$ permits row-wrap false matches across row boundaries ($`x + \Delta x \ge n`$ or $`x + \Delta x \lt 0`$). Enforcing explicit 2D coordinate bounds $`0 \le x + \Delta x \lt n \land 0 \le y + \Delta y \lt n`$ guarantees injective 2D placement and $`\mathrm{Matches}_{2\mathrm{D}} \le \mathrm{Matches}_{1\mathrm{D}}`$.
+2. **Exact $`q`$-ary Boolean-Cube Walsh Pip Identity (`ms_walsh_pip_identity_and_pmax`, Theorem `11`):** For any $`q`$-slot pip vector $`p[0..q-1]`$ ($`q \in \{4, 8\}`$) and Walsh transform $`v_j = \sum_{s=0}^{q-1} (-1)^{\mathrm{popcount}(s \mathbin{\&} j)} p[s]`$,
+
+```math
+\sum_{j = 0}^{q - 1} (-1)^{\mathrm{popcount}((\mathrm{pip} \oplus \mathrm{bias}) \mathbin{\&} j)}\, v_j = q \cdot p[\mathrm{pip}], \qquad T(a, \mathrm{id}) \le q \cdot \mathrm{ub\_raw}.
+```
+
+3. **Zero-Slack Additive Suffix Pruning (`ms_rem_ub_suffix_pruning_exact`, Theorem `12`):** Precomputing per-cell maximum score $`m_t = \max_{s} p_t[s]`$ and suffix sums $`\mathrm{rem\_ub}[k] = \sum_{t=k}^{M-1} m_t`$ yields the monotone envelope $`\mathrm{ub\_raw}(\mathrm{full}) \le \mathrm{ub\_raw}(k) + \mathrm{rem\_ub}[k+1]`$. Because $`q \cdot u \le \theta \iff u \le \lfloor \theta / q \rfloor`$ over integers, pruning whenever $`\mathrm{ub\_raw}(k) + \mathrm{rem\_ub}[k+1] \le \lfloor \theta_{\mathrm{best}} / q \rfloor`$ is `100%` lossless (`0` missed ML winners).

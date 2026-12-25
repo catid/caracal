@@ -21,8 +21,8 @@ GALLERY = [
     (STILLS/'05_caracal_fisheye_calibration_rig.png', 'CARACAL_CAL · 158° Fisheye Rig', GREEN),
     (STILLS/'06_caracal_logo_erasure_mask.png', 'Known-Erasure Logo Mask', (194,154,255)),
     (STILLS/'07_caracal_visual_anatomy_3d.png', '3D Exploded Architectural Anatomy', BLUE),
-    (FRAMES/'kf_03_1p5m.png', 'CARACAL_M3 Descent · 1.50 m Mid-Range Lock', BLUE),
-    (FRAMES/'kf_05_0p18m.png', 'CARACAL_M3 Descent · 0.18 m Zero-Corner Lock', GOLD),
+    (FRAMES/'kf_03_1p5m.png', 'CARACAL_SC2 Descent · 1.50 m Mid-Range Lock', BLUE),
+    (FRAMES/'kf_05_0p18m.png', 'CARACAL_SC2 Descent · 0.18 m Zero-Corner Lock', GOLD),
 ]
 W, H = 2560, 1600
 S = 3
@@ -55,7 +55,7 @@ def metrics():
         if (first['id'], first['visible_outer_corners'], pts_cnt) != (
                 row['id'], row['vc'], row['mesh_count']):
             raise ValueError(f'Inconsistent lock data at {i}')
-        valid = first['id'] == 93 and first['pose_valid'] and first['family'] in ('CARACAL_M3', 'CARACAL_GRID')
+        valid = first['id'] == 93 and first['pose_valid'] and first['family'] in ('CARACAL_SC2', 'CARACAL_GRID')
         hits += valid
         wrong += sum(d['id'] != 93 for d in detections)
         zero += valid and row['vc'] == 0 and pts_cnt > 0
@@ -120,7 +120,7 @@ def footer(hits, total, rate, wrong, zero):
     d.ellipse(pt(1,16,27,42),outline=GREEN,width=2*S)
     d.line([pt(7,29),pt(12,34),pt(21,24)],fill=GREEN,width=round(2.5*S))
     groups = [
-        ('libcaracal 1.0  /  M3 descent', WHITE),
+        ('libcaracal 2.0  /  SC2 descent', WHITE),
         (f'{hits}/{total} hits  ·  {rate:g}%', GREEN),
         (f'{wrong} wrong IDs', GREEN),
         (f'{zero} zero-corner locks', GREEN),

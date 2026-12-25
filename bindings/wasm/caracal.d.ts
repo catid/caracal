@@ -7,7 +7,7 @@ export const Status: Readonly<{
   DEGENERATE: 5;
   NO_CONVERGENCE: 6;
 }>;
-export const Profile: Readonly<{FAR: 0; GRID: 1; ARRAY16: 2; M1: 3; M3: 4; SC2: 5}>;
+export const Profile: Readonly<{FAR: 0; GRID: 1; ARRAY16: 2; SC2: 3}>;
 export const Backend: Readonly<{
   AUTO: 0;
   SCALAR: 1;

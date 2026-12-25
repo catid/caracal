@@ -1,4 +1,4 @@
-"""Audit static (.a), shared (.so), and WebAssembly (.o / .wasm) Caracal 1.0 artifacts."""
+"""Audit static (.a), shared (.so), and WebAssembly (.o / .wasm) Caracal 2.0 (CARACAL_1.0 ABI) artifacts."""
 import argparse
 import os
 import re
@@ -290,12 +290,9 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
 
     if is_wasm and expect_wasm_simd128:
         has_core_simd = any(os.path.basename(p).startswith("fwht_wasm_simd128") for p in wasm_simd_tus)
-        has_nested_simd = any(
-            os.path.basename(p).startswith(("wasm_simd128", "nested_wasm_simd128")) for p in wasm_simd_tus
-        )
         ensure(
-            has_core_simd and has_nested_simd,
-            f"Expected both core and nested wasm_simd128 leaf TUs in {label}, got {sorted(wasm_simd_tus)}",
+            has_core_simd,
+            f"Expected fwht_wasm_simd128 leaf TU in {label}, got {sorted(wasm_simd_tus)}",
         )
 
 

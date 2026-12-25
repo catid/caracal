@@ -93,6 +93,10 @@ func TestEnumAndStatusParityWithCHeader(t *testing.T) {
 	if be["CARACAL_AUTO"] != BackendAuto || be["CARACAL_SCALAR"] != BackendScalar || be["CARACAL_NEON"] != BackendNEON || be["CARACAL_WASM_SIMD128"] != BackendWasmSIMD128 || len(be) != 6 {
 		t.Fatalf("backend enum mismatch: %v", be)
 	}
+	pr := parseCEnum(t, hdr, "caracal_profile_t")
+	if pr["CARACAL_FAR"] != Far || pr["CARACAL_GRID"] != Grid || pr["CARACAL_ARRAY16"] != Array16 || pr["CARACAL_SC2"] != SC2 || len(pr) != 4 {
+		t.Fatalf("profile enum mismatch: %v", pr)
+	}
 	fl := parseCEnum(t, hdr, "caracal_detect_flags_t")
 	if fl["CARACAL_FLAG_FAST"] != FlagFast || fl["CARACAL_FLAG_UNDISTORT"] != FlagUndistort || fl["CARACAL_FLAG_MOTION_BLUR"] != FlagMotionBlur {
 		t.Fatalf("flags mismatch: %v", fl)
@@ -115,12 +119,15 @@ func TestEnumAndStatusParityWithCHeader(t *testing.T) {
 	}
 }
 
-func TestRound3FlagsAndRenderBounds(t *testing.T) {
+func TestFlagsAndRenderBounds(t *testing.T) {
 	if _, err := Render(Grid, 3664, 128); err == nil {
 		t.Fatal("expected invalid marker for Grid ID 3664")
 	}
 	if _, err := Render(Array16, 4095, 128); err != nil {
 		t.Fatalf("expected Array16 ID 4095 valid, got %v", err)
+	}
+	if _, err := Render(SC2, 4095, 128); err != nil {
+		t.Fatalf("expected SC2 ID 4095 valid, got %v", err)
 	}
 	const w, h, s = 560, 280, 240
 	t1, err := Render(Grid, 41, s)

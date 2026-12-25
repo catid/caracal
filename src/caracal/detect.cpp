@@ -622,7 +622,7 @@ void sequence(int8_t *y, int step) {
     }
   }
 }
-// CA-FP-03: Spectral-null-aware forward blurred-cell likelihood for heavy Gaussian / Disk defocus on FAR.
+// Spectral-null-aware forward blurred-cell likelihood for heavy Gaussian / Disk defocus on FAR.
 CARACAL_DET_NOINLINE static bool decodeForwardBlurFAR(Image im, const Layout &l,
                                                       const H &h, double bs,
                                                       int8_t out_y[64],

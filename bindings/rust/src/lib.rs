@@ -22,9 +22,7 @@ pub enum Profile {
     Far = 0,
     Grid = 1,
     Array16 = 2,
-    M1 = 3,
-    M3 = 4,
-    Sc2 = 5,
+    Sc2 = 3,
 }
 
 #[repr(u32)]
@@ -100,7 +98,7 @@ impl Detector {
                 return Err(Error(2));
             }
             let bytes = ffi::caracal_workspace_size(w, h);
-            if bytes == 0 || profile > 5 {
+            if bytes == 0 || profile > 3 {
                 return Err(Error(1));
             }
             let mut c = MaybeUninit::uninit();
@@ -334,8 +332,6 @@ fn enum_and_status_parity_with_c_header() {
             ("CARACAL_FAR".into(), Profile::Far as i32),
             ("CARACAL_GRID".into(), Profile::Grid as i32),
             ("CARACAL_ARRAY16".into(), Profile::Array16 as i32),
-            ("CARACAL_M1".into(), Profile::M1 as i32),
-            ("CARACAL_M3".into(), Profile::M3 as i32),
             ("CARACAL_SC2".into(), Profile::Sc2 as i32),
         ]
     );

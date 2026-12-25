@@ -58,5 +58,5 @@ int main(void) {
   return caracal_workspace_size(32, 32) <
              caracal_calibration_workspace_size(1) ||
          c.struct_size != sizeof(c) || c.abi_version != caracal_abi_version() ||
-         strcmp(caracal_version_string(), "1.0.0");
+         strcmp(caracal_version_string(), "2.0.0");
 }

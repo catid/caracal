@@ -2,7 +2,7 @@
 #define CARACAL_H
 #include <stddef.h>
 #include <stdint.h>
-#define CARACAL_VERSION_MAJOR 1
+#define CARACAL_VERSION_MAJOR 2
 #define CARACAL_VERSION_MINOR 0
 #define CARACAL_VERSION_PATCH 0
 #define CARACAL_ABI_VERSION 1u
@@ -34,8 +34,6 @@ typedef enum {
   CARACAL_FAR,
   CARACAL_GRID,
   CARACAL_ARRAY16,
-  CARACAL_M1,
-  CARACAL_M3,
   CARACAL_SC2
 } caracal_profile_t;
 typedef enum {
@@ -93,7 +91,7 @@ typedef struct {
    0 ----> 1    +x right, +y down, +z forward
    |       |    row-major object-to-camera rotation, t in meters
    3 ----- 2    reflect object x before R when mirrored
-   tier 1 = coarse or ring, 2 = SC2 mid-range micro-torus, 3 = local lattice. RMSE uses the four corners or measured
+   tier 1 = coarse or outer ring, 2 = SC2 mid-range micro-field, 3 = local lattice or fine micro-field. RMSE uses the four corners or measured
    points with row compensation. Evidence and margin are profile-specific, not
    probabilities. */
 typedef struct {
@@ -239,7 +237,7 @@ caracal_render_svg(const caracal_render_options_t *, char *buf, size_t bytes,
 CARACAL_API caracal_status_t caracal_logo_mask(const caracal_render_options_t *,
                                                uint64_t *mask);
 /* Binary point sampler on [-.5,.5]^2. Width 0 selects the standard print.
-   IDs 0..3663 except ARRAY16 (0..4095). Invalid input returns -1. */
+   IDs 0..3663 for FAR/GRID and 0..4095 for ARRAY16/SC2. Invalid input returns -1. */
 CARACAL_API double caracal_print_width(int profile);
 CARACAL_API int caracal_ink(int profile, int id, double width, double u,
                             double v);

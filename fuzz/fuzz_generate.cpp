@@ -6,7 +6,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n) {
     return 0;
   caracal_render_options_t o;
   caracal_render_options_init(&o);
-  o.profile = data[0] % 6;
+  o.profile = data[0] % 5;
   o.pixels = 16 + data[1] % 32;
   o.id = data[2];
   if (n > 3)
@@ -18,7 +18,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n) {
   uint8_t buf[2304];
   size_t need;
   caracal_render_gray(&o, buf, 48, data[0] & 1 ? sizeof buf : data[1]);
-  if (o.profile < 3 || data[1] == 0)
+  if (o.profile < 4 || data[1] == 0)
     caracal_render_svg(&o, (char *)buf, data[0], &need);
   return 0;
 }

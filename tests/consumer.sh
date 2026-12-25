@@ -8,7 +8,7 @@ cmake --install "$build" --prefix "$prefix"
 cat >"$src/CMakeLists.txt" <<'END'
 cmake_minimum_required(VERSION 3.20)
 project(consume C CXX)
-find_package(caracal 1 REQUIRED)
+find_package(caracal 2 REQUIRED)
 add_executable(consume main.c)
 target_link_libraries(consume PRIVATE caracal::caracal)
 add_executable(cpp main.cpp)
@@ -36,6 +36,6 @@ cmake --build "$src/build" -j8
 "$src/build/cpp"
 cc -std=c99 -Wall -Wextra -Werror -pedantic "$src/main.c" $(pkg-config --cflags --libs caracal) -o "$src/plain"
 "$src/plain"
-"$prefix/bin/caracal_gen" --profile M3 --id 195 --pixels 256 "$src/test.pgm"
+"$prefix/bin/caracal_gen" --profile SC2 --id 195 --pixels 256 "$src/test.pgm"
 "$prefix/bin/caracal_gen" --profile GRID --id 13 --circle .1 "$src/test.svg"
 python3 -c 'import sys,xml.etree.ElementTree as ET; assert ET.parse(sys.argv[1]).getroot().attrib["width"]=="125.000000mm"' "$src/test.svg"

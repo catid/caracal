@@ -1,5 +1,5 @@
 #pragma once
-// CA-FP-02: Zero-alloc Censored Tobit Radiometry, O(1) van Herk-Gil-Werman
+// Zero-alloc Censored Tobit Radiometry, O(1) van Herk-Gil-Werman
 // Morphological Shadow/Curve Pre-Acquisition Equalizer, Pre-Convolution
 // Two-Region Shadow Dictionary, and Conditional Rank Supermartingale Verifier.
 
@@ -680,15 +680,9 @@ CARACAL_NOINLINE inline bool refine_pose_visible_transitions_fp02(
          (p.y - cam_active.cy) / cam_active.fy});
   };
 
-  const double approx_span_px = ((map_pt(0.25, 0.0) - map_pt(-0.25, 0.0)).len() +
-                                 (map_pt(0.0, 0.25) - map_pt(0.0, -0.25)).len());
-  const bool use_coarse_M =
-      (cfg.profile == CARACAL_M1) ||
-      (cfg.profile == CARACAL_M3 && (approx_span_px / 66.0 < 3.6));
-  const int gridN = (cfg.profile == CARACAL_FAR)       ? 12
-                    : (cfg.profile == CARACAL_GRID)    ? 11
-                    : (cfg.profile == CARACAL_ARRAY16) ? 16
-                    : (use_coarse_M ? 11 : 66);
+  const int gridN = (cfg.profile == CARACAL_FAR)    ? 12
+                    : (cfg.profile == CARACAL_GRID) ? 11
+                                                    : 16;
   const double cell_u = 1.0 / double(gridN);
 
   auto to_lin = [&](uint8_t y) -> double {

@@ -457,7 +457,7 @@ caracal_status_t caracal_localize_rig(const Cam *c, Ws ws, const Marker *m,
   for (int i = 0; i < count; i++) {
     T f = load(m[i].marker_to_rig);
     if (!f.valid() || unsigned(m[i].profile) > CARACAL_SC2 ||
-        unsigned(m[i].id) >= (m[i].profile == 2 ? 4096u : 3664u) ||
+        unsigned(m[i].id) >= (m[i].profile >= CARACAL_ARRAY16 ? 4096u : 3664u) ||
         !(m[i].side_m > 0 && m[i].side_m < 1e6) || !good(m[i].view, 1))
       return CARACAL_INVALID_ARGUMENT;
     for (int j = 0; j < m[i].view.count; j++) {
@@ -665,8 +665,6 @@ static int measure(const caracal_config_t &cfg, Image im,
     if (!(p.x >= 1 && p.y >= 1 && p.x < im.w - 1 && p.y < im.h - 1 &&
           a.sq() > 16 && b.sq() > 16 && a.sq() < 1e7 && b.sq() < 1e7))
       return;
-    if (!corner && cfg.profile >= 3 && min(a.sq(), b.sq()) < 36)
-      return;
     const double sign = corner ? guard_sign : (d.inverted ? -1. : 1.);
     double sx = x > 0 ? -1 : 1, sy = y > 0 ? -1 : 1;
     auto scan = [&](P u, P v, double dir, double orth, double &offset) {
@@ -759,13 +757,6 @@ static int measure(const caracal_config_t &cfg, Image im,
       for (int i = 0; i < 4; i++)
         locate((i == 1 || i == 2 ? 5 : -5) * step, (i >= 2 ? 5 : -5) * step,
                step, true);
-    }
-    if (cfg.profile >= 3) {
-      int size = cfg.profile == 3 ? 88 : 66;
-      for (int y = 1; y < size; y++)
-        for (int x = 1; x < size; x++)
-          locate(double(x) / size - .5, double(y) / size - .5, 1. / size,
-                 false);
     }
   }
   return n;

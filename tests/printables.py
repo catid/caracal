@@ -18,6 +18,16 @@ PAGES = {
 }
 NS = "{http://www.w3.org/2000/svg}"
 
+RE_INT_RECT = re.compile(r"M(\d+) (\d+)H(\d+)V(\d+)H(\d+)")
+RE_FLT_RECT = re.compile(
+    r"M(\d+\.\d{6}) (\d+\.\d{6})H(\d+\.\d{6})V(\d+\.\d{6})H(\d+\.\d{6})"
+)
+RE_FLT_CIRC = re.compile(
+    r"M(-?\d+\.\d{6}) (-?\d+\.\d{6})a(\d+\.\d{6}) (\d+\.\d{6}) 0 1 ([01]) "
+    r"(\d+\.\d{6}) 0a(\d+\.\d{6}) (\d+\.\d{6}) 0 1 ([01]) -(\d+\.\d{6}) 0"
+)
+SUB4 = (0.125, 0.375, 0.625, 0.875)
+
 
 def verify(path, profile, w, h, side):
     root = ET.parse(path).getroot()
@@ -60,6 +70,46 @@ def verify(path, profile, w, h, side):
             for i in range(int(x), min(nx,int(r)+1)):
                 pixels[j*nx+i] -= amount*(min(r,i+1)-max(x,i))
 
+    def disc(cx_mm, cy_mm, r_mm, sign):
+        px_cx = cx_mm * scale
+        px_cy = cy_mm * scale
+        px_r = r_mm * scale
+        r2 = px_r * px_r
+        full = sign * (235.0 - 12.0)
+        sub = full * 0.0625
+        j0 = max(0, int(px_cy - px_r))
+        j1 = min(ny, int(px_cy + px_r) + 1)
+        i0 = max(0, int(px_cx - px_r))
+        i1 = min(nx, int(px_cx + px_r) + 1)
+        for j in range(j0, j1):
+            dy0 = abs(j - px_cy)
+            dy1 = abs(j + 1.0 - px_cy)
+            dy_min = 0.0 if (j <= px_cy <= j + 1.0) else min(dy0, dy1)
+            dy_max = max(dy0, dy1)
+            dy_min2 = dy_min * dy_min
+            dy_max2 = dy_max * dy_max
+            row_off = j * nx
+            for i in range(i0, i1):
+                dx0 = abs(i - px_cx)
+                dx1 = abs(i + 1.0 - px_cx)
+                dx_min = 0.0 if (i <= px_cx <= i + 1.0) else min(dx0, dx1)
+                if dx_min * dx_min + dy_min2 >= r2:
+                    continue
+                dx_max = max(dx0, dx1)
+                if dx_max * dx_max + dy_max2 <= r2:
+                    pixels[row_off + i] += full
+                else:
+                    hits = 0
+                    for sy in SUB4:
+                        ddy = (j + sy) - px_cy
+                        ddy2 = ddy * ddy
+                        for sx in SUB4:
+                            ddx = (i + sx) - px_cx
+                            if ddx * ddx + ddy2 <= r2:
+                                hits += 1
+                    if hits:
+                        pixels[row_off + i] += hits * sub
+
     rect(x0, y0, x0+side, y0+side, 235, 255)
     l, t, cells, height = map(float, tag.get("viewBox").split())
     assert l == t == 0 and cells == height
@@ -68,11 +118,28 @@ def verify(path, profile, w, h, side):
     assert ink.get("fill") == "rgb(12,12,12)"
     runs = ink.get("d").split("Z")
     assert runs.pop() == ""
-    for run in runs:
-        x, y, end, bottom, close = map(int, re.fullmatch(
-            r"M(\d+) (\d+)H(\d+)V(\d+)H(\d+)", run).groups())
-        assert close == x < end <= cells and y < bottom <= cells
-        rect(x0+x*step, y0+y*step, x0+end*step, y0+bottom*step, 12, 235)
+    if profile != "SC2":
+        for run in runs:
+            x, y, end, bottom, close = map(int, RE_INT_RECT.fullmatch(run).groups())
+            assert close == x < end <= cells and y < bottom <= cells
+            rect(x0+x*step, y0+y*step, x0+end*step, y0+bottom*step, 12, 235)
+    else:
+        for run in runs:
+            m_rect = RE_FLT_RECT.fullmatch(run)
+            if m_rect:
+                x, y, end, bottom, close = map(float, m_rect.groups())
+                assert close == x and 0.0 <= x < end <= cells and 0.0 <= y < bottom <= cells
+                rect(x0+x*step, y0+y*step, x0+end*step, y0+bottom*step, 12, 235)
+                continue
+            m_circ = RE_FLT_CIRC.fullmatch(run)
+            assert m_circ is not None, f"Unexpected SC2 subpath: {run!r}"
+            xl_s, cy_s, r1_s, r2_s, sw1, d1_s, r3_s, r4_s, sw2, d2_s = m_circ.groups()
+            assert r1_s == r2_s == r3_s == r4_s and sw1 == sw2 and d1_s == d2_s
+            xl, cy, rad, diam = float(xl_s), float(cy_s), float(r1_s), float(d1_s)
+            assert rad > 0.0 and abs(diam - 2.0 * rad) < 2e-5
+            cx = xl + rad
+            assert 0.0 <= cx - rad and cx + rad <= cells and 0.0 <= cy - rad and cy + rad <= cells
+            disc(x0 + cx * step, y0 + cy * step, rad * step, -1.0 if sw1 == "1" else 1.0)
     bars = root.find(NS+"g").findall(NS+"rect")
     assert len(bars) == 22
     for i, bar in enumerate(bars):
@@ -114,11 +181,11 @@ if __name__ == "__main__":
                            build/"invalid.svg"],capture_output=True).returncode == 2
     paths = set()
     PAGE_PROFILES = {
-        "us_letter": ["FAR", "GRID", "ARRAY16", "M1", "M3"],
-        "a4": ["GRID", "ARRAY16", "M1", "M3"],
-        "a3": ["ARRAY16", "M3"],
-        "tabloid_11x17": ["ARRAY16", "M3"],
-        "landing_pad_500mm": ["M1", "M3"],
+        "us_letter": ["FAR", "GRID", "ARRAY16", "SC2"],
+        "a4": ["GRID", "ARRAY16", "SC2"],
+        "a3": ["ARRAY16", "SC2"],
+        "tabloid_11x17": ["ARRAY16", "SC2"],
+        "landing_pad_500mm": ["SC2"],
     }
     for name, (page,w,h,side) in PAGES.items():
         for profile in PAGE_PROFILES[name]:

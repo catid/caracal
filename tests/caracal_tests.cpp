@@ -834,7 +834,7 @@ static void regressionChecks() {
           }
           // Run each reader on exactly the same pixels. Synthetic saddles in
           // family 3 can form a persuasive but spurious ARRAY16 sublattice.
-          for (int p = CARACAL_FAR; p <= CARACAL_M3; ++p) {
+          for (int p = CARACAL_FAR; p <= CARACAL_SC2; ++p) {
             cfg.profile = p;
             caracal_detection_t det;
             caracal_detection_init(&det);
@@ -853,7 +853,7 @@ static void regressionChecks() {
     }
   }
 
-  std::puts("H0 clutter 0/288 per profile (1440 public calls)");
+  std::puts("H0 clutter 0/288 per profile (1152 public calls)");
   // 4. Realistic 2x2 noisy-glare (246..255 DN) 4x4 zero-corner recovery at 4px/cell
   {
     constexpr int W = 96;
@@ -946,7 +946,7 @@ static void regressionChecks() {
 }
 
 static void auditClassRegressionChecks() {
-  // 1. TB-C01: Payload-only-inverted CARACAL_GRID (and CARACAL_FAR) pose
+  // 1. Payload-only-inverted CARACAL_GRID (and CARACAL_FAR) pose
   //    refinement at full scale (176 px, pose.cpp:refine) AND compact blurred
   //    sub-30px scale (24 px, pose.cpp:verifySmall).
   for (caracal_profile_t prof : {CARACAL_GRID, CARACAL_FAR}) {
@@ -1002,18 +1002,18 @@ static void auditClassRegressionChecks() {
       int count = 0;
       check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray.data(),
                            W, H, W, &det, 1, &count) == CARACAL_OK,
-            "TB-C01 caracal_detect status OK");
+            "caracal_detect status OK");
       check(count == 1 && det.id == tid && det.inverted == 1 && det.pose_valid == 1,
-            "TB-C01 payload-only-inverted GRID/FAR recovered with pose_valid");
+            "payload-only-inverted GRID/FAR recovered with pose_valid");
       const double z_exp = 600.0 * 0.20 / double(tag_px);
       check(std::abs(det.translation[2] - z_exp) < (tag_px >= 100 ? 0.002 : 0.035) * z_exp,
-            "TB-C01 refined inverted GRID/FAR metric depth accuracy");
+            "refined inverted GRID/FAR metric depth accuracy");
       if (tag_px >= 100)
-        check(det.reproj_err_px < 0.25, "TB-C01 refined inverted GRID/FAR subpixel RMSE");
+        check(det.reproj_err_px < 0.25, "refined inverted GRID/FAR subpixel RMSE");
     }
   }
 
-  // 2. TB-C07: Systematic non-finite (NaN / +Inf / -Inf) intrinsic & option
+  // 2. Systematic non-finite (NaN / +Inf / -Inf) intrinsic & option
   //    rejection across public C99 APIs, with zero mutation of output count/slot.
   {
     constexpr int W = 64, H = 64;
@@ -1056,9 +1056,9 @@ static void auditClassRegressionChecks() {
         int n = 99;
         check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray.data(),
                              W, H, W, &det, 1, &n) == CARACAL_INVALID_ARGUMENT,
-              "TB-C07 non-finite config/camera field rejected");
+              "non-finite config/camera field rejected");
         check(n == 0 && std::memcmp(&det, &before, sizeof(det)) == 0,
-              "TB-C07 rejected caracal_detect zeroes count and preserves output slot");
+              "rejected caracal_detect zeroes count and preserves output slot");
       }
       caracal_camera_t cam;
       caracal_camera_init(&cam);
@@ -1066,8 +1066,8 @@ static void auditClassRegressionChecks() {
       double u = 1.0, v = 2.0;
       check(caracal_undistort_point(&cam, bad, 10.0, &u, &v) == CARACAL_INVALID_ARGUMENT &&
             caracal_undistort_point(&cam, 10.0, bad, &u, &v) == CARACAL_INVALID_ARGUMENT,
-            "TB-C07 caracal_undistort_point rejects non-finite coordinates");
-      check(u == 1.0 && v == 2.0, "TB-C07 undistort_point preserves outputs on error");
+            "caracal_undistort_point rejects non-finite coordinates");
+      check(u == 1.0 && v == 2.0, "undistort_point preserves outputs on error");
 
       // Degenerate collinear 4-point view in caracal_estimate_pose -> CARACAL_DEGENERATE
       caracal_point_t collinear[4] = {
@@ -1082,7 +1082,7 @@ static void auditClassRegressionChecks() {
       caracal_pose_t pose_out = pose_sentinel;
       check(caracal_estimate_pose(&cam, {scratch.data(), scratch.size()},
                                   {collinear, 4}, nullptr, &pose_out) == CARACAL_DEGENERATE,
-            "TB-C03/geometry collinear homography rejected as CARACAL_DEGENERATE");
+            "collinear homography rejected as CARACAL_DEGENERATE");
     }
   }
 }
@@ -1423,7 +1423,7 @@ int main() {
   auditClassRegressionChecks();
   round2RegressionChecks();
 
-  // Round 3 Regression Checks (B-BUG-P2-24, B-BUG-P2-27, CARACAL-P2-05)
+  // Edge & Inverted-Payload Regression Checks
   {
     // 1. B-BUG-P2-27: transform(t, backend) preserves t[id] == best across all ISAs
     alignas(64) int16_t t_seed[4096]{}, t_raw[4096]{};
@@ -1494,7 +1494,7 @@ int main() {
       check(allocations == 0, "B-BUG-P2-24 zero allocations");
     }
 
-    // 3. CARACAL-P2-05: Payload-only inverted CARACAL_FAR marker (white payload on
+    // 3. Payload-only inverted CARACAL_FAR marker (white payload on
     //    dark body surrounded by bright background) extracts 4 subpixel guard points
     //    and solves rolling-shutter pose!
     {
@@ -1530,16 +1530,16 @@ int main() {
       check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, img.data(),
                            S, S, S, &det, 1, &n) == CARACAL_OK &&
                 n == 1 && det.id == 195 && det.inverted == 1 && det.pose_valid == 1,
-            "CARACAL-P2-05 payload-only inverted CARACAL_FAR solves rolling-shutter pose");
+            "payload-only inverted CARACAL_FAR solves rolling-shutter pose");
       caracal_point_t pts[16]{};
       int npts = 0;
       check(caracal_extract_points(&cfg, {scratch.data(), scratch.size()},
                                    img.data(), S, S, S, &det, pts, 16,
                                    &npts) == CARACAL_OK &&
                 npts == 4,
-            "CARACAL-P2-05 payload-only inverted CARACAL_FAR extracts 4 guard points");
+            "payload-only inverted CARACAL_FAR extracts 4 guard points");
       watching = false;
-      check(allocations == 0, "CARACAL-P2-05 zero allocations");
+      check(allocations == 0, "zero allocations");
     }
   }
 }

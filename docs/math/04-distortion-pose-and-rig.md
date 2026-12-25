@@ -1,6 +1,6 @@
 # Chapter 4: Lens Distortion, Pixel-Aperture Homography, Pose Covariance, 3D Rigs & Rolling Shutter
 
-> **Navigation:** [5-Min Overview](../../math.md) · [Chapter Index](../../math_details.md) · [Prev: Ch. 3](03-multiscale-m1-m3-and-pruning.md) · [Next: Ch. 5](05-calibration-handeye-and-lean4.md)
+> **Navigation:** [5-Min Overview](../../math.md) · [Chapter Index](../../math_details.md) · [Prev: Ch. 2](02-cshc16-windows-and-vtc.md) · [Next: Ch. 5](05-calibration-handeye-and-lean4.md)
 
 ---
 

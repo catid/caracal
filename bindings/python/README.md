@@ -1,6 +1,6 @@
-# PurrFEC Caracal Python Bindings (`purrfec-caracal` 1.0.2)
+# PurrFEC Caracal Python Bindings (`purrfec-caracal` 2.0.0)
 
-Self-contained zero-runtime-dependency Python bindings (`caracal`) for **Caracal** (`CARACAL_1.0`), providing occlusion-tolerant Walsh–Hadamard and scale-continuous fiducial marker rendering and detection across all six profiles (`FAR`, `GRID`, `ARRAY16`, `M1`, `M3`, `SC2`), 6-DoF pose estimation with uncertainty covariance, multi-marker rig localization, and pinhole / Brown–Conrady / Kannala–Brandt fisheye camera calibration.
+Self-contained zero-runtime-dependency Python bindings (`caracal`) for **Caracal** (`2.0.0`, `CARACAL_1.0` ABI), providing occlusion-tolerant Walsh–Hadamard and scale-continuous fiducial marker rendering and detection across all four profiles (`FAR`, `GRID`, `ARRAY16`, `SC2`), 6-DoF pose estimation with uncertainty covariance, multi-marker rig localization, and pinhole / Brown–Conrady / Kannala–Brandt fisheye camera calibration.
 
 ## Install
 

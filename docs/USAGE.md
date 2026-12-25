@@ -1,4 +1,4 @@
-# Using Caracal 1.0
+# Using Caracal
 
 Start with a matte, flat print and a well-lit grayscale frame. Select the profile you printed and use the same physical side for all markers in one call.
 
@@ -15,7 +15,7 @@ cmake --install build --prefix /absolute/path/to/caracal
 Link from CMake (`CMAKE_PREFIX_PATH=/absolute/path/to/caracal`):
 
 ```cmake
-find_package(caracal 1 REQUIRED)
+find_package(caracal 2 REQUIRED)
 target_link_libraries(my_reader PRIVATE caracal::caracal)
 ```
 
@@ -78,7 +78,7 @@ Corners follow the printed square clockwise from top left, with integer coordina
 
 Read `rotation`, `translation` and `reproj_err_px` only when `pose_valid` is non-zero. Standard detection measures RMS pixel residual across the four fitted corners (`readout_time_s != 0` and `SC2` use visible measured points). Because extrapolated corners may lie outside the frame, a small residual alone does not verify focal length or `side_m`.
 
-`tier` reports `1` for coarse quad or concentric-ring reads, `2` for the `SC2` mid-range micro-torus, and `3` for a fine local lattice. `confidence` ranks candidates within a profile; `FAR`, `GRID`, `ARRAY16` and `SC2` also populate `vtc_bits` and `margin`.
+`tier` reports `1` for outer-frame or concentric-ring reads, `2` for the `SC2` mid-range `64 × 64` bullseye micro-field, and `3` for the close-range `256 × 256` bullseye micro-field. `confidence` ranks candidates within a profile; `FAR`, `GRID`, `ARRAY16` and `SC2` also populate `vtc_bits` and `margin`.
 
 ## Camera and search options
 
@@ -106,7 +106,7 @@ Pick a [standard sheet](printables/README.md), a [calibrated SC2 sheet](../targe
 
 ```sh
 build/caracal_gen --sheet a4 --profile ARRAY16 --id 195 --side-mm 180 board.svg
-build/caracal_gen --profile M3 --id 27 --side-mm 500 --quiet 0.08 pad.svg
+build/caracal_gen --profile SC2 --id 27 --side-mm 500 --quiet 0.08 pad.svg
 build/caracal_gen --profile SC2 --id 195 --side-mm 4000 --quiet 0.02 helipad_4m.svg
 build/caracal_gen --profile GRID --id 42 --pixels 1600 --rect 0.16x0.10 label.pgm
 build/caracal_gen --profile FAR --id 17 --circle 0.12 badge.svg
@@ -114,7 +114,7 @@ build/caracal_gen --profile FAR --id 17 --circle 0.12 badge.svg
 
 Sheet formats (`letter`, `a4`, `a3`, `tabloid`, `pad`) reserve margins for the 100 mm verification bar and reject `--quiet`. Standalone `side_mm` covers the marker including its built-in guard rim; `--quiet` adds extra white margin as a fraction of `side_mm` per edge. Keep synthetic `white < 246` so pixels do not trip the `>= 246` specular-glare filter. For `caracal_render_svg`, query the required size with `buf = NULL, bytes = 0`, allocate, render again and write `required - 1` bytes (omitting the trailing NUL).
 
-For centered cutouts on `FAR` and `GRID` (each axis `<= 0.32`, affecting `<= 16` payload cells), call `caracal_logo_mask` and assign the result to `cfg.erasure_mask`. `ARRAY16`, `M1`, `M3` and `SC2` allow small centered cutouts up to `0.125` per axis and return mask `0`.
+For centered cutouts on `FAR` and `GRID` (each axis `<= 0.32`, affecting `<= 16` payload cells), call `caracal_logo_mask` and assign the result to `cfg.erasure_mask`. `ARRAY16` and `SC2` allow small centered cutouts up to `0.125` per axis and return mask `0`.
 
 ## C++20
 
@@ -151,7 +151,7 @@ if hits:
 | Language | Install / Build | Notes |
 | --- | --- | --- |
 | [Python](../bindings/python/README.md) | `pip install purrfec-caracal` | Bundles native library (`CARACAL_LIBRARY` overrides); zero-copy on writable buffers; includes `Geometry` calibration solvers |
-| [Rust](../bindings/rust/README.md) | `purrfec-caracal = "1.0"` | Compiles bundled C++20 offline (or links `CARACAL_LIB_DIR`); safe slice-borrowing `Detector` |
+| [Rust](../bindings/rust/README.md) | `purrfec-caracal = "2.0"` | Compiles bundled C++20 offline (or links `CARACAL_LIB_DIR`); safe slice-borrowing `Detector` |
 | [Go](../bindings/go) | `CGO_LDFLAGS=-L/lib/dir` | Cgo wrapper (`caracal.New`, `Detect`, `DetectWithOptions`, `Render`) |
 | [WebAssembly](../bindings/wasm) | `scripts/build_wasm.sh` | Freestanding SIMD128 + Scalar `.wasm` (`0` host imports) for Node and browsers |
 | [Swift](../Package.swift) | Swift Package Manager | Exports the C99 `Caracal` module; call `*_init` helpers before crossing Swift/C |
@@ -160,7 +160,7 @@ if hits:
 
 Pass the raw grayscale frame, detection and matching config to `caracal_extract_points`. Each `caracal_point_t` pairs marker-centered `(obj_x, obj_y)` in meters (already `x`-reflected if `mirrored`) with raw sensor `(img_x, img_y)` in pixels.
 
-`ARRAY16` yields up to `225` interior saddle intersections and `GRID` up to `49` (`FAR` yields `4` guard corners; `M1`, `M3` and `SC2` emit resolved fine-lattice or ring features up to `CARACAL_MAX_POINTS = 7573`). Always calibrate from measured points rather than extrapolated `hit.corners`, and allocate distinct point arrays for every retained view:
+`ARRAY16` yields up to `225` interior saddle intersections and `GRID` up to `49` (`FAR` yields `4` guard corners; `SC2` emits resolved concentric-ring and bullseye micro-field features up to `CARACAL_MAX_POINTS = 7573`). Always calibrate from measured points rather than extrapolated `hit.corners`, and allocate distinct point arrays for every retained view:
 
 ```c
 caracal_status_t collect(const caracal_config_t *cfg, caracal_workspace_t ws,

@@ -15,32 +15,22 @@ const BASE_TUS: &[&str] = &[
     "src/caracal/mesh.cpp",
     "src/caracal/pose.cpp",
     "src/caracal/fwht_scalar.cpp",
-    "src/caracal/nested/code.cpp",
-    "src/caracal/nested/coarse.cpp",
-    "src/caracal/nested/mesh.cpp",
-    "src/caracal/nested/quad.cpp",
-    "src/caracal/nested/reader.cpp",
-    "src/caracal/nested/fwht.cpp",
 ];
 
 const X86_AVX2_TUS: &[&str] = &[
     "src/caracal/fwht_avx2.cpp",
-    "src/caracal/nested/avx2.cpp",
 ];
 
 const X86_AVX512_TUS: &[&str] = &[
     "src/caracal/fwht_avx512.cpp",
-    "src/caracal/nested/avx512.cpp",
 ];
 
 const ARM_NEON_TUS: &[&str] = &[
     "src/caracal/fwht_neon.cpp",
-    "src/caracal/nested/neon.cpp",
 ];
 
 const WASM_SIMD128_TUS: &[&str] = &[
     "src/caracal/fwht_wasm_simd128.cpp",
-    "src/caracal/nested/wasm_simd128.cpp",
 ];
 
 fn emit_rerun_recursive(dir: &Path) {

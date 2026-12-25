@@ -1,11 +1,10 @@
 #include "../caracal_sc2.hpp"
 #include "geometry.hpp"
-#include "nested/types.hpp"
 #include "radiometry.hpp"
 #include <cstring>
 using namespace caracal;
 
-const char *caracal_version_string() { return "1.0.0"; }
+const char *caracal_version_string() { return "2.0.0"; }
 uint32_t caracal_abi_version() { return CARACAL_ABI_VERSION; }
 const char *caracal_status_string(caracal_status_t s) {
   constexpr const char *names[] = {
@@ -220,9 +219,12 @@ size_t caracal_workspace_size(int w, int h) {
   if (w < 32 || h < 32 || w > 16384 || h > 16384)
     return 0;
   size_t frame = frameBytes(w, h);
-  if (!frame)
+  size_t sc2 = sc2_workspace_size(w, h);
+  if (!frame || !sc2)
     return 0;
-  uint64_t n = uint64_t(w) * h + max(frame, cms_workspace_size(w, h));
+  uint64_t rad_need = uint64_t(w) * uint64_t(h) * 3u + 65536u;
+  uint64_t inner = max({uint64_t(frame), uint64_t(sc2) + 32768u, rad_need});
+  uint64_t n = uint64_t(w) * uint64_t(h) + inner;
   return n > PTRDIFF_MAX
              ? 0
              : max(size_t(n), caracal_calibration_workspace_size(1));
@@ -250,7 +252,6 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
       !isfinite(cfg->offset_y_px) || !isfinite(cfg->side_m) ||
       !(abs(cfg->offset_x_px) < 1e7 && abs(cfg->offset_y_px) < 1e7))
     return CARACAL_INVALID_ARGUMENT;
-  bool nested = cfg->profile >= CARACAL_M1;
   if (cfg->reserved || cfg->profile > CARACAL_SC2 || cfg->backend > 5 ||
       (f & ~255u) || !valid(c) || !(cfg->side_m > 0 && cfg->side_m <= 1e6) ||
       popcount(cfg->erasure_mask) > 16 ||
@@ -327,7 +328,7 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
     rectify_to_buffer();
     gray = buffer;
     stride = w;
-  } else if ((nested || cfg->profile == CARACAL_ARRAY16) && capacity > 1) {
+  } else if ((cfg->profile == CARACAL_SC2 || cfg->profile == CARACAL_ARRAY16) && capacity > 1) {
     for (int y = 0; y < h; y++)
       memcpy(buffer + ptrdiff_t(w) * y, gray + ptrdiff_t(stride) * y, size_t(w));
     gray = buffer;
@@ -349,7 +350,7 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
                   bool(f & CARACAL_FLAG_REFINE),
                   false};
   int n = 0;
-  if (!nested) {
+  if (cfg->profile != CARACAL_SC2) {
     n = readFrame(&rc, ws, gray, w, h, stride, out, capacity);
     if (n < 0)
       return CARACAL_INVALID_ARGUMENT;
@@ -386,7 +387,7 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
       out[i].tier = out[i].mesh_count ? 3 : 1;
       out[i].confidence = out[i].vtc_bits;
     }
-  } else if (cfg->profile == CARACAL_SC2) {
+  } else {
     caracal_camera_t rcam = c;
     rcam.model = CARACAL_PINHOLE;
     if (shifted) {
@@ -525,47 +526,6 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
       if (!suppress(buffer, w, h, q_rect))
         break;
     }
-  } else {
-    cms_config mc{{cfg->profile == CARACAL_M1 ? CMS_M1 : CMS_M3, 0, backend},
-                  c.fx,
-                  c.fy,
-                  rect_cx,
-                  rect_cy,
-                  1,
-                  rc.side_m,
-                  bool(f & CARACAL_FLAG_FAST),
-                  rc.refine};
-    for (int attempt = 0; attempt < capacity + 4 && n < capacity; attempt++) {
-      cms_detection m{};
-      if (cms_detect(&mc, ws.data, ws.bytes, gray, w, h, stride, &m) != 1)
-        break;
-      Quad q;
-      for (int j = 0; j < 4; j++)
-        q[j] = {m.corners[j * 2], m.corners[j * 2 + 1]};
-      bool accept = (!m.mirrored || (f & CARACAL_FLAG_ALLOW_MIRRORED)) &&
-                    (!m.inverted || (f & CARACAL_FLAG_ALLOW_INVERTED));
-      if (duplicate(out, n, m.id, m.corners))
-        accept = false;
-      if (accept) {
-        Hit hit{fromQuad(q, 4), m.id, 0, 0};
-        hit.mirrored = m.mirrored;
-        hit.inverted = m.inverted;
-        auto &d = out[n++];
-        pose(rc, Layout{false, false, 8, 4}, hit, d);
-        d.tier = m.band;
-        d.confidence = m.confidence;
-      }
-      if (n == capacity)
-        break;
-      if (gray != buffer) {
-        for (int y = 0; y < h; y++)
-          memcpy(buffer + ptrdiff_t(w) * y, gray + ptrdiff_t(stride) * y, size_t(w));
-        gray = buffer;
-        stride = w;
-      }
-      if (!suppress(buffer, w, h, q))
-        break;
-    }
   }
   bool from_stage1_rescue = false;
   fp02::PhotometricCalibration cal{};
@@ -589,44 +549,12 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
                 rect_src, w, h, rect_stride, cal, buffer,
                 static_cast<uint8_t *>(ws.data), ws.bytes, radii[ri]))
           break;
-        int c2 = 0;
-        if (!nested) {
-          c2 = readFrame(&rc, ws, buffer, w, h, w, out, capacity);
-          if (c2 < 0)
-            c2 = 0;
-          for (int i = 0; i < c2; ++i) {
-            out[i].tier = out[i].mesh_count ? 3 : 1;
-            out[i].confidence = out[i].vtc_bits;
-          }
-        } else {
-          cms_config mc{
-              {cfg->profile == CARACAL_M1 ? CMS_M1 : CMS_M3, 0, backend},
-              c.fx,
-              c.fy,
-              rect_cx,
-              rect_cy,
-              1,
-              rc.side_m,
-              false,
-              rc.refine};
-          cms_detection m{};
-          if (cms_detect(&mc, ws.data, ws.bytes, buffer, w, h, w, &m) == 1) {
-            bool accept =
-                (!m.mirrored || (f & CARACAL_FLAG_ALLOW_MIRRORED)) &&
-                (!m.inverted || (f & CARACAL_FLAG_ALLOW_INVERTED));
-            if (accept) {
-              Quad q;
-              for (int j = 0; j < 4; ++j)
-                q[j] = {m.corners[j * 2], m.corners[j * 2 + 1]};
-              Hit hit{fromQuad(q, 4), m.id, 0, 0};
-              hit.mirrored = m.mirrored;
-              hit.inverted = m.inverted;
-              auto &d = out[c2++];
-              pose(rc, Layout{false, false, 8, 4}, hit, d);
-              d.tier = m.band;
-              d.confidence = m.confidence;
-            }
-          }
+        int c2 = readFrame(&rc, ws, buffer, w, h, w, out, capacity);
+        if (c2 < 0)
+          c2 = 0;
+        for (int i = 0; i < c2; ++i) {
+          out[i].tier = out[i].mesh_count ? 3 : 1;
+          out[i].confidence = out[i].vtc_bits;
         }
         if (c2 > 0) {
           if (rect_in_buffer)

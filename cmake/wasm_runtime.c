@@ -173,3 +173,8 @@ double erfc(double x) {
 double erf(double x) { return 1.0 - erfc(x); }
 float roundf(float x) { return (float)round((double)x); }
 long lroundf(float x) { return (long)round((double)x); }
+double fabs(double x) { return __builtin_fabs(x); }
+float fabsf(float x) { return __builtin_fabsf(x); }
+float sqrtf(float x) { return __builtin_sqrtf(x); }
+float floorf(float x) { return __builtin_floorf(x); }
+float ceilf(float x) { return __builtin_ceilf(x); }

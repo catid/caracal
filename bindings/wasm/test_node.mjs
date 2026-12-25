@@ -33,12 +33,12 @@ const apiSimd = await createCaracal(simdBinary);
 const apiScalar = await createCaracal(scalarBinary);
 assert.equal(apiSimd.backend, Backend.WASM_SIMD128);
 assert.equal(apiScalar.backend, Backend.SCALAR);
-assert.equal(apiSimd.version, '1.0.0');
+assert.equal(apiSimd.version, '2.0.0');
 assert.equal(apiSimd.abiVersion, 1);
 assert.equal(apiSimd.available(Backend.WASM_SIMD128), true);
 assert.equal(apiScalar.available(Backend.WASM_SIMD128), false);
 
-// 2. Header, .exports, and .d.ts enum & symbol parity check (#4606d)
+// 2. Header, .exports, and .d.ts enum & symbol parity check
 {
   const {instance: simdInst} = await WebAssembly.instantiate(simdBinary, {});
   const {instance: scalarInst} = await WebAssembly.instantiate(scalarBinary, {});
@@ -81,8 +81,6 @@ assert.equal(apiScalar.available(Backend.WASM_SIMD128), false);
     CARACAL_FAR: Profile.FAR,
     CARACAL_GRID: Profile.GRID,
     CARACAL_ARRAY16: Profile.ARRAY16,
-    CARACAL_M1: Profile.M1,
-    CARACAL_M3: Profile.M3,
     CARACAL_SC2: Profile.SC2,
   });
   assert.deepEqual(parseEnum('caracal_backend_t'), {
@@ -130,7 +128,7 @@ assert.equal(apiScalar.available(Backend.WASM_SIMD128), false);
   }
 }
 
-// 3. Bit-exact SIMD128 == Scalar parity across all 6 profiles + meshXy exposure (TB-C06)
+// 3. Bit-exact SIMD128 == Scalar parity across all 4 profiles + meshXy exposure
 for (const profile of Object.values(Profile)) {
   const n = profile === Profile.ARRAY16 ? 240 : 275;
   const imgSimd = apiSimd.render(profile, 195, n);
@@ -166,7 +164,7 @@ for (const profile of Object.values(Profile)) {
   }
 }
 
-// 3b. Asymmetric erasureMask (0x0303n 2x2 corner glare) SIMD128 == Scalar parity exercising scoreAsymD4 (C2-26)
+// 3b. Asymmetric erasureMask (0x0303n 2x2 corner glare) SIMD128 == Scalar parity exercising scoreAsymD4
 for (const profile of [Profile.FAR, Profile.GRID]) {
   const n = 264;
   const img = apiSimd.render(profile, 195, n);
@@ -198,7 +196,7 @@ for (const profile of [Profile.FAR, Profile.GRID]) {
   assert.deepEqual(dSimd, dScalar);
 }
 
-// 4. Hostile WASM Contract Suite (#4606a,b,c,e & TB-C06)
+// 4. Hostile WASM Contract Suite
 {
   const n = 128;
   const validGray = new Uint8Array(n * n);
@@ -236,7 +234,7 @@ for (const profile of [Profile.FAR, Profile.GRID]) {
   assert.throws(() => blk.free(), /double free/);
 
   // (e) Invalid selectors, non-finite camera values, and mismatched arguments
-  assert.throws(() => apiSimd.detect(validGray, n, n, {profile: 6}), RangeError);
+  assert.throws(() => apiSimd.detect(validGray, n, n, {profile: 4}), RangeError);
   assert.throws(() => apiSimd.detect(validGray, n, n, {backend: 6}), RangeError);
   assert.throws(() => apiSimd.detect(validGray, n, n, {flags: 256}), RangeError);
   assert.throws(() => apiSimd.detect(validGray, n, n, {stride: n - 1}), RangeError);
@@ -259,8 +257,7 @@ for (const profile of [Profile.FAR, Profile.GRID]) {
   assert.equal(uv.v, 64);
   assert.equal(apiSimd.logoMask({profile: Profile.FAR, logo: Logo.CIRCLE, logo_width: 0.2}), 0x0000183c3c180000n);
 
-  // (b2) Round 3 WASM regressions: Flag.MOTION_BLUR (P1-16), allocAligned memory.grow
-  //      detachment safety (CARACAL-P2-08), and safe erasureMask validation (CARACAL-P2-09)
+  // (b2) Motion blur flag, allocAligned memory.grow detachment safety, and erasureMask validation
   {
     const freshApi = await createCaracal(simdBinary);
     const sz = 256;
@@ -285,8 +282,8 @@ for (const profile of [Profile.FAR, Profile.GRID]) {
     assert.equal(mbHits.length, 1);
     assert.equal(mbHits[0].id, 195);
 
-    // CARACAL-P2-08: Pass allocAligned().view() directly into a detect() call whose
-    // large capacity forces WebAssembly.Memory.grow() (detaching the old view)!
+    // Pass allocAligned().view() directly into a detect() call whose
+    // large capacity forces WebAssembly.Memory.grow() (detaching the old view)
     const freshGrow = await createCaracal(simdBinary);
     const aligned = freshGrow.allocAligned(sz * sz, 64);
     const wasmView = aligned.view();
@@ -301,7 +298,7 @@ for (const profile of [Profile.FAR, Profile.GRID]) {
     assert.equal(growHits[0].id, 195);
     aligned.free();
 
-    // CARACAL-P2-09: Unsafe JS number > 2^53-1 or negative/overflow BigInt erasureMask
+    // Unsafe JS number > 2^53-1 or negative/overflow BigInt erasureMask
     assert.throws(
       () => freshApi.detect(sharpTile, sz, sz, {erasureMask: Number.MAX_SAFE_INTEGER + 1}),
       RangeError,
@@ -363,4 +360,4 @@ for (const profile of [Profile.FAR, Profile.GRID]) {
     globalThis.fetch = origFetch;
   }
 }
-console.log('PASS 6 profiles bit-exact SIMD128 == Scalar, 9-view geometry, and hostile WASM contract suite');
+console.log('PASS 4 profiles bit-exact SIMD128 == Scalar, 9-view geometry, and WASM contract suite');

@@ -135,7 +135,7 @@ extern const array<array<uint16_t, 64>, 2> gridFineColumns;
 extern const array<array<U, 8>, 2> gridFineCosetWords;
 
 inline int maxIdCount(caracal_profile_t p) {
-  return p == CARACAL_ARRAY16 ? 4096 : kD4OrbitCount;
+  return p >= CARACAL_ARRAY16 ? 4096 : kD4OrbitCount;
 }
 U word(int id, int plane = 0);
 int micro(int id, int x, int y, bool sheet = false);

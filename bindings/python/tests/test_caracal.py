@@ -6,7 +6,7 @@ import caracal
 
 class TestCaracal(unittest.TestCase):
     def test_markers(self):
-        for profile in range(6):
+        for profile in range(4):
             pixels = 240 if profile == 2 else 275
             reader = caracal.Detector(pixels, pixels, profile)
             camera = reader.config.camera
@@ -21,10 +21,11 @@ class TestCaracal(unittest.TestCase):
                 self.assertGreaterEqual(result[0].pose_ambiguity, 1)
                 self.assertGreaterEqual(len(reader.points(data, result[0])), 4)
 
-    def test_round3_multiple_and_render_bounds(self):
+    def test_multiple_and_render_bounds(self):
         with self.assertRaises(ValueError):
             caracal.render(caracal.GRID, 3664, 128)
         self.assertEqual(len(caracal.render(caracal.ARRAY16, 4095, 128)), 128 * 128)
+        self.assertEqual(len(caracal.render(caracal.SC2, 4095, 128)), 128 * 128)
 
         w, h, s = 560, 280, 240
         t1 = caracal.render(caracal.GRID, 41, s)
@@ -124,8 +125,6 @@ class TestCaracal(unittest.TestCase):
             "CARACAL_FAR": caracal.FAR,
             "CARACAL_GRID": caracal.GRID,
             "CARACAL_ARRAY16": caracal.ARRAY16,
-            "CARACAL_M1": caracal.M1,
-            "CARACAL_M3": caracal.M3,
             "CARACAL_SC2": caracal.SC2,
         })
         self.assertEqual(parse_enum("caracal_model_t"), {

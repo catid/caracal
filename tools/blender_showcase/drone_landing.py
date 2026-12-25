@@ -1,4 +1,4 @@
-"""Single 450 mm CARACAL_M3 (500 mm pad) multi-scale landing approach (CPU-only flat/cel Cycles)."""
+"""Single 450 mm CARACAL_SC2 (500 mm pad) multi-scale landing approach (CPU-only flat/cel Cycles)."""
 import argparse
 import json
 import math
@@ -24,10 +24,10 @@ ANCHORS = {0: 15.0, 20: 5.0, 42: 1.5, 64: 0.40, 83: 0.18}
 
 
 def ensure_m3_texture() -> Path:
-    """Ensure the exact 2640x2640 CARACAL_M3 ID #93 print texture exists via libcaracal 1.0."""
+    """Ensure the exact 2640x2640 CARACAL_SC2 ID #93 print texture exists via libcaracal 1.0."""
     tex_dir = Path(os.environ.get('CARACAL_TEXTURES_DIR') or c.TEXTURES)
     tex_dir.mkdir(parents=True, exist_ok=True)
-    tex_path = tex_dir / 'caracal_m3_id93.png'
+    tex_path = tex_dir / 'caracal_sc2_id93.png'
     if tex_path.is_file():
         return tex_path
     py_bind = REPO_ROOT / 'bindings' / 'python'
@@ -35,8 +35,8 @@ def ensure_m3_texture() -> Path:
         sys.path.insert(0, str(py_bind))
     import caracal
     # 2640 = 66 * 40 aligns every M3 fine cell and pip boundary to exact integer pixels (quiet=0.0).
-    raw = bytes(caracal.render(caracal.M3, 93, pixels=2640, quiet=0.0))
-    img = bpy.data.images.new('caracal_m3_id93_gen', width=2640, height=2640, alpha=False)
+    raw = bytes(caracal.render(caracal.SC2, 93, pixels=2640, quiet=0.0))
+    img = bpy.data.images.new('caracal_sc2_id93_gen', width=2640, height=2640, alpha=False)
     # Write lossless PNG directly via zlib/struct so Blender's bundled Python needs zero external PIL.
     import struct
     import zlib
@@ -194,7 +194,7 @@ def build_roof():
     helipad()
     perimeter(steel, dark)
     tex_path = ensure_m3_texture()
-    c.make_marker_plate('M3 93', tex_path, SIDE, border_margin=0.025, flat=True)
+    c.make_marker_plate('SC2 93', tex_path, SIDE, border_margin=0.025, flat=True)
 
 
 def footprint(drone, intrinsics):

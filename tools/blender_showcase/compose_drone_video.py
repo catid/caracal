@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run real libcaracal 1.0 (CARACAL_M3) HUD on all 84 drone descent frames, compose 1920x1080 split-screen, and encode MP4+GIF."""
+"""Run real libcaracal 1.0 (CARACAL_SC2) HUD on all 84 drone descent frames, compose 1920x1080 split-screen, and encode MP4+GIF."""
 import argparse
 import json
 import os
@@ -54,7 +54,7 @@ for row in selected:
         sys.executable, str(HUD), "hud",
         "--image", str(belly),
         "--out", str(hud_png),
-        "--profile", "m3",
+        "--profile", "sc2",
         "--fx", f"{fx:.6f}", "--fy", f"{fy:.6f}",
         "--side-m", f"{side_m:.6f}",
         "--title", "CARACAL 1.0  LIVE",
@@ -81,25 +81,25 @@ for row in selected:
     else:
         vc, tier, pts_cnt, tz = -1, 0, 0, -1.0
 
-    # Dynamic stage title & crisp concise caption derived directly from live Caracal 1.0 M3 lock state
+    # Dynamic stage title & crisp concise caption derived directly from live Caracal 1.0 SC2 lock state
     if d0 is None:
         stage = "TRACKING TRANSITION"
-        cap = f"Single-code 450 mm CARACAL_M3 #93 descent at {z_gt:.2f} m altitude."
+        cap = f"Single-code 450 mm CARACAL_SC2 #93 descent at {z_gt:.2f} m altitude."
     elif vc == 0:
-        stage = "04  /  ZERO-CORNER M3 LATTICE LOCK"
-        cap = f"0/4 outer corners visible — CARACAL_M3 local 66x66 lattice locks ID #93 ({pts_cnt} sub-px points, Z = {tz*100:.1f} cm)."
+        stage = "04  /  ZERO-CORNER SC2 LATTICE LOCK"
+        cap = f"0/4 outer corners visible — CARACAL_SC2 local 66x66 lattice locks ID #93 ({pts_cnt} sub-px points, Z = {tz*100:.1f} cm)."
     elif pts_cnt >= 100:
-        stage = "03  /  FULL 66x66 M3 LATTICE LOCK"
-        cap = f"CARACAL_M3 #93 resolves {pts_cnt} subpixel 66x66 lattice crossings — sub-millimeter 6-DoF pose (Z = {tz*100:.1f} cm)."
+        stage = "03  /  FULL 66x66 SC2 LATTICE LOCK"
+        cap = f"CARACAL_SC2 #93 resolves {pts_cnt} subpixel 66x66 lattice crossings — sub-millimeter 6-DoF pose (Z = {tz*100:.1f} cm)."
     elif tier >= 3:
-        stage = "02  /  M3 2D-FFT + FWHT HANDOFF"
-        cap = f"At {z_gt:.2f} m, CARACAL_M3 #93 locks 66x66 carrier phase via 2D FFT + FWHT correlation (Z = {tz:.3f} m)."
+        stage = "02  /  SC2 2D-FFT + FWHT HANDOFF"
+        cap = f"At {z_gt:.2f} m, CARACAL_SC2 #93 locks 66x66 carrier phase via 2D FFT + FWHT correlation (Z = {tz:.3f} m)."
     elif z_gt < 3.5:
-        stage = "02  /  MID-RANGE PROJECTIVE M3 LOCK"
-        cap = f"At {z_gt:.2f} m, CARACAL_M3 #93 tracks all 4 outer guard corners + 8x8 Walsh coset (Z = {tz:.3f} m)."
+        stage = "02  /  MID-RANGE PROJECTIVE SC2 LOCK"
+        cap = f"At {z_gt:.2f} m, CARACAL_SC2 #93 tracks all 4 outer guard corners + 8x8 Walsh coset (Z = {tz:.3f} m)."
     else:
         stage = "01  /  FAR COARSE 8x8 WALSH LOCK"
-        cap = f"At {z_gt:.2f} m, the 450 mm M3 pad spans {side_m*fx/z_gt:.1f} px — locked via coarse 8x8 Walsh coset (d = 24)."
+        cap = f"At {z_gt:.2f} m, the 450 mm SC2 pad spans {side_m*fx/z_gt:.1f} px — locked via coarse 8x8 Walsh coset (d = 24)."
 
     badge = f"ALT {z_gt:5.2f} m  |  FRAME {f:02d}/83"
     subprocess.run([
@@ -108,7 +108,7 @@ for row in selected:
         "--right", str(hud_png),
         "--out", str(split_png),
         "--left-label", stage,
-        "--right-label", "BELLY CAM  /  CARACAL_M3 #93",
+        "--right-label", "BELLY CAM  /  CARACAL_SC2 #93",
         "--badge", badge,
         "--caption", cap,
     ], check=True)

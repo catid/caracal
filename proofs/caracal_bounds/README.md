@@ -1,6 +1,6 @@
 # `caracal_bounds` — Zero-Mathlib Lean 4 Formal Verification Suite for `CARACAL_1.0`
 
-`caracal_bounds` is a self-contained, **Zero-Mathlib (`Init`-only)** Lean 4 (`leanprover/lean4:v4.35.0-rc2`) formal proof package verifying all **17** foundational algebraic, combinatorial, fixed-point SIMD, statistical false-alarm, multi-scale branch-and-bound, planar-homography camera-calibration (`01..13`), and scale-continuous `CARACAL_SC2` (`14..17`) theorems for unified **`CARACAL_1.0`** (`libcaracal` `1.0.0`, ABI `1`).
+`caracal_bounds` is a self-contained, **Zero-Mathlib (`Init`-only)** Lean 4 (`leanprover/lean4:v4.35.0-rc2`) formal proof package verifying all **17** foundational algebraic, combinatorial, fixed-point SIMD, statistical false-alarm, multi-scale branch-and-bound, planar-homography camera-calibration (`01..13`), and scale-continuous `CARACAL_SC2` (`14..17`) theorems for unified **`CARACAL_1.0`** (`libcaracal` `2.0.0`, ABI `1`).
 
 Every theorem is checked with **`0` external dependencies** (`packages = []` in [lake-manifest.json](lake-manifest.json)), **`0` `sorry`**, **`0` custom axioms** (only Lean's standard kernel foundations `{propext, Quot.sound, Classical.choice}`), and **`0` compiler-trust reductions** (`0` `native_decide` / `Lean.ofReduceBool` / `Lean.trustCompiler`), and is independently verified by `leanchecker`, `con-ron`, and `nanoda_bin`.
 

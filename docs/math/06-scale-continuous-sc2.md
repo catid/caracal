@@ -4,110 +4,90 @@
 
 ---
 
-## 6.1 Motivation: Optical Limits Across a `1,667:1` Descent
+## 6.1 Optical Limits Across a `1,667:1` Descent & `100%`-Binary Radial Partition
 
-A vertical-takeoff-and-landing (VTOL) descent onto a `4.0 m × 4.0 m` outdoor pad with a fixed-focus `640 × 480` (`f = 600 px`, `f/2`) downward camera spans a **`1,667:1` depth ratio** from `50.0 m` entry down to `0.030 m` (`3 cm`) touchdown:
+A vertical-takeoff-and-landing (VTOL) descent onto a `4.0 m × 4.0 m` outdoor pad (or a `15.0 m → 5 cm` approach onto a `500 mm` indoor pad) with a fixed-focus `640 × 480` downward camera spans up to a **`1,667:1` depth ratio**:
 
-1. **Far-Field Albedo Contrast (`50 m`, `48 × 48 px` Full Pad):** At `50 m`, the `4.0 m` square subtends `48 × 48 px` (`4.36 px` per coarse module across an `11 × 11` `M1` print, or `6.0 px` per payload cell if normalized to `8` cells). Subdividing coarse cells with `80%`-fill nested micro-cells (`CARACAL_M1`) mixes unresolved dark and white ink inside the optical PSF, reducing antipodal macro-cell contrast to $`\Delta\mu_{\mathrm{M1}} = 2(4/5) - 1 = 0.60`$ (`-4.44 dB` vs unit contrast).
-2. **Touchdown Lateral Drift & Negative Corner Depth (`z = 3 cm`, `180 mm` Drift):** At `z = 0.030 m`, the camera frustum covers a **`32 × 24 mm` patch** (`0.8% × 0.6%` of the `4.0 m` pad) displaced `180 mm` off-center under fixed-focus defocus $`\sigma_{\mathrm{px}}(z) = \sqrt{0.81^2 + (0.030 / z)^2}`$ (`1.29 px` at `3 cm`). No outer border or central bullseye lies in view, and under `14°–20°` tilt two of the pad's four outer `±2.0 m` corners lie at **negative camera depth** ($`Z_{\mathrm{cam}} \lt 0`$).
+1. **Far-Field Contrast & Small-Card Acquisition (`27–64 px` Full Pad):** At `50 m` (`f = 600–800 px` on a `4.0 m` pad) or `15 m` (`26.7 px` on a `500 mm` pad), subdividing coarse cells with dense nested checkerboards mixes unresolved dark and white ink inside the optical PSF, cutting macro contrast (Lean Theorem `14`, `sparse_albedo_farfield_contrast_gain`, proves `> 2×` / `+3.28 dB` squared-contrast energy gain for sparse-white canvases over `4/5`-fill nested grids).
+2. **Mid-Range Viewport Clipping & Sector Occlusion (`0.40 m .. 3.0 m`):** Once the outer square border clips past the image boundary or a `30%–60%` sector wedge is occluded, four-corner quad detectors lose 6-DoF pose completely.
+3. **Touchdown Lateral Drift, Foreshortening & Negative Origin Depth (`z = 3 cm`, `180–220 mm` Drift):** At `z = 0.030 m`, the camera frustum covers a `~30 × 23 mm` interior patch displaced off-center under fixed-focus defocus $`\sigma_{\mathrm{px}}(z) = \sqrt{0.81^2 + (0.030 / z)^2}`$, and under steep tilt the pad center `(0, 0, 0)` can lie behind the camera plane ($`t_z \le 0`$) while all visible features have positive depth $`Z_{\mathrm{cam}} \gt 0`$.
 
-`CARACAL_SC2` (`CARACAL_SC2 = 5`, `3,664` IDs `0..3663`) operates inside the existing `caracal_workspace_size` arena (`0` heap allocations, `0` `.bss`) by combining a **`94.6%`-white sparse-ink canvas** with `16` golden-angle concentric spot rings and a two-tier `3 × 3` `GF(8)` micro-torus:
-- **Lean Theorem `14` (`sparse_albedo_farfield_contrast_gain`):** Proves monotonicity of antipodal fill contrast $`(2n - d)/d`$ and exact `> 2×` (`+3.28 dB`) squared-contrast energy gain of `15/16`-fill (`4900 > 2 × 2304`) and `946/1000`-fill over `4/5`-fill `M1` (`0.60`), plus `0.946^2 > 0.89`. Modeling a solid dark ring spot (`0` reflectance) against the `94.6%`-white unresolved micro-lattice background yields spot-to-background contrast `0.946` vs `M1`'s `0.60` (`20 log10(0.946 / 0.60) = +3.95 dB`).
+`CARACAL_SC2` (`CARACAL_SC2 = 3`, `4,096` IDs `0..4095`, `0` heap allocations, `0` `.bss`) partitions $`(u, v) \in [-0.5, +0.5]^2`$ into **three `100%`-binary, radially disjoint zones** separated by pure white moats:
 
----
+| Radial Zone | Normalized Support | Algebraic Code | Active Scale Regime |
+| :--- | :--- | :--- | :--- |
+| **Band 1 — Outer Square Frame** | $`r \ge 0.3083`$, border $`0.442 \lt \max(\lvert u\rvert, \lvert v\rvert) \le 0.496`$ | `[24, 12, 8]` Extended Binary Golay + `8`-bit `0x35` sync ($`d_{\min} = 8`$) | Far cards (`26.7–64 px`), `75°–80°` grazing tilt, `20–40 px` blur |
+| **Band 2 — Four Circular Rings** | $`u_r \in \{0.2960, 0.2108, 0.1501, 0.1069\}`$, annuli $`[0.746\,u_r, 1.038\,u_r]`$ | `18` primaries + doubly-extended $`[9, 4, 6]_8`$ Reed–Solomon ($`d_{\min} = 6`$, $`2\times`$ per ring) | `50 m → 0.40 m` approach, clipped borders & `30%–60%` missing wedges |
+| **Band 3 — Bullseye Micro-Field** | Tier M $`r \le 0.0785`$ (`64×64`), Tier F $`r \le 0.0765`$ (`256×256`, punctured) | `511`-period coupled 2D $`[9, 6, 3]_8`$ LFSR + $`[9, 4, 6]_8`$ RS satellites | `2.0 m → 3 cm` clipped hover, `180–220 mm` drift & `60°` oblique close-ups |
 
-## 6.2 `16`-Ring Golden-Angle Concentric Constellations
-
-In normalized pad coordinates $`(u, v) \in [-0.5, +0.5]^2`$, `CARACAL_SC2` places `16` log-polar concentric constellations at geometric scale ratio $`\gamma = 3/5 = 0.60`$:
-
-```math
-u_r[j] = 0.460 \times (0.60)^j, \qquad j \in \{0, 1, \dots, 15\},
-```
-
-spanning $`u_r[0] = 0.460`$ (`1.84 m` radius on a `4.0 m` pad) down to $`u_r[15] = 2.16 \times 10^{-4}`$ (`0.86 mm` radius on a `4.0 m` pad). Each ring $`j`$ is rotated by the golden angle $`\varphi_G = 2\pi / \Phi^2 \approx 137.507764^\circ`$ ($`\Phi = (1 + \sqrt{5})/2`$):
-
-1. **Asymmetric `10`-Spot Pose Ring ($`r = u_r[j]`$, spot radius $`r_a = 0.046\, u_r[j]`$):** Ten primary dark circular spots at azimuths $`\theta_{j, k} = j\varphi_G + 2\pi k / 10 + \delta_k`$ carry non-uniform phase jitter $`\delta_k`$, breaking $`C_{10}`$ symmetry so a single visible ring uniquely determines in-plane yaw $`\psi \in (-\pi, \pi]`$.
-2. **`24`-Slot Differential `12`-Bit ID Sub-Ring ($`r_{\mathrm{id}} = 0.78\, u_r[j]`$, spot radius $`r_b = 0.028\, u_r[j]`$):** Bit $`b \in \{0, \dots, 11\}`$ of $`\mathrm{id} \in \{0, \dots, 3{,}663\}`$ occupies slot $`2b`$ (`0`) or $`2b + 1`$ (`1`), keeping constant ink weight (`22` spots/ring) for threshold-free differential decoding:
-
-```math
-\hat{b} = \mathbf{1}\!\left[\mathcal{M}(u_{j, 2b+1}, v_{j, 2b+1}) \gt \mathcal{M}(u_{j, 2b}, v_{j, 2b})\right].
-```
-
-### Formal Dual-Ring Scale Selector vs `f = 600 px` `VGA` Geometry (Lean Theorem `16`)
-- **Formal Lean 4 Statement (`golden_angle_concentric_16ring_scale_coverage`):** Parameterizes a reference optical product $`f \cdot R_0 = 1{,}600{,}000\text{ px}\cdot\text{mm}`$ (for instance $`f \approx 870\text{ px}`$ with $`R_0 = 1{,}840\text{ mm}`$, or $`f = 1{,}000\text{ px}`$ with $`R_0 = 1{,}600\text{ mm}`$) and proves across **every integer millimeter $`z_{\mathrm{mm}} \in [6, 53{,}333]`$** (including `[30, 50000]`) that `sc2SelectRingPair zMm` selects two consecutive rings $`(j, j+1)`$ simultaneously inside the focal-plane annulus **`[18 px, 225 px]`**, while adjacent rings maintain $`\ge 6{,}492\text{ mdeg}`$ (`6.492°`) and all ring pairs maintain $`\ge 588\text{ mdeg}`$ (`0.588°`) golden-angle separation modulo the `36,000 mdeg` decagon period.
-- **Physical `VGA` (`f = 600 px`, `4.0 m` Pad) Projection:** Here $`f \cdot R_0 = 600 \times 1{,}840 = 1{,}104{,}000\text{ px}\cdot\text{mm}`$. At `50.0 m`, outer ring `j = 0` projects to radius $`22.08\text{ px}`$ (`>= 18 px`, single-ring acquisition + yaw/ID lock) while `j = 1` sits at $`13.25\text{ px}`$; below `36.8 m` (`j = 1` reaching `18.0 px`) down to `3.0 cm`, at least two consecutive rings project inside `[18 px, 225 px]`.
-
-At runtime, a `160`-template complex cyclic matched-filter bank (`src/caracal_sc2_tables.hpp`) and PCA-whitened 2-point chord seeder execute the ring-acquisition stage in under `0.5 ms` on a single Threadripper PRO 9985WX core (within the `2.931 ms` full end-to-end `CARACAL_SC2` detection median in [BENCHMARKS.md](../BENCHMARKS.md)).
+Notice the strict radial guard bands: Band 3 ends at $`r = 0.0785 \lt 0.0797 = 0.746\,u_{r,3}`$; adjacent rings satisfy $`1.038 \times 0.712 = 0.739 \lt 0.746`$; and Ring `0` ends at $`1.038 \times 0.2960 = 0.3073 \lt 0.3083`$ (the innermost corner of the `32` spandrel tiles). Every point in $`[-0.5, +0.5]^2`$ belongs to at most one band and has pure binary ink reflectance.
 
 ---
 
-## 6.3 Two-Tier `3 × 3` `GF(8)` Micro-Torus & Lattice Covering Radius
+## 6.2 Three-Band Algebraic Codes & Fast Decoders
 
-Outside circular guard halos around the concentric spots, `CARACAL_SC2` prints two sparse dot lattices:
-
-| Micro-Torus Tier | Dimensions $`N \times N`$ | Normalized Pitch $`u_P`$ | Pitch on `4.0 m` Pad | Anchor Radius $`R_{\mathrm{anc}}`$ | Satellite Radius $`R_{\mathrm{sat}}`$ | Dual-Radius `ID` Slots |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Tier M** (Mid-Close) | `64 × 64` (`4,096` cells) | `0.00500` | `20.00 mm` | `0.111 P` (`2.22 mm`) | `0.076 P` (`1.52 mm`) | $`\{0.31\,P,\; 0.43\,P\}`$ |
-| **Tier F** (Touchdown) | `256 × 256` (`65,536` cells) | `0.00065` | `2.60 mm` | `0.111 P` (`0.289 mm`) | `0.076 P` (`0.198 mm`) | $`\{0.31\,P,\; 0.43\,P\}`$ |
-
-Each active cell $`(i_x, i_y)`$ prints two dark discs (total area $`0.0569\,P^2`$, leaving `> 94.3%` white background): a cell-center anchor disc $`(c_x, c_y)`$ and a satellite disc offset along one of `8` quantized `45°` directions $`\theta_s = s \cdot (\pi / 4)`$ encoding $`s = T(i_x, i_y) \in \mathrm{GF}(8) = \{0, \dots, 7\}`$:
+### 1. Outer Square Border & `[24, 12, 8]` Extended Binary Golay Spandrel (`Path C`)
+Inside the solid dark border ($`0.442 \lt \max(\lvert u\rvert, \lvert v\rvert) \le 0.496`$) and white moat $`[0.436, 0.442]`$, an $`8 \times 8`$ perimeter grid on $`[-0.436, +0.436]^2`$ (pitch `0.109`) selects the `32` outer spandrel tiles (`kCells32[0..31]`) satisfying $`r_{\min} \ge 0.3083`$:
+- `8` mid-edge tiles carry the $`D_4`$-asymmetric sync byte `kFrameSync8 = 0x35`, breaking all `7` non-identity rotations and reflections.
+- `24` corner-spandrel tiles carry the systematic `[24, 12, 8]` Extended Binary Golay codeword whitened by `0x0E42D1`:
 
 ```math
-\begin{aligned}
-(s_x, s_y) &= (c_x, c_y) + r_{\mathrm{sat}}(i_x, i_y)\, u_P\, (\cos\theta_s,\; \sin\theta_s), \\
-r_{\mathrm{sat}}(i_x, i_y) &= \begin{cases}
-0.31, & \tilde{w}_{b(i_x, i_y)} = 0, \\
-0.43, & \tilde{w}_{b(i_x, i_y)} = 1,
-\end{cases}
-\end{aligned}
+\mathrm{cw}_{32}(\mathrm{id}) = \texttt{0x35} \;\lor\; \Bigl(\bigl(\mathrm{Golay}_{24}(\mathrm{id}) \oplus \texttt{0x0E42D1}\bigr) \ll 8\Bigr), \qquad \mathrm{id} \in \{0, \dots, 4{,}095\},
 ```
 
-where $`\tilde{w} = (\mathrm{id} \oplus \texttt{0x053}) \mathbin{\&} \texttt{0xFFF}`$ whitens the low `8` micro-torus ID bits:
+achieving exact pairwise Hamming distance $`d_{\min} = 8`$ across all `4,096` IDs and cross-$`D_4`$ distance $`d_{\min} \ge 6`$ against non-identity dihedral states. At runtime, once RLE or `4×4` tile-contrast hull simplification refines the four outer edges to subpixel accuracy, a **`3 × 256` Byte-LUT soft maximum-likelihood scorer** evaluates all `4,096 × 8` dihedral hypotheses in `~1.8 µs` (and when optical ramp width indicates severe defocus or linear smear, solves a `32 × 32` normal-equation forward-PSF linear deconvolution over the `32` tile basis functions).
 
-```text
-id =    0 (0x000) -> concentric raw = 0x000, micro-torus whitened = 0x053
-id =  195 (0x0C3) -> concentric raw = 0x0C3, micro-torus whitened = 0x090
-id =  256 (0x100) -> concentric raw = 0x100, micro-torus whitened = 0x153
-id = 3663 (0xE4F) -> concentric raw = 0xE4F, micro-torus whitened = 0xE1C
-```
-
-### Algebraic Model (`262,144` Keys) vs Production Joint Dictionary (`273,440` Keys)
-Under clockwise `90°` roll $`r_k \in \{0, 1, 2, 3\}`$, both cell coordinates and `45°` satellite directions rotate together:
+### 2. Four Disjoint `18`-Primary `[9, 4, 6]_8` Reed–Solomon Rings (`Path A`)
+On ring $`j \in \{0, 1, 2, 3\}`$ ($`u_{r,j} \in \{0.2960, 0.2108, 0.1501, 0.1069\}`$), `18` primary discs of radius $`r_p = 0.038\,u_{r,j}`$ sit on $`r = u_{r,j}`$ at non-symmetric multi-harmonic azimuths:
 
 ```math
-\bigl(\mathcal{R}_{r_k} W\bigr)(d_x, d_y) = \bigl(W(\mathrm{rot}_{r_k}^{-1}(d_x, d_y)) - 2 r_k\bigr) \bmod 8.
+\theta_{j,k} = \phi_k + \frac{\pi}{180}\Bigl(2.1\sin(\phi_k + 1.25 j) + 2.0\sin(2\phi_k + 1.90 j) + 1.2\cos(3\phi_k + 0.85 j)\Bigr), \qquad \phi_k = \frac{2\pi k}{18}.
 ```
 
-It is important to distinguish the two Lean 4 theorems from the precomputed production tables (`kSc2TierMPacked[1536]` + `kSc2TierFPacked[24576]`):
-- **Algebraic `512 × 512` Torus (Lean Theorem `15`, `debruijn_gf8_3x3_dihedral_unique_torus_injectivity`):** Proves closed-form `O(1)` left-inverse recovery and zero-collision injectivity ($`d_{\mathrm{sym}} \ge 1`$) across all `512 × 512 × 4 = 1,048,576` oriented `3 × 3` windows constructed from an Order-9 binary De Bruijn sequence and `Z_3 × Z_3` L-triomino orientation beacons.
-- **Single-Tier Sphere-Packing & Consensus Model (Lean Theorem `17`, `sc2_multi_window_consensus_and_sphere_packing_bound`):** Evaluates `[GF(8)]^9` ($`8^9 = 134{,}217{,}728`$) for a `256 × 256` torus (`4 × 256^2 = 262,144` oriented keys): disjoint radius-1 balls (`64` states) occupy `262,144 × 64 = 16,777,216 = 8^9 / 8` (`12.5%`, permitting $`d_{\mathrm{sym}} \ge 2`$), whereas disjoint radius-2 balls (`1,828` states) require `262,144 × 1,828 = 479,199,232 > 8^9` (ruling out $`d_{\mathrm{sym}} \ge 5`$ single-window error correction). Under uniform random `GF(8)` symbols, `262,144` keys have single-window (`9`-cell) collision mass `262,144 / 8^9 = 1 / 512`, dropping to `1 / 262,144` across `12` cells (`2` adjacent windows) and `1 / 2^{36}` across `18` cells (`2` disjoint windows).
-- **Production Two-Tier `d_sym >= 2` Tables (`273,440` Non-Border Windows):** Across Tier M (`62^2`) and Tier F (`254^2`) combined, there are `4 × (62^2 + 254^2) = 273,440` non-border oriented `3 × 3` windows (`273,440 × 64 = 17,500,160 <= 8^9`, `13.04%` radius-1 packing; `273,440 × 1,828 = 499,848,320 > 8^9` radius-2 volume; single-window random match mass `273,440 / 8^9 ≈ 1 / 491`). Exhaustive build-time/test verification (`tests/test_caracal_sc2.cpp`) confirms pairwise Hamming distance
+The harmonic phase modulation breaks both $`C_{18}`$ cyclic rotational symmetry and cross-ring projective congruence, allowing any **`5` consecutive visible primaries** to index a precomputed `72`-entry projective conic cross-ratio table (`kArc5[0..71]`) even when `> 55%` of the ring is cropped or occluded. When a ring is unclipped (`>= 7` convex-hull vertices), `5` hull points spaced `72°` apart initialize the full-ring ellipse directly before local `5`-arc fallback.
+
+Over $`\mathbb{F}_8 = \mathbb{F}_2[\alpha] / (\alpha^3 + \alpha + 1)`$, each `12`-bit ID splits into four `3`-bit symbols $`(m_0, m_1, m_2, m_3) \in \mathbb{F}_8^4`$ and is encoded by a **doubly-extended $`[9, 4, 6]_8`$ Reed–Solomon MDS code** evaluated at $`\{1, \alpha, \dots, \alpha^6, 0, \infty\}`$ (exact $`d_{\min} = 9 - 4 + 1 = 6`$). Sector $`k \in \{0, \dots, 17\}`$ on ring $`j`$ encodes coordinate $`b = (k + 3j) \bmod 9`$, whitened by maximal-LFSR offset $`w_{j,k} \in \mathbb{F}_8`$, as a single isolated disc ($`r_d = 0.034\,u_{r,j}`$) on a `2 × 4` polar slot grid $`r_{\mathrm{dat}} \in \{0.78, 0.88\}\,u_{r,j}`$. Repeating all `9` MDS coordinates twice around each `18`-sector ring yields per-ring distance $`d_{\min} = 12`$ and pools soft log-likelihoods across all visible rings.
+
+### 3. Punctured Two-Tier Concentric-Bullseye `[9, 6, 3]_8` Micro-Field (`Path B`)
+Inside $`r \le 0.0785`$, `CARACAL_SC2` nests two square bullseye grids with an exact **odd `11:1` pitch ratio**:
+- **Tier M (`64 × 64`, $`u_{P,M} = 0.00825`$, `33.0 mm` on a `4.0 m` pad, active disk $`r \le 0.0785`$):** `2.0 m → 0.14 m` acquisition.
+- **Tier F (`256 × 256`, $`u_{P,F} = 0.00075`$, `3.0 mm` on a `4.0 m` pad, active disk $`r \le 0.0765`$):** `0.40 m → 0.03 m` touchdown. Any Tier F cell whose `3` discs approach within $`0.14\,u_{P,F}`$ of any Tier M disc is cleanly punctured (`83.3%` of Tier F cells remain unpunctured, and every `9 × 9` Tier F sub-window retains `>= 14` valid `3 × 3` patches).
+
+Each unpunctured cell of pitch $`P`$ centers on a **radially symmetric concentric bullseye** — solid core $`r \le 0.065\,P`$, white inner moat $`0.065\,P \lt r \lt 0.112\,P`$, dark outer ring $`0.112\,P \le r \le 0.158\,P`$, and white outer moat $`0.158\,P \lt r \lt 0.242\,P`$ — surrounded by two satellite discs:
+1. **Address satellite ($`r_A = 0.296\,P`$, disc radius $`0.054\,P`$):** Placed at $`\theta_A = A(x, y) \cdot (\pi/4)`$, where $`x \in [0, 63]`$ on Tier M and $`x \in [64, 319]`$ on Tier F.
+2. **Payload satellite ($`r_D = 0.405\,P`$, disc radius $`0.056\,P`$):** Placed at phase-offset orbit $`\theta_D = (A(x, y) \oplus C_b) \cdot (\pi/4) + \pi/16`$, where $`C_b \in \mathbb{F}_8`$ is symbol $`b = (x \bmod 3) + 3(y \bmod 3)`$ of the marker's $`[9, 4, 6]_8`$ Reed–Solomon codeword.
+
+To achieve maximal `511`-period 2D addressability over $`\mathbb{F}_8`$ (avoiding the period-`73` collapse of unit-norm recurrences), `CARACAL_SC2` couples two primitive-norm ($`c_0 = \alpha`$) degree-3 LFSRs:
 
 ```math
-d_{\mathrm{H}}\!\bigl(\mathcal{R}_{r_1} W_{t_1}(x_1, y_1),\; \mathcal{R}_{r_2} W_{t_2}(x_2, y_2)\bigr) \ge 2
+u_{t+3} = u_{t+2} \oplus \alpha u_t, \qquad v_{t+3} = v_{t+1} \oplus \alpha v_t, \qquad A(x, y) = u_{(x + s_{u,y} y) \bmod 511} \oplus \alpha\, v_{(s_{v,x} x + s_{v,y} y) \bmod 511},
 ```
 
-for all distinct `(t_1, x_1, y_1, r_1) != (t_2, x_2, y_2, r_2)` across the `273,440`-window joint dictionary, preventing single-satellite phase collisions and allowing unique completion of any `1`-erasure (`8`-of-`9`) seed window.
-
-### Index-`12` Sublattice `pad_id` Assignment & Covering Radius
-Cell $`(i_x, i_y)`$ encodes bit bucket
-
-```math
-b(i_x, i_y) = (2 i_x + 3 i_y) \bmod 12 \in \{0, 1, \dots, 11\}.
-```
-
-The kernel sublattice $`\Lambda_{12} = \{(d_x, d_y) \in \mathbb{Z}^2 : 2 d_x + 3 d_y \equiv 0 \pmod{12}\}`$ is generated by $`b_1 = (3, 2)`$ and $`b_2 = (3, -2)`$ ($`\lVert b_1 \rVert = \lVert b_2 \rVert = \sqrt{13} \approx 3.606`$). On the unmasked infinite lattice $`\mathbb{Z}^2`$:
-- Around any **integer cell center** $`(i_x, i_y) \in \mathbb{Z}^2`$, the `13`-cell closed disk of radius `2.0` cells contains all `12` residues modulo `12`.
-- Across arbitrary **continuous disk centers** $`\mathbf{c} \in \mathbb{R}^2`$, the Voronoi circumcenter of triangle $`(0, 0), (3, 2), (3, -2)`$ lies at $`(13/6, 0)`$, giving exact Euclidean covering radius **$`R_{\mathrm{cov}}(\mathbb{R}^2) = 13/6 \approx 2.167\text{ cells}`$** (diameter $`13/3 \approx 4.333\text{ cells}`$, or `11.27 mm` on Tier F; cells masked by ring guard halos or sheet boundaries require neighboring unmasked cells).
-
-Once pose $`(R, \mathbf{t})`$ is solved, Gaussian matched filtering at $`\{0.31\,P, 0.43\,P\}`$ pools soft bit votes across all visible Tier M and Tier F cells.
+with $`\gcd(s_{v,y} - s_{v,x} s_{u,y},\, 511) = 1`$. Every `3 × 3` window forms a systematic **`[9, 6, 3]_8` linear code** (`63 / 63` distinct single-error syndromes), giving `O(1)` closed-form single-error correction on full `3 × 3` patches and `O(1)` `2 × 2` Cramer-rule recovery (verified by the 3rd parity equation) under `1` or `2` punctured erasures. Under steep `55°–65°` oblique views where foreshortening reduces short-axis cell spacing below $`P_{\mathrm{long}} / 1.30`$, `Path B` scales spatial NMS by $`1 / \sqrt{\text{elong}}`$, isolates $`\mathbf{e}_{\mathrm{short}}`$ from nearest-neighbor steps, pairs transverse long-axis steps $`\mathbf{e}_{\mathrm{long}} \in [1.28, 2.45]\,\lVert \mathbf{e}_{\mathrm{short}} \rVert`$, and seeds homography expansion from the anchor with maximal local `5 × 5` basis support.
 
 ---
 
-## 6.4 Visible-Centroid Recentered PnP & Multi-Window `H0` Consensus
+## 6.3 Pole-Polar Perspective Disk Debiasing & Visible-Centroid `SE(3)` PnP
 
-### Visible-Centroid `SE(3)` Gauss–Newton PnP
-When `180 mm` drift and `14°–20°` tilt at `3 cm` altitude place two outer `±2.0 m` pad corners behind the camera plane ($`Z_{\mathrm{cam}} \lt 0`$), four-corner homography solvers fail positive-depth checks. `CARACAL_SC2` recenters planar DLT initialization and `6`-DoF $`\mathfrak{se}(3)`$ Gauss–Newton refinement around the **visible inlier centroid** $`(\bar{X}, \bar{Y}, 0)`$:
+### Second-Moment Pole-Polar Perspective Centroid Correction
+Under perspective projection $`H`$, the image of a planar circle of radius $`R`$ is an ellipse whose area centroid shifts away from the projected circle center $`\mathbf{u}_p = \pi(H \mathbf{x}_0)`$ toward the camera side of the tilted plane. For a concentric bullseye (core radius $`R_{\mathrm{core}} = 0.065\,u_P`$, ring inner/outer radii $`R_{\mathrm{in}} = 0.112\,u_P`$, $`R_{\mathrm{out}} = 0.158\,u_P`$), matching the radial second moment $`\int r^3\,dr / \int r\,dr`$ yields the exact effective disk radius:
+
+```math
+r_{\mathrm{eff}} = \sqrt{\frac{R_{\mathrm{out}}^4 - R_{\mathrm{in}}^4 + R_{\mathrm{core}}^4}{R_{\mathrm{out}}^2 - R_{\mathrm{in}}^2 + R_{\mathrm{core}}^2}}\, u_P \approx 0.17047047\, u_P.
+```
+
+Given local Jacobian $`J = \partial(u_{\mathrm{px}}, v_{\mathrm{px}}) / \partial(u, v)`$, quadratic conic covariance $`C = \tfrac{1}{4} r_{\mathrm{eff}}^2 J J^{\mathsf{T}}`$, and horizon Dual-Pole vector $`\mathbf{m}_2 = H_{1,:} \times H_{2,:}`$ ($`d_m = \mathbf{m}_2 \cdot (\hat{u}_m, \hat{v}_m, 1)^{\mathsf{T}}`$), `extract_spot_pole_polar` removes perspective centroid bias analytically:
+
+```math
+\begin{pmatrix} u_{\mathrm{debias}} \\ v_{\mathrm{debias}} \end{pmatrix}
+= \begin{pmatrix} \hat{u}_m \\ \hat{v}_m \end{pmatrix}
+- \frac{4}{d_m} \begin{pmatrix} C_{xx} & C_{xy} \\ C_{xy} & C_{yy} \end{pmatrix} \begin{pmatrix} m_{2,0} \\ m_{2,1} \end{pmatrix},
+```
+
+reducing `54°–60°` blind oblique 3D position error on a `1.0 m` pad to **`5.2–6.7 µm`** (`0.0054°–0.0060°` rotation error across `256` extracted bullseyes).
+
+### Visible-Centroid Recentered `SE(3)` PnP & Physical-`Z` Temporal Tracking
+When close-range lateral drift and tilt place the board origin `(0, 0, 0)` or outer `±2.0 m` corners behind the camera plane ($`t_z \le 0`$), normalized `H_{33} = 1` homographies flip denominator sign relative to `det(H)`. `CARACAL_SC2` recenters planar DLT initialization and `6`-DoF $`\mathfrak{se}(3)`$ Gauss–Newton refinement around the **visible inlier centroid** $`(\bar{X}, \bar{Y}, 0)`$:
 
 ```math
 \begin{aligned}
@@ -116,13 +96,19 @@ When `180 mm` drift and `14°–20°` tilt at `3 cm` altitude place two outer `�
 \end{aligned}
 ```
 
-then delegates to `caracal_localize_rig` to populate `pose_cov[36]` and `pose_ambiguity` with positive depth on every measured feature.
+and keeps unnormalized physical $`Z_{\mathrm{cam}} = R_{2,0} X + R_{2,1} Y + t_z`$ in row `2` of the temporal-prior (`has_prior_pose`) projection matrix so tracked handoffs remain continuous even when $`t_z \lt 0`$.
 
-### Four-Gate `H0` Consensus Filter
-Every blind micro-torus candidate must pass four checks simultaneously:
-1. **Satellite Mass Ratio & `√2` Sublattice Veto:** Nearest-neighbor mass ratio $`m_{\mathrm{sat}} / m_{\mathrm{anc}} \in [0.14, 0.86]`$, blob circularity check, and `(±0.5, ±0.5)` diagonal-sublattice veto against `45°`-rotated $`\sqrt{2}\,P`$ aliases.
-2. **Multi-Window / Global `GF(8)` Consensus:** Either **`>= 2` pose-consistent `3 × 3` windows** (`>= 11` distinct `GF(8)` cells) **or** a `1`-erasure seed verified across **`>= 14` global `GF(8)` cells** with **`>= 75%` paired-cell agreement** (by Theorem `17`, reducing uniform random match probability from `~1 / 491` on one window to $`\sim 2^{-18}`$ on `12` cells and $`2^{-36}`$ on `18` cells).
-3. **Dual-Radius ID Margin:** Mean radial separation $`\lvert r_{\mathrm{obs}} - 0.37\,P \rvert \ge 0.018\,P`$ across `>= 8` subpixel PnP inliers.
-4. **Metric Reprojection Gate:** Subpixel `SE(3)` reprojection `RMSE <= 1.20 px`.
+---
 
-Under `15%` dark blotch occlusion at `3 cm` (`32 × 24 mm` FOV), cold-starting at `z >= 15 cm` and propagating `has_prior_pose = 1` through `10 → 7 → 5 → 3 cm` maintains multi-anchor tracking (`>= 4` anchors, `>= 3` `GF(8)` satellites, `RMSE <= 1.20 px`); see [BENCHMARKS.md](../BENCHMARKS.md) for the full `test_caracal_sc2` empirical table.
+## 6.4 Multi-Layer `H0` Consensus & Lean 4 Pillar G (`Theorems 14..17`)
+
+Every candidate lock must clear strict algebraic and geometric `H0` gates (`0 / 1,000` structured clutter FPs, `0 / 600` near-valid adversarial FPs):
+1. **Concentric Rings (`Path A`):** `>= 5` verified primary discs with clear inter-primary white gaps ($`\le 20\%`$ dark empty-gap veto), `[9, 4, 6]_8` log-likelihood coherence $`\ge 0.54..0.67`$, runner-up margin $`\ge 22\%..27\%`$ of total score, and `64%–100%` hard-symbol sector agreement.
+2. **Bullseye Micro-Field (`Path B`):** Half-step and `(±0.5, ±0.5)` diagonal-sublattice veto, multi-window `[9, 6, 3]_8` `3 × 3` address vote consensus (`>= 6` valid cells with `>= 70%` global LFSR address agreement), `[9, 4, 6]_8` payload coherence $`\ge 0.61`$ and margin $`\ge 5.5`$, and `SE(3)` PnP reprojection verification.
+3. **Golay Outer Frame (`Path C`):** `>= 20` active contrast-verified spandrel tiles (`>= 5` of `8` `0x35` sync tiles with **`0` sync errors**), balanced dark/light polarity support (`>= 3..5` tiles each), mirror-state margin veto (`best_mirror < 0.93 * best`), runner-up ratio $`\ge 1.30..1.35`$, and Hamming distance $`\le 2`$ (`0` when `< 25` tiles active).
+
+In [proofs/caracal_bounds](../../proofs/caracal_bounds/README.md) (`CaracalBounds/ScaleContinuousSc2.lean`), four Zero-Mathlib Lean 4 theorems machine-check the foundational multi-scale design bounds:
+- **Theorem `14` (`sparse_albedo_farfield_contrast_gain`):** Monotonicity of antipodal fill contrast and `> 2×` (`+3.28 dB`) squared-contrast energy gain of sparse-white canvases (`15/16` and `946/1000`) over `4/5`-fill nested checkerboards.
+- **Theorem `15` (`debruijn_gf8_3x3_dihedral_unique_torus_injectivity`):** Closed-form `O(1)` `C_4`-equivariant `3 × 3` `GF(8)` window left-inverse and zero-collision injectivity across `512 × 512 × 4 = 1,048,576` oriented windows.
+- **Theorem `16` (`golden_angle_concentric_16ring_scale_coverage`):** Log-polar concentric ring scale-annulus coverage across integer millimeters $`z_{\mathrm{mm}} \in [6, 53{,}333]`$ (`[30, 50000]` included).
+- **Theorem `17` (`sc2_multi_window_consensus_and_sphere_packing_bound`):** `[GF(8)]^9` ($`8^9 = 134{,}217{,}728`$) Hamming-ball packing (`12.5%` radius-1 feasibility vs radius-2 overflow) and multi-window $`H_0`$ false-match decay ($`1/512 \to 2^{-18} \to 2^{-36}`$).

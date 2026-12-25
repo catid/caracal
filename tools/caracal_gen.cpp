@@ -10,7 +10,7 @@ template <class T> bool parse(string_view v, T &out) {
   auto r = from_chars(v.data(), v.data() + v.size(), out);
   return r.ec == errc{} && r.ptr == v.data() + v.size();
 }
-constexpr const char *names[] = {"FAR", "GRID", "ARRAY16", "M1", "M3", "SC2"};
+constexpr const char *names[] = {"FAR", "GRID", "ARRAY16", "SC2"};
 struct Sheet {
   string_view name;
   double w, h;
@@ -63,7 +63,7 @@ int main(int argc, char **argv) {
   bool explicitQuiet = false;
   auto help = []() {
     cerr << "Usage: caracal_gen [--sheet letter|a4|a3|tabloid|pad] [--profile "
-            "FAR|GRID|ARRAY16|M1|M3|SC2] [--id N] "
+            "FAR|GRID|ARRAY16|SC2] [--id N] "
             "[--side-mm N] [--pixels N] [--quiet fraction] [--circle diameter "
             "| --rect WxH] file.svg|file.pgm\n";
     return 2;
@@ -82,7 +82,7 @@ int main(int argc, char **argv) {
         return help();
     } else if (k == "--profile") {
       o.profile = 0;
-      while (o.profile < 6 && v != names[o.profile])
+      while (o.profile < 4 && v != names[o.profile])
         o.profile++;
     } else if (k == "--circle") {
       o.logo = 2;

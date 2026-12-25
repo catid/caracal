@@ -28,27 +28,18 @@ BASE_SOURCES = [
     "src/caracal/mesh.cpp",
     "src/caracal/pose.cpp",
     "src/caracal/fwht_scalar.cpp",
-    "src/caracal/nested/code.cpp",
-    "src/caracal/nested/coarse.cpp",
-    "src/caracal/nested/mesh.cpp",
-    "src/caracal/nested/quad.cpp",
-    "src/caracal/nested/reader.cpp",
-    "src/caracal/nested/fwht.cpp",
 ]
 
 AVX2_SOURCES = [
     "src/caracal/fwht_avx2.cpp",
-    "src/caracal/nested/avx2.cpp",
 ]
 
 AVX512_SOURCES = [
     "src/caracal/fwht_avx512.cpp",
-    "src/caracal/nested/avx512.cpp",
 ]
 
 NEON_SOURCES = [
     "src/caracal/fwht_neon.cpp",
-    "src/caracal/nested/neon.cpp",
 ]
 
 

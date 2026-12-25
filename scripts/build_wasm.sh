@@ -63,7 +63,7 @@ fi
 compile_variant() {
   local mode="$1" objdir="$2"
   rm -f "$objdir"/*.o
-  for unit in src/*.cpp src/caracal/*.cpp src/caracal/nested/*.cpp; do
+  for unit in src/*.cpp src/caracal/*.cpp; do
     [[ "$unit" == *avx* || "$unit" == *neon* ]] && continue
     local opts="-mno-simd128" defs=()
     if [[ "$mode" == "simd128" ]]; then

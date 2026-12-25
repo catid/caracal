@@ -1,8 +1,8 @@
-// Deterministic Regression & Zero-Allocation Suite for Track-1 Zero-Reprint Upgrades:
-//   1. CA-FP-01: 3-width (+-3, +-9, +-21 px) whitened normal ramp probe & diagonal grazing ARRAY16
-//   2. CA-FP-02: Censored Tobit radiometry, 8:1 cast shadow, Log31/PQ tone curves, & H0 rank martingale
-//   3. CA-FP-03: Correlated bivariate Phi_2 (PlackettLut) grazing pose & forward-OTF heavy-defocus FAR
-//   4. CA-FP-06: 16x12 IMU rolling-shutter pre-warp & conditional zero-IMU 8-DOF rolling-shutter shear
+// Deterministic Regression & Zero-Allocation Suite for Radiometric, Grazing, Defocus, and Rolling-Shutter Upgrades:
+//   1. 3-width (+-3, +-9, +-21 px) whitened normal ramp probe & diagonal grazing ARRAY16
+//   2. Censored Tobit radiometry, 8.3:1 cast shadow, Log31/PQ tone curves, & H0 rank martingale
+//   3. Correlated bivariate Phi_2 grazing pose & forward-OTF heavy-defocus FAR
+//   4. 16x12 IMU rolling-shutter pre-warp & conditional zero-IMU 8-DOF rolling-shutter shear
 
 #include <algorithm>
 #include <array>
@@ -424,7 +424,7 @@ int main() {
     return cnt;
   };
 
-  // 1. CA-FP-01: 40 px box-smeared outer ramp + 68 deg 45-deg-diagonal ARRAY16
+  // 1. Blurred ramp & diagonal grazing ARRAY16: 40 px box-smeared outer ramp + 68 deg 45-deg-diagonal ARRAY16
   {
     RenderScene sc{};
     sc.profile = CARACAL_FAR;
@@ -462,14 +462,14 @@ int main() {
     cnt = run_detect(cfg, img_arr, det);
     REQUIRE(cnt == 1 && det.id == 1337 && det.pose_valid == 1);
     REQUIRE(rot_err_deg(det.rotation, sc_arr.R) < 1.2);
-    std::printf("[PASS] CA-FP-01: 38 px blurred ramp & 68 deg 45-deg ARRAY16 (rot_err=%.3f deg)\n",
+    std::printf("[PASS] Blurred ramp & 68 deg 45-deg ARRAY16: 38 px blurred ramp & 68 deg 45-deg ARRAY16 (rot_err=%.3f deg)\n",
                 rot_err_deg(det.rotation, sc_arr.R));
   }
 
-  // 2. CA-FP-02: 8.3:1 hard cast shadow across FAR/GRID/ARRAY16/M1/M3 + 232 DN clipping + Log31/PQ + H0
+  // 2. 8.3:1 hard cast shadow across FAR/GRID/ARRAY16/SC2 + 232 DN clipping + Log31/PQ + H0
   {
     for (int prof : {int(CARACAL_FAR), int(CARACAL_GRID), int(CARACAL_ARRAY16),
-                     int(CARACAL_M1), int(CARACAL_M3)}) {
+                     int(CARACAL_SC2)}) {
       RenderScene sc{};
       sc.profile = prof;
       sc.id = 741;
@@ -526,7 +526,7 @@ int main() {
     int h0_fps = 0;
     for (int f = 0; f < 48; ++f) {
       generate_adversarial_h0(f, 99000 + f, W, H, h0_img.data());
-      for (int prof = 0; prof < 5; ++prof) {
+      for (int prof = 0; prof < 4; ++prof) {
         caracal_config_t cfg{};
         caracal_config_init(&cfg);
         cfg.profile = uint32_t(prof);
@@ -544,10 +544,10 @@ int main() {
       }
     }
     REQUIRE(h0_fps == 0);
-    std::printf("[PASS] CA-FP-02: 8.3:1 shadow (5/5 profiles), 232 DN clip + Log31/PQ, H0 FPs=0/240\n");
+    std::printf("[PASS] 8.3:1 shadow (4/4 profiles), 232 DN clip + Log31/PQ, H0 FPs=0/192\n");
   }
 
-  // 3. CA-FP-03: 78 deg oblique grazing Phi_2 pose + sigma=14 px heavy defocus FAR
+  // 3. Grazing pose & heavy defocus: 78 deg oblique grazing Phi_2 pose + sigma=14 px heavy defocus FAR
   {
     for (int prof : {int(CARACAL_FAR), int(CARACAL_GRID)}) {
       RenderScene sc{};
@@ -591,10 +591,10 @@ int main() {
     caracal_detection_t det{};
     int cnt = run_detect(cfg, img_blur, det);
     REQUIRE(cnt == 1 && det.id == 1989 && det.pose_valid == 1);
-    std::printf("[PASS] CA-FP-03: 77 deg oblique Phi_2 pose & sigma=14 px heavy-defocus FAR\n");
+    std::printf("[PASS] Grazing pose & heavy defocus: 77 deg oblique Phi_2 pose & sigma=14 px heavy-defocus FAR\n");
   }
 
-  // 4. CA-FP-06: Agile 30 ms, 10.75 rad/s IMU rolling-shutter pre-warp & Zero-IMU 24 px RS shear
+  // 4. Rolling shutter: Agile 30 ms, 10.75 rad/s IMU rolling-shutter pre-warp & Zero-IMU 24 px RS shear
   {
     RenderScene sc_rs{};
     sc_rs.profile = CARACAL_GRID;
@@ -649,7 +649,7 @@ int main() {
     REQUIRE(cnt == 1 && det.id == 3599 && det.pose_valid == 1);
     const double zrs_rerr = rot_err_deg(det.rotation, sc_zrs.R);
     REQUIRE(zrs_rerr < 0.65);
-    std::printf("[PASS] CA-FP-06: 30 ms 10.75 rad/s IMU RS (rot_err=%.3f deg) & 24 px zero-IMU RS (rot_err=%.3f deg)\n",
+    std::printf("[PASS] Rolling shutter: 30 ms 10.75 rad/s IMU RS (rot_err=%.3f deg) & 24 px zero-IMU RS (rot_err=%.3f deg)\n",
                 rs_rerr, zrs_rerr);
   }
 
