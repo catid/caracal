@@ -137,3 +137,39 @@ double log1p(double x) {
   return __builtin_fabs(x) < 1e-8 ? x * (1 - x * .5) : log(1 + x);
 }
 double pow(double x, double y) { return y == 0 ? 1 : exp(y * log(x)); }
+double log10(double x) { return log(x) * 0.43429448190325182765; }
+double asin(double x) {
+  if (x >= 1.0)
+    return x > 1.0 ? __builtin_nan("") : pi * 0.5;
+  if (x <= -1.0)
+    return x < -1.0 ? __builtin_nan("") : -pi * 0.5;
+  return atan2(x, sqrt(fmax(0.0, (1.0 - x) * (1.0 + x))));
+}
+double acos(double x) {
+  if (x >= 1.0)
+    return x > 1.0 ? __builtin_nan("") : 0.0;
+  if (x <= -1.0)
+    return x < -1.0 ? __builtin_nan("") : pi;
+  return atan2(sqrt(fmax(0.0, (1.0 - x) * (1.0 + x))), x);
+}
+double erfc(double x) {
+  if (x != x)
+    return x;
+  double z = __builtin_fabs(x);
+  double t = 1.0 / (1.0 + 0.5 * z);
+  double ans =
+      t * exp(-z * z - 1.26551223 +
+              t * (1.00002368 +
+                   t * (0.37409196 +
+                        t * (0.09678418 +
+                             t * (-0.18628806 +
+                                  t * (0.27886807 +
+                                       t * (-1.13520398 +
+                                            t * (1.48851587 +
+                                                 t * (-0.82215223 +
+                                                      t * 0.17087277)))))))));
+  return x >= 0.0 ? ans : 2.0 - ans;
+}
+double erf(double x) { return 1.0 - erfc(x); }
+float roundf(float x) { return (float)round((double)x); }
+long lroundf(float x) { return (long)round((double)x); }

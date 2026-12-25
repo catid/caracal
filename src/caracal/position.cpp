@@ -220,6 +220,127 @@ struct Scene {
     }
     return cost(t);
   }
+#if defined(__GNUC__) || defined(__clang__)
+#define CARACAL_POS_NOINLINE __attribute__((noinline))
+#else
+#define CARACAL_POS_NOINLINE
+#endif
+  CARACAL_POS_NOINLINE bool fit_zero_imu_rs(T seed, Pose &out) const {
+    if (o.readout_time_s != 0.0 || o.image_height <= 0 || !seed.valid())
+      return false;
+    int total_pts = 0;
+    double rigid_sse = 0.0;
+    for (int k = 0; k < count; ++k) {
+      auto f = load(m[k].marker_to_rig);
+      for (int i = 0; i < m[k].view.count; ++i) {
+        Point p = m[k].view.points[i];
+        Vec q = seed.r * (f * obj(p)) + seed.t;
+        if (!(q.z > 1e-4))
+          return false;
+        P e = img(p) - pixel(cam, q);
+        rigid_sse += e.sq();
+        ++total_pts;
+      }
+    }
+    if (total_pts < 4)
+      return false;
+    const double rigid_rms = sqrt(rigid_sse / total_pts);
+    const double min_trig_rms = (total_pts >= 10) ? 0.34 : 1.85;
+    if (rigid_rms <= min_trig_rms)
+      return false;
+
+    T cur = seed;
+    double vx = 0.0, vy = 0.0;
+    const double inv_H = 1.0 / double(o.image_height);
+
+    for (int it = 0; it < 14; ++it) {
+      Block<8> eq{};
+      for (int k = 0; k < count; ++k) {
+        auto f = load(m[k].marker_to_rig);
+        for (int i = 0; i < m[k].view.count; ++i) {
+          Point p = m[k].view.points[i];
+          const double dt = p.img_y * inv_H - 0.5;
+          const Vec Xr = f * obj(p);
+          auto eval_pt = [&](const T &tr, double svx, double svy) -> P {
+            Vec q = tr.r * Xr + tr.t - Vec{svx * dt, svy * dt, 0.0};
+            return pixel(cam, q);
+          };
+          const P y0 = eval_pt(cur, vx, vy);
+          const P res = img(p) - y0;
+          const double z = res.sq();
+          const double w = (it < 3) ? 1.0 : (1.0 / (1.0 + z * 0.1));
+          const double sw = sqrt(w);
+          constexpr double eps = 1e-6;
+          double Jx[8]{}, Jy[8]{};
+          for (int j = 0; j < 6; ++j) {
+            double d6[6]{};
+            d6[j] = eps;
+            P yp = eval_pt(cur.plus(d6), vx, vy);
+            Jx[j] = ((yp.x - y0.x) / eps) * sw;
+            Jy[j] = ((yp.y - y0.y) / eps) * sw;
+          }
+          {
+            P yvx = eval_pt(cur, vx + eps, vy);
+            Jx[6] = ((yvx.x - y0.x) / eps) * sw;
+            Jy[6] = ((yvx.y - y0.y) / eps) * sw;
+            P yvy = eval_pt(cur, vx, vy + eps);
+            Jx[7] = ((yvy.x - y0.x) / eps) * sw;
+            Jy[7] = ((yvy.y - y0.y) / eps) * sw;
+          }
+          eq.add(Jx, res.x * sw);
+          eq.add(Jy, res.y * sw);
+        }
+      }
+      eq.a[6][6] += 1e-4;
+      eq.a[7][7] += 1e-4;
+      double d[8]{};
+      if (!eq.solve(d, 1e-6))
+        break;
+      cur = cur.plus(d);
+      vx += d[6];
+      vy += d[7];
+      if (abs(d[0]) + abs(d[1]) + abs(d[2]) + abs(d[3]) + abs(d[4]) +
+                  abs(d[5]) <
+              1e-6 &&
+          abs(d[6]) + abs(d[7]) < 1e-6)
+        break;
+    }
+    if (!cur.valid())
+      return false;
+    double rs_sse = 0.0;
+    int inl = 0;
+    for (int k = 0; k < count; ++k) {
+      auto f = load(m[k].marker_to_rig);
+      for (int i = 0; i < m[k].view.count; ++i) {
+        Point p = m[k].view.points[i];
+        const double dt = p.img_y * inv_H - 0.5;
+        Vec q = cur.r * (f * obj(p)) + cur.t - Vec{vx * dt, vy * dt, 0.0};
+        if (!(q.z > 1e-4))
+          return false;
+        double z = (img(p) - pixel(cam, q)).sq();
+        rs_sse += z;
+        if (z <= 9.0)
+          ++inl;
+      }
+    }
+    const double rs_rms = sqrt(rs_sse / total_pts);
+    const double est_shear_px =
+        hypot(vx * cam.fx, vy * cam.fy) / max(0.05, cur.t.z);
+    const double req_ratio =
+        (total_pts >= 10 && rigid_rms <= 1.85) ? 5.5 : 4.0;
+    if (!(inl >= 4 && rs_rms <= 1.85 && rs_sse * req_ratio <= rigid_sse &&
+          est_shear_px >= 6.5 && hypot(vx, vy) <= 2.5 * max(0.05, cur.t.z)))
+      return false;
+
+    out = {};
+    out.pose = cur.save();
+    out.reproj_err_px = rs_rms;
+    out.inliers = inl;
+    out.matched_markers = count;
+    out.pose_ambiguity = 2.0;
+    out.covariance_valid = 0;
+    return true;
+  }
   bool fit(T a, T b, bool planar, Pose &out) const {
     out = {};
     T aa = a, bb = b;
@@ -299,7 +420,17 @@ static bool estimate(View v, const Cam &c, const Opt &o, Pose &result) {
   if (!seeds(v, c, a, b))
     return false;
   Marker single{0, 0, 1, T{}.save(), v};
-  return Scene{&single, 1, c, o}.fit(a, b, true, result);
+  Scene sc{&single, 1, c, o};
+  if (sc.fit(a, b, true, result)) {
+    if (o.readout_time_s == 0.0 && o.image_height > 0 && v.count >= 6) {
+      Pose rs_p{};
+      if (sc.fit_zero_imu_rs(
+              load(result.pose.rotation, result.pose.translation), rs_p))
+        result = rs_p;
+    }
+    return true;
+  }
+  return sc.fit_zero_imu_rs(a, result) || sc.fit_zero_imu_rs(b, result);
 }
 } // namespace caracal::geo
 using namespace caracal::geo;
@@ -450,8 +581,19 @@ caracal_status_t caracal_localize_rig(const Cam *c, Ws ws, const Marker *m,
         consider(x * base.inv(), y * base.inv());
     }
   }
-  if (best >= bad || !scene.fit(a, b, planar, *out))
+  const bool fit_ok = (best < bad) && scene.fit(a, b, planar, *out);
+  if (!fit_ok) {
+    if (best < bad && (scene.fit_zero_imu_rs(a, *out) ||
+                       (planar && scene.fit_zero_imu_rs(b, *out))))
+      return CARACAL_OK;
     return CARACAL_DEGENERATE;
+  }
+  if (o.readout_time_s == 0.0 && o.image_height > 0 && total >= 6) {
+    Pose rs_pose{};
+    T cur_fit = load(out->pose.rotation, out->pose.translation);
+    if (scene.fit_zero_imu_rs(cur_fit, rs_pose))
+      *out = rs_pose;
+  }
   return CARACAL_OK;
 }
 
@@ -467,8 +609,51 @@ static int measure(const caracal_config_t &cfg, Image im,
   H h;
   static_assert(sizeof(h) == sizeof d.board_h);
   memcpy(&h, d.board_h, sizeof h);
+  const Opt &opt_rs = cfg.pose_options;
+  const double rs_w2 =
+      opt_rs.ang_vel_rad_s[0] * opt_rs.ang_vel_rad_s[0] +
+      opt_rs.ang_vel_rad_s[1] * opt_rs.ang_vel_rad_s[1] +
+      opt_rs.ang_vel_rad_s[2] * opt_rs.ang_vel_rad_s[2];
+  const bool rs_active =
+      (opt_rs.readout_time_s > 0.0 && rs_w2 > 1e-8 && im.h > 0);
+  if (rs_active) {
+    Quad qv;
+    for (int k = 0; k < 4; ++k) {
+      P ps{d.corners[2 * k], d.corners[2 * k + 1]};
+      P ray = c.model ? unproject(c, ps)
+                      : P{(ps.x - c.cx) / c.fx, (ps.y - c.cy) / c.fy};
+      const double dt = opt_rs.readout_time_s *
+                        (clamp(ps.y, 0.0, double(im.h - 1)) / im.h - 0.5);
+      Vec r0 = expR({opt_rs.ang_vel_rad_s[0] * dt,
+                     opt_rs.ang_vel_rad_s[1] * dt,
+                     opt_rs.ang_vel_rad_s[2] * dt}) *
+               Vec{ray.x, ray.y, 1.0};
+      const double iz = 1.0 / max(1e-4, r0.z);
+      qv[k] = {c.fx * (r0.x * iz) + c.cx, c.fy * (r0.y * iz) + c.cy};
+    }
+    h = fromQuad(qv, 0.5);
+  }
   auto map = [&](double x, double y) {
     P p = h(x, y);
+    if (rs_active) {
+      const double rx = (p.x - c.cx) / c.fx, ry = (p.y - c.cy) / c.fy;
+      double yt = clamp(p.y, 0.0, double(im.h - 1));
+      P pt = p;
+      for (int it = 0; it < 4; ++it) {
+        const double dt = opt_rs.readout_time_s * (yt / im.h - 0.5);
+        Vec qs = expR({-opt_rs.ang_vel_rad_s[0] * dt,
+                       -opt_rs.ang_vel_rad_s[1] * dt,
+                       -opt_rs.ang_vel_rad_s[2] * dt}) *
+                 Vec{rx, ry, 1.0};
+        if (qs.z <= 1e-4)
+          break;
+        P nr{qs.x / qs.z, qs.y / qs.z};
+        pt = c.model ? project(c, nr)
+                     : P{c.fx * nr.x + c.cx, c.fy * nr.y + c.cy};
+        yt = clamp(pt.y, 0.0, double(im.h - 1));
+      }
+      return pt;
+    }
     if (!c.model)
       return p;
     return project(c, {(p.x - c.cx) / c.fx, (p.y - c.cy) / c.fy});
@@ -600,17 +785,27 @@ void finishPose(const caracal_config_t &cfg, Ws ws, Image image,
   if (o.readout_time_s) {
     auto pts = new (aligned(ws)) Point[CARACAL_MAX_POINTS];
     int n = measure(cfg, image, d, pts);
-    if (n < 4) {
-      d.pose_valid = 0;
-      return;
-    }
-    v = {pts, n};
+    if (n >= 4)
+      v = {pts, n};
   }
   Pose p{};
   auto cam = cfg.camera;
   if (!(cfg.detect_flags & CARACAL_FLAG_UNDISTORT))
     cam.model = 0;
-  if (!estimate(v, cam, o, p)) {
+  bool est_ok = estimate(v, cam, o, p);
+  if (!o.readout_time_s && (!est_ok || p.reproj_err_px > 0.55)) {
+    auto pts = new (aligned(ws)) Point[CARACAL_MAX_POINTS];
+    int n = measure(cfg, image, d, pts);
+    if (n >= (est_ok ? 6 : 4)) {
+      Pose p2{};
+      if (estimate(View{pts, n}, cam, o, p2) &&
+          (!est_ok || p2.pose_ambiguity == 2.0)) {
+        p = p2;
+        est_ok = true;
+      }
+    }
+  }
+  if (!est_ok) {
     d.pose_valid = 0;
     return;
   }

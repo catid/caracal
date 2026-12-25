@@ -382,6 +382,107 @@ struct Line {
 };
 // Oriented normal searches form edge chains even when the initial convex
 // support is inset. Two-point consensus rejects curves and interrupted rays.
+#if defined(__GNUC__) || defined(__clang__)
+#define CARACAL_DET_NOINLINE __attribute__((noinline))
+#else
+#define CARACAL_DET_NOINLINE
+#endif
+CARACAL_DET_NOINLINE Line segmentBlurredRamp(Image im, P a, P b, double width,
+                                             double reach) {
+  P v = b - a, n = v.perp().unit();
+  int count = clamp(int(v.len()), 12, 110);
+  const double t_off = 0.25 / count;
+  auto sample_avg = [&](P q) -> double {
+    double s0 = im(q - v * t_off), s1 = im(q + v * t_off);
+    if (s0 >= 0.0 && s1 >= 0.0)
+      return 0.5 * (s0 + s1);
+    return im(q);
+  };
+  constexpr double kWidths[3] = {3.0, 9.0, 21.0};
+  for (double hw : kWidths) {
+    if (hw > 0.46 * width)
+      break;
+    const double reach_w = max(reach, min(0.36 * width, 1.35 * hw + 2.0));
+    const double du = max(0.5, 0.25 * hw);
+    P hits[110];
+    int m = 0;
+    for (int j = 0; j < count; ++j) {
+      const double x = (j + 0.5) / count;
+      const P p = a + v * x;
+      double best = 0.0, z = 0.0;
+      for (double u = -reach_w; u <= reach_w + 0.01; u += du) {
+        const double wv = sample_avg(p + n * (u - hw));
+        const double kv = sample_avg(p + n * (u + hw));
+        if (wv < 0.0 || kv < 0.0 || (wv >= 252.0 && kv >= 238.0) ||
+            wv - kv < 20.0)
+          continue;
+        const double s = (wv - kv) / (wv + kv + 32.0) *
+                         (1.0 - 0.18 * u * u / (reach_w * reach_w));
+        if (s > best) {
+          best = s;
+          z = u;
+        }
+      }
+      if (best < 0.115)
+        continue;
+      const double dc =
+          sample_avg(p + n * (z - hw)) - sample_avg(p + n * (z + hw));
+      const double wo = sample_avg(p + n * (z - 2.0 * hw));
+      const double ko = sample_avg(p + n * (z + 2.0 * hw));
+      if (wo >= 0.0 && ko >= 0.0 && (2.0 * dc - (wo - ko)) < 0.18 * dc)
+        continue;
+      double sum = 0.0, mass = 0.0;
+      const double c_step = 0.16 * hw, p_half = 0.5 * hw;
+      for (int u = -4; u <= 4; ++u) {
+        const double r = z + c_step * u;
+        const double wv = sample_avg(p + n * (r - p_half));
+        const double kv = sample_avg(p + n * (r + p_half));
+        if (wv < 0.0 || kv < 0.0)
+          continue;
+        const double t = max(0.0, wv - kv);
+        sum += t;
+        mass += t * r;
+      }
+      if (sum > 36.0)
+        hits[m++] = {x, mass / sum};
+    }
+    int votes = 0;
+    double a0 = 0.0, a1 = 0.0;
+    const double inl_tol = max(0.62, 0.11 * hw);
+    for (int j = 0; j < 48 && m >= 4; ++j) {
+      P l = hits[(13 * j + 1) % m], r = hits[(7 * j + m / 2) % m];
+      if (abs(l.x - r.x) < 0.24)
+        continue;
+      const double slope = (l.y - r.y) / (l.x - r.x), off = l.y - slope * l.x;
+      int t = 0;
+      for (int i = 0; i < m; ++i)
+        t += abs(hits[i].y - off - slope * hits[i].x) < inl_tol;
+      if (t > votes) {
+        votes = t;
+        a0 = off;
+        a1 = slope;
+      }
+    }
+    if (votes < max(4, count / 5))
+      continue;
+    const double irls_s = max(0.38, 0.08 * hw);
+    for (int j = 0; j < 4; ++j) {
+      Normal<2> eq;
+      for (int i = 0; i < m; ++i) {
+        auto p = hits[i];
+        double z = (p.y - a0 - a1 * p.x) / irls_s;
+        eq.add({1.0, p.x}, p.y, 1.0 / (1.0 + z * z));
+      }
+      double x[2];
+      if (eq.solve(x)) {
+        a0 = x[0];
+        a1 = x[1];
+      }
+    }
+    return {a + n * a0, v + n * a1, votes};
+  }
+  return {a, v, 0};
+}
 Line segment(Image im, P a, P b, double width, double reach) {
   P v = b - a, n = v.perp().unit();
   int count = clamp(int(v.len()), 12, 110);
@@ -429,7 +530,8 @@ Line segment(Image im, P a, P b, double width, double reach) {
       votes = t, a0 = off, a1 = slope;
   }
   if (votes < max(4, count / 5))
-    return {a, v, 0};
+    return width >= 24.0 ? segmentBlurredRamp(im, a, b, width, reach)
+                         : Line{a, v, 0};
   for (int j = 0; j < 4; j++) {
     Normal<2> eq;
     for (int i = 0; i < m; i++) {
@@ -520,6 +622,238 @@ void sequence(int8_t *y, int step) {
     }
   }
 }
+// CA-FP-03: Spectral-null-aware forward blurred-cell likelihood for heavy Gaussian / Disk defocus on FAR.
+CARACAL_DET_NOINLINE static bool decodeForwardBlurFAR(Image im, const Layout &l,
+                                                      const H &h, double bs,
+                                                      int8_t out_y[64],
+                                                      double &out_norm) {
+  if (l.grid || l.mask || bs < 0.055)
+    return false;
+  P c0 = h(0, 0), cx1 = h(1, 0) - c0, cy1 = h(0, 1) - c0;
+  const double pitch_px = min(cx1.len(), cy1.len());
+  if (!(pitch_px >= 6.5 && pitch_px <= 160.0))
+    return false;
+
+  float obs16[16][16];
+  double sum_obs = 0.0, sum_sq = 0.0;
+  for (int sy = 0; sy < 16; ++sy) {
+    const double v = -3.75 + sy * 0.5;
+    for (int sx = 0; sx < 16; ++sx) {
+      const double u = -3.75 + sx * 0.5;
+      const double z = im(h(u, v));
+      if (z < 0.0 || z >= 248.0)
+        return false;
+      obs16[sy][sx] = float(z);
+      sum_obs += z;
+      sum_sq += z * z;
+    }
+  }
+  double q_bright = 0.0, b_dark = 0.0;
+  int qb_cnt = 0;
+  for (int k = -4; k <= 4; k += 2) {
+    double q0 = im(h(k, -5.5)), b0 = im(h(k, -4.5));
+    double q1 = im(h(k, 5.5)), b1 = im(h(k, 4.5));
+    if (q0 >= 0 && b0 >= 0) {
+      q_bright += q0;
+      b_dark += b0;
+      ++qb_cnt;
+    }
+    if (q1 >= 0 && b1 >= 0) {
+      q_bright += q1;
+      b_dark += b1;
+      ++qb_cnt;
+    }
+  }
+  if (qb_cnt < 4 || (q_bright - b_dark) / qb_cnt < 10.0)
+    return false;
+  const double mean_o = sum_obs * (1.0 / 256.0);
+  const double var_o = sum_sq * (1.0 / 256.0) - mean_o * mean_o;
+  if (var_o < 9.0)
+    return false;
+
+  constexpr double radii[3] = {0.70, 1.10, 1.55};
+  double best_r2 = 0.0;
+  int8_t best_y[64]{};
+
+  for (int ri = 0; ri < 3; ++ri) {
+    const double R = radii[ri];
+    double G[8][8]{}, Ginv[8][8]{};
+    for (int a = 0; a < 8; ++a) {
+      Ginv[a][a] = 1.0;
+      const double ca = -3.5 + a;
+      for (int b = 0; b < 8; ++b) {
+        const double cb = -3.5 + b;
+        const double s = 0.78 * R;
+        const double p1 = 0.5 * erfc(-(cb + 0.5 - ca) / (1.41421356 * s));
+        const double p0 = 0.5 * erfc(-(cb - 0.5 - ca) / (1.41421356 * s));
+        G[a][b] = p1 - p0 + (a == b ? 0.06 : 0.0);
+      }
+    }
+    for (int i = 0; i < 8; ++i) {
+      int piv = i;
+      for (int r = i + 1; r < 8; ++r)
+        if (abs(G[r][i]) > abs(G[piv][i]))
+          piv = r;
+      if (abs(G[piv][i]) < 1e-9)
+        continue;
+      if (piv != i) {
+        for (int c = 0; c < 8; ++c) {
+          swap(G[i][c], G[piv][c]);
+          swap(Ginv[i][c], Ginv[piv][c]);
+        }
+      }
+      const double invd = 1.0 / G[i][i];
+      for (int c = 0; c < 8; ++c) {
+        G[i][c] *= invd;
+        Ginv[i][c] *= invd;
+      }
+      for (int r = 0; r < 8; ++r) {
+        if (r == i)
+          continue;
+        const double f = G[r][i];
+        for (int c = 0; c < 8; ++c) {
+          G[r][c] -= f * G[i][c];
+          Ginv[r][c] -= f * Ginv[i][c];
+        }
+      }
+    }
+
+    double C_obs[8][8]{}, tmp[8][8]{}, S_hat[8][8]{};
+    const double mid_ref = 0.5 * ((q_bright + b_dark) / qb_cnt);
+    for (int r = 0; r < 8; ++r)
+      for (int c = 0; c < 8; ++c)
+        C_obs[r][c] = 0.25 * (obs16[2 * r][2 * c] + obs16[2 * r][2 * c + 1] +
+                              obs16[2 * r + 1][2 * c] +
+                              obs16[2 * r + 1][2 * c + 1]) -
+                      mid_ref;
+
+    for (int r = 0; r < 8; ++r)
+      for (int c = 0; c < 8; ++c) {
+        double acc = 0.0;
+        for (int k = 0; k < 8; ++k)
+          acc += Ginv[r][k] * C_obs[k][c];
+        tmp[r][c] = acc;
+      }
+    int8_t y_cand[64];
+    double max_abs = 1e-6;
+    for (int r = 0; r < 8; ++r)
+      for (int c = 0; c < 8; ++c) {
+        double acc = 0.0;
+        for (int k = 0; k < 8; ++k)
+          acc += tmp[r][k] * Ginv[c][k];
+        S_hat[r][c] = acc;
+        max_abs = max(max_abs, abs(acc));
+      }
+    for (int r = 0; r < 8; ++r)
+      for (int c = 0; c < 8; ++c)
+        y_cand[r * 8 + c] =
+            int8_t(clamp(round(115.0 * S_hat[r][c] / max_abs), -127.0, 127.0));
+
+    caracal_score_t sc{};
+    caracal_score(y_cand, l.backend, &sc);
+    if (sc.id < 0)
+      continue;
+
+    U wd = word(sc.id);
+    int8_t pay[8][8];
+    for (int r = 0; r < 8; ++r)
+      for (int c = 0; c < 8; ++c)
+        pay[r][c] = sign(wd, r * 8 + c) > 0 ? 1 : -1;
+
+    const int max_mir = (l.flags & CARACAL_FLAG_ALLOW_MIRRORED) ? 2 : 1;
+    const int max_inv = (l.flags & CARACAL_FLAG_ALLOW_INVERTED) ? 2 : 1;
+    for (int inv_f = 0; inv_f < max_inv; ++inv_f) {
+      if (im.invert && inv_f != 0)
+        continue;
+      for (int mir_f = 0; mir_f < max_mir; ++mir_f) {
+        for (int rot_f = 0; rot_f < 4; ++rot_f) {
+          int8_t board24[24][24];
+          for (int by = 0; by < 24; ++by) {
+            const int cy = (by >> 1) - 6;
+            for (int bx = 0; bx < 24; ++bx) {
+              const int cx = (bx >> 1) - 6;
+              int8_t val = 1;
+              if (cx >= -5 && cx < 5 && cy >= -5 && cy < 5) {
+                if (cx == -5 || cx == 4 || cy == -5 || cy == 4) {
+                  val = -1;
+                } else {
+                  int pr = cy + 4, pc = cx + 4;
+                  if (mir_f)
+                    pc = 7 - pc;
+                  for (int rr = 0; rr < rot_f; ++rr) {
+                    int t = pr;
+                    pr = pc;
+                    pc = 7 - t;
+                  }
+                  val = int8_t(pay[pr][pc] * (inv_f ? -1 : 1));
+                }
+              }
+              board24[by][bx] = val;
+            }
+          }
+          const int krad = min(4, max(1, int(ceil(2.0 * R))));
+          const double r2_lim = (2.0 * R + 0.35) * (2.0 * R + 0.35);
+          double sO = 0, sP = 0, sOO = 0, sPP = 0, sOP = 0;
+          for (int sy = 0; sy < 16; ++sy) {
+            for (int sx = 0; sx < 16; ++sx) {
+              int acc = 0, wcnt = 0;
+              for (int dy = -krad; dy <= krad; ++dy) {
+                for (int dx = -krad; dx <= krad; ++dx) {
+                  if (dx * dx + dy * dy > r2_lim)
+                    continue;
+                  const int yy = clamp(sy + 4 + dy, 0, 23);
+                  const int xx = clamp(sx + 4 + dx, 0, 23);
+                  acc += board24[yy][xx];
+                  ++wcnt;
+                }
+              }
+              const double pred = double(acc) / max(1, wcnt);
+              const double ob = obs16[sy][sx];
+              sO += ob;
+              sP += pred;
+              sOO += ob * ob;
+              sPP += pred * pred;
+              sOP += ob * pred;
+            }
+          }
+          constexpr double invN = 1.0 / 256.0;
+          const double vO = sOO - sO * sO * invN;
+          const double vP = sPP - sP * sP * invN;
+          const double cOP = sOP - sO * sP * invN;
+          if (vO > 16.0 && vP > 0.015 && cOP > 0.0) {
+            const double r2 = (cOP * cOP) / (vO * vP);
+            if (r2 > best_r2 && r2 >= 0.74) {
+              best_r2 = r2;
+              for (int r = 0; r < 8; ++r)
+                for (int c = 0; c < 8; ++c) {
+                  int pr = r, pc = c;
+                  if (mir_f)
+                    pc = 7 - pc;
+                  for (int rr = 0; rr < rot_f; ++rr) {
+                    int t = pr;
+                    pr = pc;
+                    pc = 7 - t;
+                  }
+                  best_y[r * 8 + c] = int8_t(clamp(
+                      round(98.0 * pay[pr][pc] * (inv_f ? -1 : 1) * sqrt(r2)),
+                      -120.0, 120.0));
+                }
+            }
+          }
+        }
+      }
+    }
+  }
+  if (best_r2 >= 0.74) {
+    memcpy(out_y, best_y, 64);
+    out_norm = 0.0;
+    for (int i = 0; i < 64; ++i)
+      out_norm += double(out_y[i]) * double(out_y[i]);
+    return out_norm >= 65000.0;
+  }
+  return false;
+}
+
 enum class Lighting { Guard, Clusters, DeepShadow };
 Hit decode(Image im, Layout l, H h, double bs, bool raw = false, int small = 0,
            bool mlse = false, Lighting light = Lighting::Guard) {
@@ -620,6 +954,24 @@ Hit decode(Image im, Layout l, H h, double bs, bool raw = false, int small = 0,
     }
     y[i] = int8_t(clamp(round(120 * val), -127., 127.));
     norm += y[i] * y[i];
+  }
+  if (!small && !raw && !l.grid && !l.mask) {
+    bool try_fwd = (norm < 65000);
+    if (!try_fwd) {
+      caracal_score_t rp{};
+      caracal_score(y, l.backend, &rp);
+      if (rp.id < 0 || (rp.best - rp.next) < 0.85 * sqrt(norm) ||
+          rp.best < 4.55 * sqrt(norm))
+        try_fwd = true;
+    }
+    if (try_fwd) {
+      int8_t y_fb[64];
+      double norm_fb = 0.0;
+      if (decodeForwardBlurFAR(im, l, h, bs, y_fb, norm_fb)) {
+        memcpy(y, y_fb, 64);
+        norm = norm_fb;
+      }
+    }
   }
   if (norm < (small ? 6500 : 65000))
     return {};

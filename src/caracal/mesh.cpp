@@ -1152,9 +1152,9 @@ static Hit linkMesh(Image im, Layout layout, const Vertex *v, int n,
       for (int l = 0; l < k; l++) {
         auto [aa, a] = list[j];
         auto [bb, b] = list[l];
-        if (bb < (grazing ? .105 : .54) * aa ||
-            bb > (grazing ? 9.5 : 1.85) * aa || a.cross(b) <= 0 ||
-            abs(a.dot(b)) > .36 * (grazing ? sqrt(aa * bb) : aa))
+        if (bb < (grazing ? .035 : .54) * aa ||
+            bb > (grazing ? 28.5 : 1.85) * aa || a.cross(b) <= 0 ||
+            abs(a.dot(b)) > (grazing ? .90 * sqrt(aa * bb) : .36 * aa))
           continue;
         if (polarity(im, p, a, b) < 35 || polarity(im, p + a, a, b) < 35 ||
             polarity(im, p + b, a, b) < 35)
@@ -1450,10 +1450,12 @@ Hit mesh(Image im, Layout l, const caracal_detection_t *known, int count) {
     if (hit.id < 0)
       hit = linkMesh(im, l, v, remaining(fine(im, v, l.scratch, false, true)));
   }
-  if (l.sheet && hit.id < 0 && !(l.flags & CARACAL_FLAG_FAST)) {
+  if (hit.id < 0 && !(l.flags & CARACAL_FLAG_FAST)) {
     hit = linkMesh(im, l, v, remaining(fine(im, v, l.scratch)), true);
+    if (hit.id < 0)
+      hit = linkMesh(im, l, v, remaining(vertices(im, v, l.scratch)), true);
     // Elongated harmonics of a small square patch can mimic a new ID.
-    if (hit.count < 16)
+    if (hit.count < (l.sheet ? 16 : 10))
       return {};
   }
   return hit;

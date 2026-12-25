@@ -142,6 +142,106 @@ struct Line {
 };
 // Oriented normal searches form edge chains even when the initial convex
 // support is inset. Two-point consensus rejects curves and interrupted rays.
+#if defined(__GNUC__) || defined(__clang__)
+#define CARACAL_DET_NOINLINE __attribute__((noinline))
+#else
+#define CARACAL_DET_NOINLINE
+#endif
+CARACAL_DET_NOINLINE Line segmentBlurredRamp(Image im, P a, P b, double width,
+                                             double reach) {
+  P v = b - a, n = v.perp().unit();
+  int count = clamp(int(v.len()), 12, 110);
+  const double t_off = 0.25 / count;
+  auto sample_avg = [&](P q) -> double {
+    double s0 = im(q - v * t_off), s1 = im(q + v * t_off);
+    if (s0 >= 0.0 && s1 >= 0.0)
+      return 0.5 * (s0 + s1);
+    return im(q);
+  };
+  constexpr double kWidths[3] = {3.0, 9.0, 21.0};
+  for (double hw : kWidths) {
+    if (hw > 0.46 * width)
+      break;
+    const double reach_w = max(reach, min(0.36 * width, 1.35 * hw + 2.0));
+    const double du = max(0.5, 0.25 * hw);
+    P hits[110];
+    int m = 0;
+    for (int j = 0; j < count; ++j) {
+      const double x = (j + 0.5) / count;
+      const P p = a + v * x;
+      double best = 0.0, z = 0.0;
+      for (double u = -reach_w; u <= reach_w + 0.01; u += du) {
+        const double wv = sample_avg(p + n * (u - hw));
+        const double kv = sample_avg(p + n * (u + hw));
+        if (wv < 0.0 || kv < 0.0 || wv - kv < 20.0)
+          continue;
+        const double s = (wv - kv) / (wv + kv + 32.0) *
+                         (1.0 - 0.18 * u * u / (reach_w * reach_w));
+        if (s > best) {
+          best = s;
+          z = u;
+        }
+      }
+      if (best < 0.115)
+        continue;
+      const double dc =
+          sample_avg(p + n * (z - hw)) - sample_avg(p + n * (z + hw));
+      const double wo = sample_avg(p + n * (z - 2.0 * hw));
+      const double ko = sample_avg(p + n * (z + 2.0 * hw));
+      if (wo >= 0.0 && ko >= 0.0 && (2.0 * dc - (wo - ko)) < 0.18 * dc)
+        continue;
+      double sum = 0.0, mass = 0.0;
+      const double c_step = 0.16 * hw, p_half = 0.5 * hw;
+      for (int u = -4; u <= 4; ++u) {
+        const double r = z + c_step * u;
+        const double wv = sample_avg(p + n * (r - p_half));
+        const double kv = sample_avg(p + n * (r + p_half));
+        if (wv < 0.0 || kv < 0.0)
+          continue;
+        const double t = max(0.0, wv - kv);
+        sum += t;
+        mass += t * r;
+      }
+      if (sum > 36.0)
+        hits[m++] = {x, mass / sum};
+    }
+    int votes = 0;
+    double a0 = 0.0, a1 = 0.0;
+    const double inl_tol = max(0.62, 0.11 * hw);
+    for (int j = 0; j < 48 && m >= 4; ++j) {
+      P l = hits[(13 * j + 1) % m], r = hits[(7 * j + m / 2) % m];
+      if (abs(l.x - r.x) < 0.24)
+        continue;
+      const double slope = (l.y - r.y) / (l.x - r.x), off = l.y - slope * l.x;
+      int t = 0;
+      for (int i = 0; i < m; ++i)
+        t += abs(hits[i].y - off - slope * hits[i].x) < inl_tol;
+      if (t > votes) {
+        votes = t;
+        a0 = off;
+        a1 = slope;
+      }
+    }
+    if (votes < max(4, count / 5))
+      continue;
+    const double irls_s = max(0.38, 0.08 * hw);
+    for (int j = 0; j < 4; ++j) {
+      Normal<2> eq;
+      for (int i = 0; i < m; ++i) {
+        auto p = hits[i];
+        double z = (p.y - a0 - a1 * p.x) / irls_s;
+        eq.add({1.0, p.x}, p.y, 1.0 / (1.0 + z * z));
+      }
+      double x[2];
+      if (eq.solve(x)) {
+        a0 = x[0];
+        a1 = x[1];
+      }
+    }
+    return {a + n * a0, v + n * a1, votes};
+  }
+  return {a, v, 0};
+}
 Line segment(Image im, P a, P b, double width, double reach) {
   P v = b - a, n = v.perp().unit();
   int count = clamp(int(v.len()), 12, 110);
@@ -189,7 +289,8 @@ Line segment(Image im, P a, P b, double width, double reach) {
       votes = t, a0 = off, a1 = slope;
   }
   if (votes < max(4, count / 5))
-    return {a, v, 0};
+    return width >= 24.0 ? segmentBlurredRamp(im, a, b, width, reach)
+                         : Line{a, v, 0};
   for (int j = 0; j < 4; j++) {
     Normal<2> eq;
     for (int i = 0; i < m; i++) {

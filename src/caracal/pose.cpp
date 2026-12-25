@@ -80,9 +80,134 @@ struct Pattern {
     }
     ax.end = k;
   }
+#if defined(__GNUC__) || defined(__clang__)
+#define CARACAL_POSE_NOINLINE __attribute__((noinline))
+#else
+#define CARACAL_POSE_NOINLINE
+#endif
   struct Value {
     double v, x, y, s;
   };
+  static inline double norm_pdf_fast(double z) noexcept {
+    if (abs(z) >= 4.0)
+      return 0.39894228040143268 * exp(-0.5 * z * z);
+    return table[clamp(int(z * 512.0 + 2048.5), 0, 4096)].pdf;
+  }
+  static inline double norm_cdf_fast(double z) noexcept {
+    if (z <= -4.0)
+      return 0.5 * erfc(-z * 0.70710678118654752);
+    if (z >= 4.0)
+      return 1.0 - 0.5 * erfc(z * 0.70710678118654752);
+    return table[clamp(int(z * 512.0 + 2048.5), 0, 4096)].cdf;
+  }
+  struct PlackettLut {
+    double st[6], inv_2c2[6], w_scaled[6];
+    void init(double rho) noexcept {
+      static constexpr double gl6_x[6] = {
+          -0.9324695142031521, -0.6612093864662645, -0.2386191860831969,
+          0.2386191860831969,  0.6612093864662645,  0.9324695142031521};
+      static constexpr double gl6_w[6] = {
+          0.1713244923791704, 0.3607615730481386, 0.4679139345726910,
+          0.4679139345726910, 0.3607615730481386, 0.1713244923791704};
+      const double half = 0.5 * asin(rho);
+      const double scale = half * 0.15915494309189535;
+      for (int k = 0; k < 6; ++k) {
+        st[k] = sin(half + half * gl6_x[k]);
+        inv_2c2[k] = -0.5 / max(1e-12, 1.0 - st[k] * st[k]);
+        w_scaled[k] = scale * gl6_w[k];
+      }
+    }
+    inline double eval(double x, double y, double cx, double cy) const noexcept {
+      if (x <= -4.2 || y <= -4.2)
+        return 0.0;
+      if (x >= 4.2 && y >= 4.2)
+        return 1.0;
+      if (x >= 4.2)
+        return cy;
+      if (y >= 4.2)
+        return cx;
+      const double x2py2 = x * x + y * y, two_xy = 2.0 * x * y;
+      double acc = 0.0;
+      for (int k = 0; k < 6; ++k) {
+        const double expo = (x2py2 - st[k] * two_xy) * inv_2c2[k];
+        if (expo > -28.0)
+          acc += w_scaled[k] * exp(expo);
+      }
+      return clamp(cx * cy + acc, 0.0, 1.0);
+    }
+  };
+  CARACAL_POSE_NOINLINE Value sample_bvn(P p, double rx, double ry,
+                                         double rho) const {
+    rho = clamp(rho, -0.9995, 0.9995);
+    const double omr2 = sqrt(max(1e-9, 1.0 - rho * rho));
+    const double inv_omr2 = 1.0 / omr2;
+    const double inv_rx = 1.0 / rx, inv_ry = 1.0 / ry;
+    PlackettLut plut;
+    plut.init(rho);
+
+    int ix0 = 0;
+    while (ix0 < n + 4 && line[ix0 + 1] < p.x - 3.8 * rx)
+      ++ix0;
+    int ix1 = ix0 + 1;
+    while (ix1 < n + 4 && line[ix1] < p.x + 3.8 * rx)
+      ++ix1;
+    int iy0 = 0;
+    while (iy0 < n + 4 && line[iy0 + 1] < p.y - 3.8 * ry)
+      ++iy0;
+    int iy1 = iy0 + 1;
+    while (iy1 < n + 4 && line[iy1] < p.y + 3.8 * ry)
+      ++iy1;
+
+    double X[37], pdfX[37], cdfX[37], Y[37], pdfY[37], cdfY[37];
+    for (int i = ix0; i <= ix1; ++i) {
+      X[i] = (line[i] - p.x) * inv_rx;
+      pdfX[i] = norm_pdf_fast(X[i]);
+      cdfX[i] = norm_cdf_fast(X[i]);
+    }
+    for (int j = iy0; j <= iy1; ++j) {
+      Y[j] = (line[j] - p.y) * inv_ry;
+      pdfY[j] = norm_pdf_fast(Y[j]);
+      cdfY[j] = norm_cdf_fast(Y[j]);
+    }
+    double C0[37], C1[37], dX0[37], dX1[37], dY0[37], dY1[37];
+    for (int i = ix0; i <= ix1; ++i) {
+      C0[i] = plut.eval(X[i], Y[iy0], cdfX[i], cdfY[iy0]);
+      dX0[i] = pdfX[i] * norm_cdf_fast((Y[iy0] - rho * X[i]) * inv_omr2);
+      dY0[i] = pdfY[iy0] * norm_cdf_fast((X[i] - rho * Y[iy0]) * inv_omr2);
+    }
+    Value v{};
+    for (int j = iy0; j < iy1; ++j) {
+      const double y_next = Y[j + 1], py_next = pdfY[j + 1],
+                   cy_next = cdfY[j + 1];
+      for (int i = ix0; i <= ix1; ++i) {
+        C1[i] = plut.eval(X[i], y_next, cdfX[i], cy_next);
+        dX1[i] = pdfX[i] * norm_cdf_fast((y_next - rho * X[i]) * inv_omr2);
+        dY1[i] = py_next * norm_cdf_fast((X[i] - rho * y_next) * inv_omr2);
+      }
+      for (int i = ix0; i < ix1; ++i) {
+        const double t = ink[j][i];
+        if (t != 0.0) {
+          const double pr = C1[i + 1] - C1[i] - C0[i + 1] + C0[i];
+          const double gx = (dX1[i + 1] - dX0[i + 1]) - (dX1[i] - dX0[i]);
+          const double gy = (dY1[i + 1] - dY1[i]) - (dY0[i + 1] - dY0[i]);
+          const double gs =
+              -((dX1[i + 1] - dX0[i + 1]) * X[i + 1] -
+                (dX1[i] - dX0[i]) * X[i]) -
+              ((dY1[i + 1] - dY1[i]) * Y[j + 1] - (dY0[i + 1] - dY0[i]) * Y[j]);
+          v.v += t * pr;
+          v.x += t * (-gx * inv_rx);
+          v.y += t * (-gy * inv_ry);
+          v.s += t * gs;
+        }
+      }
+      for (int i = ix0; i <= ix1; ++i) {
+        C0[i] = C1[i];
+        dX0[i] = dX1[i];
+        dY0[i] = dY1[i];
+      }
+    }
+    return v;
+  }
   Value sample(P p, double rx, double ry) const {
     Axis x, y;
     weights(p.x, rx, x);
@@ -131,8 +256,46 @@ struct Model {
 };
 double fit(Image im, const Pattern &t, Model &m, int rounds,
            bool moving = false) {
+  bool has_tobit_clip = false;
+  int y_sat = 246;
+  {
+    int roi_max = 0, roi_min = 255, roi_cnt = 0;
+    uint8_t roi_vals[256];
+    for (int gy = 0; gy < 16; ++gy) {
+      const double vg = -t.edge + (2.0 * t.edge * gy) / 15.0;
+      for (int gx = 0; gx < 16; ++gx) {
+        const double ug = -t.edge + (2.0 * t.edge * gx) / 15.0;
+        const P pg = m.h(ug, vg);
+        if (pg.x >= 1 && pg.y >= 1 && pg.x < im.w - 1 && pg.y < im.h - 1) {
+          const int iv = im.at(int(pg.x + 0.5), int(pg.y + 0.5));
+          roi_vals[roi_cnt++] = uint8_t(iv);
+          roi_max = max(roi_max, iv);
+          roi_min = min(roi_min, iv);
+        }
+      }
+    }
+    if (roi_cnt >= 64 && roi_max >= 224 && roi_max - roi_min >= 35) {
+      int pile = 0, below = 0;
+      for (int k = 0; k < roi_cnt; ++k) {
+        if (roi_vals[k] >= roi_max - 1)
+          ++pile;
+        else if (roi_vals[k] >= roi_max - 9)
+          ++below;
+      }
+      if (below >= 3 &&
+          ((roi_max <= 248 && pile >= max(14, roi_cnt / 14) &&
+            pile * 2 > below + 4) ||
+           (pile >= max(20, roi_cnt / 10) && pile * 2 > below + 6))) {
+        has_tobit_clip = true;
+        y_sat = max(224, roi_max - 1);
+        if (m.white >= y_sat - 3.0)
+          m.white = min(420.0, double(y_sat) + 22.0);
+      }
+    }
+  }
+  const int max_rounds = has_tobit_clip ? max(rounds, 12) : rounds;
   double error = 1;
-  for (int iter = 0; iter < rounds; iter++) {
+  for (int iter = 0; iter < max_rounds; iter++) {
     auto inv = m.h.inv();
     auto q = m.h.corners(t.edge);
     double x0 = im.w, y0 = im.h, x1 = 0, y1 = 0;
@@ -145,6 +308,16 @@ double fit(Image im, const Pattern &t, Model &m, int rounds,
     if (!(x0 > -1e6 && x1 < 1e6 && y0 > -1e6 && y1 < 1e6 && x1 > x0 && y1 > y0))
       return 1;
     int skip = moving ? 2 : max(1, int(sqrt((x1 - x0) * (y1 - y0) / 8000)));
+    if (!moving && inv.valid()) {
+      P pc = m.h(0, 0);
+      double zc = 1.0 / (inv.m20 * pc.x + inv.m21 * pc.y + inv.m22);
+      P ac{inv.m00 * zc, inv.m01 * zc}, bc{inv.m10 * zc, inv.m11 * zc};
+      double rho_c = abs(ac.dot(bc)) / max(1e-12, ac.len() * bc.len());
+      if (rho_c > 0.65) {
+        const double bvn_budget = (t.n == 32) ? 2000.0 : 3600.0;
+        skip = max(2, int(sqrt((x1 - x0) * (y1 - y0) / bvn_budget)));
+      }
+    }
     Normal<13> eq;
     int n = 0;
     double loss = 0;
@@ -176,12 +349,15 @@ double fit(Image im, const Pattern &t, Model &m, int rounds,
             abs(p.y / t.step - round(p.y / t.step)) > 2.8 * ry / t.step)
           continue;
         int intensity = im.at(x, y);
-        if (intensity >= 246)
+        if (!has_tobit_clip && intensity >= 246)
           continue;
         Pattern::Value v{};
         P dm{};
+        const double rho_ab = a.dot(b) / max(1e-12, a.len() * b.len());
         if (!moving)
-          v = t.sample(p, rx, ry);
+          v = (abs(rho_ab) > 0.24 && max(rx, ry) <= 1.75 * t.step)
+                  ? t.sample_bvn(p, rx, ry, rho_ab)
+                  : t.sample(p, rx, ry);
         else {
           P shift{a.dot(m.motion), b.dot(m.motion)};
           if (abs(p.x) + abs(shift.x) * .5 > t.width * .5 - .08 ||
@@ -197,7 +373,7 @@ double fit(Image im, const Pattern &t, Model &m, int rounds,
             dm = dm + (a * f.x + b * f.y) * (u / 13);
           }
         }
-        if (max(rx, ry) > .25 && !moving) {
+        if (max(rx, ry) > .25 && !moving && !has_tobit_clip) {
           // The surroundings are unknown beyond the edge of the print. Use
           // mid-gray as a nuisance background for a partially covered aperture.
           auto cover = [&](double p, double r) {
@@ -207,11 +383,28 @@ double fit(Image im, const Pattern &t, Model &m, int rounds,
           };
           v.v += .5 * (1 - cover(p.x, rx) * cover(p.y, ry));
         }
-        double range = m.white - m.black,
+        double range = max(20.0, m.white - m.black),
                res = (intensity - m.black) / range - v.v;
+        double tobit_fw = 1.0;
+        if (has_tobit_clip && intensity >= y_sat) {
+          if (v.v < 0.45)
+            continue;
+          const double mu = m.black + range * v.v;
+          const double sig_dn = max(4.0, 0.055 * range);
+          const double alpha = (double(y_sat) - 0.5 - mu) / sig_dn;
+          double hz = 0.0;
+          if (alpha > 5.0)
+            hz = alpha + 1.0 / (alpha + 2.0 / alpha);
+          else if (alpha > -8.0) {
+            const double sf = max(1e-15, 1.0 - Pattern::norm_cdf_fast(alpha));
+            hz = Pattern::norm_pdf_fast(alpha) / sf;
+          }
+          res = (sig_dn / range) * hz;
+          tobit_fw = clamp(hz * (hz - alpha), 0.02, 1.0);
+        }
         double uv = p.x * v.x + p.y * v.y;
-        double robust = iter == 0 ? .35 : .13;
-        double weight = 1 / (1 + res * res / (robust * robust));
+        double robust = (iter == 0 || (has_tobit_clip && iter < 4)) ? .35 : .13;
+        double weight = tobit_fw / (1 + res * res / (robust * robust));
         if (r < 3.99 && min(rx, ry) > .15 && t.n == 32)
           weight *= .38;
         double jac[] = {
@@ -234,7 +427,8 @@ double fit(Image im, const Pattern &t, Model &m, int rounds,
     m.h = compose(m.h, delta.inv());
     m.sigma = clamp(m.sigma + d[8], .24, 3.5);
     double contrast = m.white - m.black;
-    m.white = clamp(m.white + d[9] * contrast, 25., 255.);
+    m.white =
+        clamp(m.white + d[9] * contrast, 25., has_tobit_clip ? 460. : 255.);
     m.black = clamp(m.black + d[10] * contrast, 0., m.white - 20.);
     if (moving)
       m.motion = m.motion + P{clamp(d[11], -2., 2.), clamp(d[12], -2., 2.)};

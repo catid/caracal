@@ -91,6 +91,24 @@ double cross(Image im, Grid h, int r, double corner = .115) {
     }
   return m >= (corner == .065 ? 3 : 6) ? s / m : 0;
 }
+double crossSpan(Image im, Grid h, int r, double corner = .115) {
+  double sp = 0;
+  int m = 0;
+  auto a = h.a * corner, b = h.b() * corner;
+  for (int y = -r; y <= r; y++)
+    for (int x = -r; x <= r; x++) {
+      auto p = h(x, y);
+      if (!im.inside(p, .2 * h.a.len()))
+        continue;
+      double p0 = im(p + a + b), p1 = im(p - a - b),
+             p2 = im(p - a + b), p3 = im(p + a - b);
+      if (!isfinite(p0 + p1 + p2 + p3))
+        continue;
+      sp += max({p0, p1, p2, p3}) - min({p0, p1, p2, p3});
+      m++;
+    }
+  return m >= (corner == .065 ? 3 : 6) ? sp / m : 255.0;
+}
 int bases(Image im, Grid *grids, P o, double corner, bool affine) {
   struct Plane {
     C z[N][N];
@@ -1063,6 +1081,14 @@ Hit mesh(const Pyramid &p, const cms_config &cfg, void *scratch,
           auto hit = tryWindowWithProj(h);
           if (hit.id >= 0)
             return hit;
+        }
+        if (s > 36 && s <= 155) {
+          double sp = crossSpan(p.im[0], h, pass ? 2 : 3, corner);
+          if (sp >= 20 && s > 1.18 * sp) {
+            auto hit = tryWindowWithProj(h);
+            if (hit.id >= 0)
+              return hit;
+          }
         }
       }
     }

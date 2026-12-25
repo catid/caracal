@@ -1,6 +1,7 @@
 #include "../caracal_sc2.hpp"
 #include "geometry.hpp"
 #include "nested/types.hpp"
+#include "radiometry.hpp"
 #include <cstring>
 using namespace caracal;
 
@@ -98,6 +99,43 @@ P lens(const Camera &c, P p) {
 P project(const Camera &c, P p) {
   P q = lens(c, p);
   return {c.fx * q.x + c.cx, c.fy * q.y + c.cy};
+}
+struct RsMat3 {
+  double m[3][3];
+};
+inline RsMat3 rs_exp_so3(double wx, double wy, double wz) noexcept {
+  const double th = sqrt(wx * wx + wy * wy + wz * wz);
+  if (th < 1e-12)
+    return {{{1.0, -wz, wy}, {wz, 1.0, -wx}, {-wy, wx, 1.0}}};
+  const double inv = 1.0 / th, ax = wx * inv, ay = wy * inv, az = wz * inv;
+  const double cs = cos(th), sn = sin(th), v = 1.0 - cs;
+  return {{{cs + ax * ax * v, ax * ay * v - az * sn, ax * az * v + ay * sn},
+           {ay * ax * v + az * sn, cs + ay * ay * v, ay * az * v - ax * sn},
+           {az * ax * v - ay * sn, az * ay * v + ax * sn, cs + az * az * v}}};
+}
+inline P rs_map_virtual_to_sensor(const Camera &c, int h,
+                                  const caracal_pose_options_t &opt,
+                                  double off_x, double off_y, double x0,
+                                  double y0) noexcept {
+  const double rx = (x0 + off_x - c.cx) / c.fx;
+  const double ry = (y0 + off_y - c.cy) / c.fy;
+  double yt = clamp(y0, 0.0, double(h - 1));
+  P pt{x0 + off_x, y0 + off_y};
+  for (int it = 0; it < 4; ++it) {
+    const double dt = opt.readout_time_s * (yt / double(h) - 0.5);
+    const RsMat3 Q =
+        rs_exp_so3(-opt.ang_vel_rad_s[0] * dt, -opt.ang_vel_rad_s[1] * dt,
+                   -opt.ang_vel_rad_s[2] * dt);
+    const double qx = Q.m[0][0] * rx + Q.m[0][1] * ry + Q.m[0][2];
+    const double qy = Q.m[1][0] * rx + Q.m[1][1] * ry + Q.m[1][2];
+    const double qz = Q.m[2][0] * rx + Q.m[2][1] * ry + Q.m[2][2];
+    if (qz <= 1e-4)
+      break;
+    pt = c.model ? project(c, {qx / qz, qy / qz})
+                 : P{c.fx * (qx / qz) + c.cx, c.fy * (qy / qz) + c.cy};
+    yt = clamp(pt.y, 0.0, double(h - 1));
+  }
+  return pt;
 }
 P distort(const Camera &c, P p) {
   return project(c, {(p.x - c.cx) / c.fx, (p.y - c.cy) / c.fy});
@@ -230,17 +268,63 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
     c.model = 0;
   if (!(f & CARACAL_FLAG_MULTIPLE))
     capacity = 1;
+  const uint8_t *orig_gray = gray;
+  const int orig_stride = stride;
   auto buffer = static_cast<uint8_t *>(ws.data);
   ws = {buffer + w * h, ws.bytes - w * h};
   bool shifted = cfg->offset_x_px || cfg->offset_y_px;
-  if (c.model || shifted) {
-    Image src{gray, w, h, stride};
-    for (int y = 0; y < h; y++)
-      for (int x = 0; x < w; x++) {
-        auto p = distort(c, {x + cfg->offset_x_px, y + cfg->offset_y_px});
-        double v = src(p);
-        buffer[y * w + x] = v < 0 ? 128 : uint8_t(v + .5);
+  const double rs_ang_sq = opt.ang_vel_rad_s[0] * opt.ang_vel_rad_s[0] +
+                           opt.ang_vel_rad_s[1] * opt.ang_vel_rad_s[1] +
+                           opt.ang_vel_rad_s[2] * opt.ang_vel_rad_s[2];
+  const bool rs_prewarp = (opt.readout_time_s > 0.0 && rs_ang_sq > 1e-8);
+  const bool rect_in_buffer = (rs_prewarp || c.model || shifted);
+  auto rectify_to_buffer = [&]() {
+    Image src{orig_gray, w, h, orig_stride};
+    if (rs_prewarp) {
+      constexpr int GX = 16, GY = 12;
+      P grid[GY + 1][GX + 1];
+      for (int gy = 0; gy <= GY; ++gy) {
+        const double y0 = (double(gy) * h) / GY;
+        for (int gx = 0; gx <= GX; ++gx) {
+          const double x0 = (double(gx) * w) / GX;
+          grid[gy][gx] = rs_map_virtual_to_sensor(
+              c, h, opt, cfg->offset_x_px, cfg->offset_y_px, x0, y0);
+        }
       }
+      const double sxg = double(GX) / w, syg = double(GY) / h;
+      for (int y = 0; y < h; ++y) {
+        const double fyg = y * syg;
+        const int gy = min(GY - 1, int(fyg));
+        const double ty = fyg - gy;
+        for (int x = 0; x < w; ++x) {
+          const double fxg = x * sxg;
+          const int gx = min(GX - 1, int(fxg));
+          const double tx = fxg - gx;
+          const double ax =
+              grid[gy][gx].x + tx * (grid[gy][gx + 1].x - grid[gy][gx].x);
+          const double ay =
+              grid[gy][gx].y + tx * (grid[gy][gx + 1].y - grid[gy][gx].y);
+          const double bx =
+              grid[gy + 1][gx].x +
+              tx * (grid[gy + 1][gx + 1].x - grid[gy + 1][gx].x);
+          const double by =
+              grid[gy + 1][gx].y +
+              tx * (grid[gy + 1][gx + 1].y - grid[gy + 1][gx].y);
+          const double v = src({ax + ty * (bx - ax), ay + ty * (by - ay)});
+          buffer[y * w + x] = v < 0 ? 128 : uint8_t(v + .5);
+        }
+      }
+    } else {
+      for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+          auto p = distort(c, {x + cfg->offset_x_px, y + cfg->offset_y_px});
+          double v = src(p);
+          buffer[y * w + x] = v < 0 ? 128 : uint8_t(v + .5);
+        }
+    }
+  };
+  if (rect_in_buffer) {
+    rectify_to_buffer();
     gray = buffer;
     stride = w;
   } else if ((nested || cfg->profile == CARACAL_ARRAY16) && capacity > 1) {
@@ -331,7 +415,26 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
       for (int j = 0; j < 4; j++)
         q_rect[j] = {cand_ptr->corners[2 * j], cand_ptr->corners[2 * j + 1]};
 
-      if (shifted) {
+      if (rs_prewarp) {
+        Quad q_rs;
+        for (int j = 0; j < 4; j++) {
+          auto p = rs_map_virtual_to_sensor(
+              c, h, opt, cfg->offset_x_px, cfg->offset_y_px,
+              cand_ptr->corners[2 * j], cand_ptr->corners[2 * j + 1]);
+          cand_ptr->corners[2 * j] = p.x;
+          cand_ptr->corners[2 * j + 1] = p.y;
+          q_rs[j] = p;
+        }
+        auto hw_rs = fromQuad(q_rs, .5);
+        memcpy(cand_ptr->board_h, &hw_rs, sizeof hw_rs);
+        for (int j = 0; j < cand_ptr->mesh_count; j++) {
+          auto p = rs_map_virtual_to_sensor(
+              c, h, opt, cfg->offset_x_px, cfg->offset_y_px,
+              cand_ptr->mesh_xy[2 * j], cand_ptr->mesh_xy[2 * j + 1]);
+          cand_ptr->mesh_xy[2 * j] = p.x;
+          cand_ptr->mesh_xy[2 * j + 1] = p.y;
+        }
+      } else if (shifted) {
         for (int j = 0; j < 4; j++) {
           cand_ptr->corners[2 * j] += cfg->offset_x_px;
           cand_ptr->corners[2 * j + 1] += cfg->offset_y_px;
@@ -348,7 +451,7 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
         cand_ptr->board_h[5] += cfg->offset_y_px;
       }
 
-      if (c.model) {
+      if (c.model && !rs_prewarp) {
         const double max_span = 6.0 * std::max(c.fx, c.fy);
         bool corners_near = true;
         for (int j = 0; j < 4; j++) {
@@ -464,8 +567,132 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
         break;
     }
   }
+  bool from_stage1_rescue = false;
+  fp02::PhotometricCalibration cal{};
+  bool have_cal = false;
+  if (n == 0 && !(f & CARACAL_FLAG_FAST) && cfg->profile != CARACAL_SC2) {
+    const uint8_t *rect_src = rect_in_buffer ? buffer : orig_gray;
+    const int rect_stride = rect_in_buffer ? w : orig_stride;
+    fp02::calibrate_frame(rect_src, w, h, rect_stride, cal);
+    have_cal = true;
+    if (cal.dynamic_span >= 18) {
+      const int r_first = (cfg->profile == CARACAL_ARRAY16) ? 4 : clamp(min(w, h) / 26, 14, 24);
+      const int r_second = (cfg->profile == CARACAL_ARRAY16) ? 11 : 5;
+      const bool try_two =
+          (cal.has_bimodal_shadow || cal.y_max_plat <= 248 ||
+           cal.est_curve != fp02::CurveType::Linear);
+      const int radii[2] = {r_first, r_second};
+      for (int ri = 0; ri < (try_two ? 2 : 1) && n == 0; ++ri) {
+        if (ri > 0 && rect_in_buffer)
+          rectify_to_buffer();
+        if (!fp02::build_shadow_tobit_equalized_image_u8(
+                rect_src, w, h, rect_stride, cal, buffer,
+                static_cast<uint8_t *>(ws.data), ws.bytes, radii[ri]))
+          break;
+        int c2 = 0;
+        if (!nested) {
+          c2 = readFrame(&rc, ws, buffer, w, h, w, out, capacity);
+          if (c2 < 0)
+            c2 = 0;
+          for (int i = 0; i < c2; ++i) {
+            out[i].tier = out[i].mesh_count ? 3 : 1;
+            out[i].confidence = out[i].vtc_bits;
+          }
+        } else {
+          cms_config mc{
+              {cfg->profile == CARACAL_M1 ? CMS_M1 : CMS_M3, 0, backend},
+              c.fx,
+              c.fy,
+              rect_cx,
+              rect_cy,
+              1,
+              rc.side_m,
+              false,
+              rc.refine};
+          cms_detection m{};
+          if (cms_detect(&mc, ws.data, ws.bytes, buffer, w, h, w, &m) == 1) {
+            bool accept =
+                (!m.mirrored || (f & CARACAL_FLAG_ALLOW_MIRRORED)) &&
+                (!m.inverted || (f & CARACAL_FLAG_ALLOW_INVERTED));
+            if (accept) {
+              Quad q;
+              for (int j = 0; j < 4; ++j)
+                q[j] = {m.corners[j * 2], m.corners[j * 2 + 1]};
+              Hit hit{fromQuad(q, 4), m.id, 0, 0};
+              hit.mirrored = m.mirrored;
+              hit.inverted = m.inverted;
+              auto &d = out[c2++];
+              pose(rc, Layout{false, false, 8, 4}, hit, d);
+              d.tier = m.band;
+              d.confidence = m.confidence;
+            }
+          }
+        }
+        if (c2 > 0) {
+          if (rect_in_buffer)
+            rectify_to_buffer();
+          int kept = 0;
+          for (int k = 0; k < c2; ++k) {
+            double vtc_b = 0.0;
+            if (fp02::verify_detection_fp02(
+                    rect_src, w, h, rect_stride, int(cfg->profile), out[k].id,
+                    out[k].corners, out[k].inverted != 0, cal,
+                    static_cast<uint8_t *>(ws.data), ws.bytes, vtc_b, 8)) {
+              if (!duplicate(out, kept, out[k].id, out[k].corners)) {
+                out[k].vtc_bits = max(out[k].vtc_bits, vtc_b);
+                out[k].confidence = max(out[k].confidence, vtc_b);
+                if (kept != k)
+                  out[kept] = out[k];
+                ++kept;
+              }
+            }
+          }
+          if (kept > 0) {
+            n = kept;
+            from_stage1_rescue = true;
+          } else {
+            for (int k = 0; k < c2; ++k)
+              caracal_detection_init(&out[k]);
+          }
+        }
+      }
+    }
+  }
   for (int i = 0; i < n; i++) {
     if (cfg->profile == CARACAL_SC2) {
+      for (double v : out[i].corners)
+        if (!isfinite(v))
+          return CARACAL_INVALID_ARGUMENT;
+      continue;
+    }
+    if (rs_prewarp) {
+      Camera c_pin = c;
+      c_pin.model = 0;
+      Quad q_pin;
+      for (int j = 0; j < 4; j++) {
+        const double vx0 = out[i].corners[2 * j];
+        const double vy0 = out[i].corners[2 * j + 1];
+        q_pin[j] = rs_map_virtual_to_sensor(
+            c_pin, h, opt, cfg->offset_x_px, cfg->offset_y_px, vx0, vy0);
+        auto p = rs_map_virtual_to_sensor(
+            c, h, opt, cfg->offset_x_px, cfg->offset_y_px, vx0, vy0);
+        out[i].corners[2 * j] = p.x;
+        out[i].corners[2 * j + 1] = p.y;
+      }
+      for (int j = 0; j < out[i].mesh_count; j++) {
+        auto p = rs_map_virtual_to_sensor(
+            c, h, opt, cfg->offset_x_px, cfg->offset_y_px,
+            out[i].mesh_xy[2 * j], out[i].mesh_xy[2 * j + 1]);
+        out[i].mesh_xy[2 * j] = p.x;
+        out[i].mesh_xy[2 * j + 1] = p.y;
+      }
+      out[i].abi_version = 1;
+      out[i].struct_size = sizeof(out[i]);
+      out[i].profile = cfg->profile;
+      auto hw = fromQuad(q_pin, .5);
+      memcpy(out[i].board_h, &hw, sizeof hw);
+      if (f & CARACAL_FLAG_POSE)
+        geo::finishPose(*cfg, ws, original, out[i]);
       for (double v : out[i].corners)
         if (!isfinite(v))
           return CARACAL_INVALID_ARGUMENT;
@@ -482,6 +709,16 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
       shift(out[i].mesh_xy, out[i].mesh_count);
     }
     finish(c, *cfg, ws, original, out[i]);
+    if ((f & CARACAL_FLAG_POSE) && (f & CARACAL_FLAG_REFINE) &&
+        (from_stage1_rescue || !out[i].pose_valid)) {
+      if (!have_cal) {
+        fp02::calibrate_frame(orig_gray, w, h, orig_stride, cal);
+        have_cal = true;
+      }
+      fp02::refine_pose_visible_transitions_fp02(
+          *cfg, c, opt, ws, orig_gray, w, h, orig_stride, cal, out[i],
+          from_stage1_rescue);
+    }
     for (double v : out[i].corners)
       if (!isfinite(v))
         return CARACAL_INVALID_ARGUMENT;
