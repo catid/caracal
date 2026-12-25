@@ -4,16 +4,16 @@
 
 Build with GCC 13.3, CMake Release and `BUILD_SHARED_LIBS=ON`. Run `build/bench` pinned to an isolated CPU core. The benchmark calls the public API synchronously on one thread, verifies ID and pose validity, performs one warm-up and reports the median of nine batches of twelve calls.
 
-The baseline figures below were recorded prior to the `5ba332c` SIMD and SC2 fastpath pass on an AMD Ryzen Threadripper PRO 9985WX (Linux logical CPU 56, `2026-12` pre-`5ba332c` baseline). The input is a 480 × 480, 8-bit grayscale frame with marker 195 centered at (239.5, 239.5), focal lengths 600 px, `side_m = 0.5`, background 128 and black/white levels 12 and 235 (192 px span for ARRAY16, 220 px for all other profiles):
+The figures below were measured on an AMD Ryzen Threadripper 9980X (single pinned core, AVX-512BW). The input is a 480 × 480, 8-bit grayscale frame with marker 195 centered at (239.5, 239.5), focal lengths 600 px, `side_m = 0.5`, background 128 and black/white levels 12 and 235 (192 px span for ARRAY16, 220 px for all other profiles):
 
-| Profile | Median µs | Min–max batch mean µs | Frames/s |
-| --- | ---: | ---: | ---: |
-| FAR | 2,579.725 | 2,459.655–2,621.691 | 387.64 |
-| GRID | 4,351.658 | 4,133.440–4,492.994 | 229.80 |
-| ARRAY16 | 232.305 | 230.634–254.498 | 4,304.68 |
-| M1 | 1,110.502 | 1,058.773–1,119.268 | 900.49 |
-| M3 | 994.698 | 916.192–1,039.685 | 1,005.33 |
-| SC2 | 2,930.702 | 2,899.914–3,080.089 | 341.22 |
+| Profile | Median µs | Frames/s |
+| --- | ---: | ---: |
+| FAR | 2,131.2 | 469.21 |
+| GRID | 3,746.6 | 266.91 |
+| ARRAY16 | 215.2 | 4,646.97 |
+| M1 | 956.5 | 1,045.47 |
+| M3 | 872.8 | 1,145.78 |
+| SC2 | 2,785.1 | 359.05 |
 
 The timed region includes search, decoding, refinement and pose; frame creation and workspace allocation happen beforehand. Negative frames, heavy distortion, multiple prints and partial views can take substantially longer.
 
@@ -64,16 +64,15 @@ Run `ctest --test-dir build -V -R motion_blur` (or `build/motion_blur --bench` f
 | 40 px | Default | 21.9% (14/64) | 20.9 mm | 56.2 mm | 2.40° | 6.51 ms |
 | 40 px | `CARACAL_FLAG_MOTION_BLUR` | 100.0% (64/64) | 3.2 mm | 8.0 mm | 0.66° | 7.71 ms |
 
-On borderless ARRAY16 sheets, `10–40 px` smear plus 4.0 px vibration reduces the sharp saddle detector to `0 / 256` locks; `CARACAL_FLAG_MOTION_BLUR` recovers `81.2%–84.4%` at `10–20 px` and tapers to `60.9%` (`30 px`) and `43.8%` (`40 px`, `2.1 mm` median position error among decoded frames):
+On borderless ARRAY16 sheets, `10–40 px` smear plus 4.0 px vibration reduces the sharp saddle detector to `0 / 256` locks; `CARACAL_FLAG_MOTION_BLUR` uses finite-exposure 65-character Walsh ML scoring to recover `90.6%–95.3%` at `10–20 px`, `89.1%` at `30 px`, and `85.9%` at `40 px` (`2.4 mm` median position error, `0.68°` median angle error):
 
-| ARRAY16 blur | Flags | Lock rate | Median pos err | p90 pos err | Median angle err | Mean 1T time |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 0 px | Default | 98.4% (63/64) | 0.0 mm | 0.1 mm | 0.01° | 4.28 ms |
-| 0 px | `CARACAL_FLAG_MOTION_BLUR` | 98.4% (63/64) | 0.0 mm | 0.1 mm | 0.01° | 4.26 ms |
-| 10 px | `CARACAL_FLAG_MOTION_BLUR` | 81.2% (52/64) | 0.4 mm | 1.0 mm | 0.11° | 15.13 ms |
-| 20 px | `CARACAL_FLAG_MOTION_BLUR` | 84.4% (54/64) | 0.6 mm | 1.2 mm | 0.16° | 15.15 ms |
-| 30 px | `CARACAL_FLAG_MOTION_BLUR` | 60.9% (39/64) | 1.0 mm | 3.1 mm | 0.38° | 14.91 ms |
-| 40 px | `CARACAL_FLAG_MOTION_BLUR` | 43.8% (28/64) | 2.1 mm | 7.0 mm | 0.53° | 14.62 ms |
+| ARRAY16 blur | Flags | Lock rate | Median pos err | Median angle err |
+| --- | --- | ---: | ---: | ---: |
+| 0 px | Default | 98.4% (63/64) | 0.0 mm | 0.01° |
+| 10 px | `CARACAL_FLAG_MOTION_BLUR` | 90.6% (58/64) | 0.5 mm | 0.13° |
+| 20 px | `CARACAL_FLAG_MOTION_BLUR` | 95.3% (61/64) | 0.6 mm | 0.18° |
+| 30 px | `CARACAL_FLAG_MOTION_BLUR` | 89.1% (57/64) | 1.2 mm | 0.37° |
+| 40 px | `CARACAL_FLAG_MOTION_BLUR` | 85.9% (55/64) | 2.4 mm | 0.68° |
 
 Across 120 blurred impostor frames (checkerboards, QR-like grids, stripes and noise), both GRID and ARRAY16 recorded `0 / 120` false accepts. On positive blurred frames, scalar, AVX2 and AVX-512BW produced identical decoded poses with zero dynamic heap allocations (verified via Linux `--wrap=malloc` linker hooks in non-fuzz builds).
 

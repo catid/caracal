@@ -19,6 +19,8 @@ Try walking toward a GRID marker. From far away you see a checker of large black
 
 Print and detect using the same profile. Each detection call searches one profile and can return multiple markers.
 
+![Caracal live detections under 40 px motion blur, 70% occlusion, 80° grazing tilt, and 50 m to 3 cm SC2 zoom](docs/images/01_caracal_stress_strip.png)
+
 ## Quick start
 
 Build with CMake 3.20 or newer and a C++20 compiler. These commands produce a library, run its tests and make a 100 mm GRID marker with a 12.5 mm quiet zone on each side.
@@ -51,16 +53,16 @@ Caracal also supports rolling-shutter compensation from camera velocity and opti
 
 ## How fast is it?
 
-These single-thread medians were measured on one Threadripper PRO 9985WX core (`480 × 480` synthetic grayscale frame with one centered marker, detection + decoding + pose together):
+These single-thread medians were measured on one Threadripper 9980X core (`480 × 480` synthetic grayscale frame with one centered marker, detection + decoding + pose together):
 
 | Profile | Time per frame | Frames per second |
 | --- | ---: | ---: |
-| FAR | 2.580 ms | 388 |
-| GRID | 4.352 ms | 230 |
-| ARRAY16 | 0.232 ms | 4,305 |
-| M1 | 1.111 ms | 900 |
-| M3 | 0.995 ms | 1,005 |
-| SC2 | 2.931 ms | 341 |
+| FAR | 2.131 ms | 469 |
+| GRID | 3.747 ms | 267 |
+| ARRAY16 | 0.215 ms | 4,647 |
+| M1 | 0.957 ms | 1,045 |
+| M3 | 0.873 ms | 1,146 |
+| SC2 | 2.785 ms | 359 |
 
 The [benchmark notes](docs/BENCHMARKS.md) record the baseline fixture and accuracy checks. Image content, blur, lens distortion and negative searches change latency; measure on your camera before fixing a frame budget.
 
