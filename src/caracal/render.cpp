@@ -126,6 +126,9 @@ caracal_status_t caracal_render_svg(const Options *o, char *buf, size_t bytes,
                                     size_t *required) {
   if (!required)
     return CARACAL_INVALID_ARGUMENT;
+  *required = 0;
+  if (!buf && bytes != 0)
+    return CARACAL_INVALID_ARGUMENT;
   if (o && o->profile == CARACAL_SC2)
     return caracal::sc2_render_svg(o, buf, bytes, required);
   uint64_t mask;

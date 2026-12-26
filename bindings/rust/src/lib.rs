@@ -50,10 +50,10 @@ pub mod flags {
     pub const ALLOW_INVERTED: u32 = 2;
     pub const POSE: u32 = 4;
     pub const REFINE: u32 = 8;
-    pub const MULTIPLE: u32 = 16;
-    pub const UNDISTORT: u32 = 32;
-    pub const FAST: u32 = 64;
-    pub const MOTION_BLUR: u32 = 128;
+    pub const UNDISTORT: u32 = 16;
+    pub const FAST: u32 = 32;
+    pub const MOTION_BLUR: u32 = 64;
+    pub const DEFAULT: u32 = POSE | REFINE | UNDISTORT;
 }
 
 pub fn status_string(status: i32) -> &'static str {
@@ -166,6 +166,11 @@ impl Detector {
         {
             return Err(Error(1));
         }
+        for slot in out.iter_mut() {
+            unsafe {
+                ffi::caracal_detection_init(slot as *mut Detection);
+            }
+        }
         let mut n = 0;
         let ws = ffi::Workspace {
             data: self.scratch.as_mut_ptr(),
@@ -198,12 +203,7 @@ impl Detector {
         stride: i32,
         max_detections: Option<usize>,
     ) -> Result<Vec<Detection>, Error> {
-        let default_cap = if (self.config.detect_flags & flags::MULTIPLE) != 0 {
-            64
-        } else {
-            1
-        };
-        let cap = max_detections.unwrap_or(default_cap);
+        let cap = max_detections.unwrap_or(64);
         if cap == 0 || cap > 65536 {
             return Err(Error(1));
         }
@@ -269,7 +269,9 @@ fn detect_all_multiple() {
     reader.config.camera.fy = 500.0;
     reader.config.camera.cx = 239.5;
     reader.config.camera.cy = 119.5;
-    reader.config.detect_flags |= flags::MULTIPLE;
+    assert_eq!(reader.config.detect_flags, flags::DEFAULT);
+    let mut stack_slots = [Detection::default(); 8];
+    assert_eq!(reader.detect(&img, w as i32, &mut stack_slots).unwrap(), 2);
     let hits = reader.detect_all(&img, w as i32, None).unwrap();
     let mut ids: Vec<i32> = hits.iter().map(|d| d.id).collect();
     ids.sort();
@@ -351,7 +353,6 @@ fn enum_and_status_parity_with_c_header() {
             ("CARACAL_FLAG_ALLOW_INVERTED".into(), flags::ALLOW_INVERTED as i32),
             ("CARACAL_FLAG_POSE".into(), flags::POSE as i32),
             ("CARACAL_FLAG_REFINE".into(), flags::REFINE as i32),
-            ("CARACAL_FLAG_MULTIPLE".into(), flags::MULTIPLE as i32),
             ("CARACAL_FLAG_UNDISTORT".into(), flags::UNDISTORT as i32),
             ("CARACAL_FLAG_FAST".into(), flags::FAST as i32),
             ("CARACAL_FLAG_MOTION_BLUR".into(), flags::MOTION_BLUR as i32),

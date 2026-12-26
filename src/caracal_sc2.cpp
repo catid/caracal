@@ -4779,6 +4779,9 @@ SC2_NOINLINE caracal_status_t sc2_render_svg(const caracal_render_options_t *o,
                                              size_t *required) noexcept {
   if (!required)
     return CARACAL_INVALID_ARGUMENT;
+  *required = 0;
+  if (!buf && bytes != 0)
+    return CARACAL_INVALID_ARGUMENT;
   uint64_t mask = 0;
   const caracal_status_t st = caracal_logo_mask(o, &mask);
   if (st != CARACAL_OK)

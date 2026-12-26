@@ -51,7 +51,7 @@ reduces the global step to an at-most `9×9` solve inside caller workspace (`0` 
 \Sigma_{\mathrm{cam}} = \hat{\sigma}_{\mathrm{px}}^2\, \Bigl(U - \sum_{v=1}^{V} W_v V_v^{-1} W_v^{\mathsf{T}}\Bigr)^{-1}, \qquad \sigma_p = \sqrt{(\Sigma_{\mathrm{cam}})_{p, p}}.
 ```
 
-`caracal_calibration_t` reports marginal standard deviations `sigma_fx`, `sigma_fy`, `sigma_cx`, `sigma_cy` and `sigma_dist[5]` (`[k1, k2, p1, p2, k3]` for Brown–Conrady; `[k1, k2, k3, k4, 0]` for Kannala–Brandt), alongside the `16`-bit `4×4` `fov_coverage_mask` (`cell_counts[16]`), angular spread diagnostics (`tilt_span_deg`, `tilt_std_deg`, `yaw_std_deg`, `pitch_std_deg`, `roll_std_deg`), and `quality_flags` (`CARACAL_WEAK_COVERAGE`, `CARACAL_WEAK_TILT`, `CARACAL_SINGULAR`).
+`caracal_calibration_t` reports marginal standard deviations `sigma_fx`, `sigma_fy`, `sigma_cx`, `sigma_cy` and `sigma_dist[5]` (`[k1, k2, p1, p2, k3]` for Brown–Conrady; `[k1, k2, k3, k4, 0]` for Kannala–Brandt), alongside the `16`-bit `4×4` `fov_coverage_mask` (`cell_counts[16]`), angular spread diagnostics (`tilt_span_deg`, `tilt_std_deg`, `yaw_std_deg`, `pitch_std_deg`, `roll_std_deg`), and `flags` (`CARACAL_WEAK_COVERAGE`, `CARACAL_WEAK_TILT`, `CARACAL_SINGULAR`).
 
 ---
 

@@ -534,7 +534,12 @@ caracal_status_t caracal_calibrate_stereo(const Cam *a, const Cam *b,
                                           Ws ws, caracal_stereo_t *out,
                                           caracal_view_result_t *views) {
   using namespace std;
-  if (!a || !b || !out || !camera(*a) || !camera(*b))
+  if (!a || !b || !out)
+    return CARACAL_INVALID_ARGUMENT;
+  if (a->abi_version != 1 || a->struct_size != sizeof(*a) ||
+      b->abi_version != 1 || b->struct_size != sizeof(*b))
+    return CARACAL_ABI_MISMATCH;
+  if (!camera(*a) || !camera(*b))
     return CARACAL_INVALID_ARGUMENT;
   auto status = validate(x, n, ws);
   if (!status)

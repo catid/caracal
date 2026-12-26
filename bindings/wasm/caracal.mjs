@@ -23,11 +23,11 @@ export const Flag = Object.freeze({
   ALLOW_INVERTED: 2,
   POSE: 4,
   REFINE: 8,
-  MULTIPLE: 16,
-  UNDISTORT: 32,
-  FAST: 64,
-  MOTION_BLUR: 128,
+  UNDISTORT: 16,
+  FAST: 32,
+  MOTION_BLUR: 64,
 });
+export const DEFAULT_FLAGS = Flag.POSE | Flag.REFINE | Flag.UNDISTORT;
 export const Logo = Object.freeze({NONE: 0, RECT: 1, CIRCLE: 2});
 export const HandMode = Object.freeze({EYE_IN_HAND: 0, EYE_TO_HAND: 1});
 
@@ -44,18 +44,34 @@ export async function loadCaracalWasm(source) {
       throw new Error(`Failed to fetch Caracal WASM (${resp.status} ${resp.statusText})`);
     }
     binary = await resp.arrayBuffer();
+  } else if (
+    source &&
+    typeof source === 'object' &&
+    typeof source.arrayBuffer === 'function' &&
+    'ok' in source
+  ) {
+    if (!source.ok) {
+      throw new Error(`Failed to fetch Caracal WASM (${source.status} ${source.statusText})`);
+    }
+    binary = await source.arrayBuffer();
   }
   return createCaracal(binary);
 }
 
 export async function createCaracal(binary) {
-  if (typeof binary === 'string' || binary instanceof URL) {
+  if (
+    typeof binary === 'string' ||
+    binary instanceof URL ||
+    (binary && typeof binary === 'object' && typeof binary.arrayBuffer === 'function' && 'ok' in binary)
+  ) {
     return loadCaracalWasm(binary);
   }
-  if (!(binary instanceof ArrayBuffer || ArrayBuffer.isView(binary))) {
-    throw new TypeError('expected BufferSource or URL WASM binary');
+  const isModule = binary instanceof WebAssembly.Module;
+  if (!isModule && !(binary instanceof ArrayBuffer || ArrayBuffer.isView(binary))) {
+    throw new TypeError('expected BufferSource, WebAssembly.Module, Response, or URL WASM binary');
   }
-  const {instance} = await WebAssembly.instantiate(binary, {});
+  const instantiated = await WebAssembly.instantiate(binary, {});
+  const instance = isModule ? instantiated : instantiated.instance;
   const e = instance.exports;
   if ((e.caracal_abi_version() >>> 0) !== 1) {
     throw new Error('incompatible Caracal ABI');
@@ -339,9 +355,15 @@ export async function createCaracal(binary) {
         camera = {},
         capacity = 1,
         backend = 0,
-        flags = 44 | (capacity > 1 ? 16 : 0),
+        flags,
         stride = width,
       } = options;
+      const extraFlagsRaw = options.extraFlags ?? options.extra_flags;
+      const extraFlags =
+        extraFlagsRaw === undefined ? 0 : integer(extraFlagsRaw, 0, 127, 'extraFlags');
+      const baseFlags =
+        flags === undefined ? DEFAULT_FLAGS : integer(flags, 0, 127, 'flags');
+      const effectiveFlags = (baseFlags | extraFlags) >>> 0;
       integer(stride, width, MAX_WASM_ALLOC, 'stride');
       integer(capacity, 1, 65536, 'capacity');
       const minLength = (height - 1) * stride + width;
@@ -391,7 +413,7 @@ export async function createCaracal(binary) {
       e.caracal_config_init(config >>> 0);
       v.setUint32(config + 8, integer(profile, 0, 3, 'profile'), true);
       v.setUint32(config + 12, integer(backend, 0, 5, 'backend'), true);
-      v.setUint32(config + 16, integer(flags, 0, 255, 'flags'), true);
+      v.setUint32(config + 16, integer(effectiveFlags, 0, 127, 'flags'), true);
       v.setFloat64(config + 24, finite(side_m, 'side_m'), true);
       const emask = options.erasureMask ?? options.erasure_mask;
       if (emask !== undefined) {

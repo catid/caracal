@@ -117,7 +117,7 @@ void check_api() {
   c.backend = 0;
   c.detect_flags = CARACAL_FLAG_MOTION_BLUR;
   REQUIRE(run() == CARACAL_OK);
-  c.detect_flags = 256;
+  c.detect_flags = 128;
   REQUIRE(run() == CARACAL_INVALID_ARGUMENT);
   c.detect_flags = 0;
   s.pop_back();
@@ -255,7 +255,6 @@ int main() {
                     120 - n / 2],
                m.data() + j * n, n);
     }
-    c.detect_flags |= CARACAL_FLAG_MULTIPLE;
     int total = run(img);
     REQUIRE(total == 4);
     printf("multi %d count %d", p, total);
@@ -270,7 +269,6 @@ int main() {
     fill(img.begin() + 240 * W, img.end(), 128);
     REQUIRE(run(img) == 2 && d[0].id == 42 && d[1].id == 42);
     REQUIRE(d[0].corners[0] + 100 < d[1].corners[0]);
-    c.detect_flags &= ~CARACAL_FLAG_MULTIPLE;
     if (p == CARACAL_ARRAY16) {
       // False sublattice IDs used to win before the true mirrored,
       // inverted lattice was tried.

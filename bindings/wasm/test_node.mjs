@@ -8,6 +8,7 @@ import {
   Backend,
   Model,
   Flag,
+  DEFAULT_FLAGS,
   Logo,
   HandMode,
 } from './caracal.mjs';
@@ -102,11 +103,11 @@ assert.equal(apiScalar.available(Backend.WASM_SIMD128), false);
     CARACAL_FLAG_ALLOW_INVERTED: Flag.ALLOW_INVERTED,
     CARACAL_FLAG_POSE: Flag.POSE,
     CARACAL_FLAG_REFINE: Flag.REFINE,
-    CARACAL_FLAG_MULTIPLE: Flag.MULTIPLE,
     CARACAL_FLAG_UNDISTORT: Flag.UNDISTORT,
     CARACAL_FLAG_FAST: Flag.FAST,
     CARACAL_FLAG_MOTION_BLUR: Flag.MOTION_BLUR,
   });
+  assert.equal(DEFAULT_FLAGS, Flag.POSE | Flag.REFINE | Flag.UNDISTORT);
   assert.deepEqual(parseEnum('caracal_logo_t'), {
     CARACAL_LOGO_NONE: Logo.NONE,
     CARACAL_LOGO_RECT: Logo.RECT,
@@ -236,7 +237,8 @@ for (const profile of [Profile.FAR, Profile.GRID]) {
   // (e) Invalid selectors, non-finite camera values, and mismatched arguments
   assert.throws(() => apiSimd.detect(validGray, n, n, {profile: 4}), RangeError);
   assert.throws(() => apiSimd.detect(validGray, n, n, {backend: 6}), RangeError);
-  assert.throws(() => apiSimd.detect(validGray, n, n, {flags: 256}), RangeError);
+  assert.throws(() => apiSimd.detect(validGray, n, n, {flags: 128}), RangeError);
+  assert.throws(() => apiSimd.detect(validGray, n, n, {extraFlags: 128}), RangeError);
   assert.throws(() => apiSimd.detect(validGray, n, n, {stride: n - 1}), RangeError);
   assert.throws(() => apiSimd.detect(validGray, n, n, {side_m: NaN}), RangeError);
   assert.throws(() => apiSimd.detect(validGray, n, n, {camera: {fx: NaN, fy: 500, cx: 63.5, cy: 63.5}}), RangeError);
@@ -276,11 +278,27 @@ for (const profile of [Profile.FAR, Profile.GRID]) {
     }
     const mbHits = freshApi.detect(blurTile, sz, sz, {
       profile: Profile.GRID,
-      flags: Flag.POSE | Flag.REFINE | Flag.MOTION_BLUR,
+      extraFlags: Flag.MOTION_BLUR,
       camera: {fx: 500, fy: 500, cx: 127.5, cy: 127.5},
     });
     assert.equal(mbHits.length, 1);
     assert.equal(mbHits[0].id, 195);
+    assert.equal(mbHits[0].pose_valid, true);
+
+    // Multi-marker capacity > 1 works out of the box without any extra flag
+    const twoCanvas = new Uint8Array(560 * 280).fill(235);
+    const tileA = freshApi.render(Profile.GRID, 41, 240);
+    const tileB = freshApi.render(Profile.GRID, 219, 240);
+    for (let y = 0; y < 240; ++y) {
+      twoCanvas.set(tileA.subarray(y * 240, (y + 1) * 240), (20 + y) * 560 + 20);
+      twoCanvas.set(tileB.subarray(y * 240, (y + 1) * 240), (20 + y) * 560 + 300);
+    }
+    const twoHits = freshApi.detect(twoCanvas, 560, 280, {
+      profile: Profile.GRID,
+      capacity: 4,
+      camera: {fx: 500, fy: 500, cx: 279.5, cy: 139.5},
+    });
+    assert.deepEqual(twoHits.map(h => h.id), [41, 219]);
 
     // Pass allocAligned().view() directly into a detect() call whose
     // large capacity forces WebAssembly.Memory.grow() (detaching the old view)

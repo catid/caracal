@@ -1,7 +1,7 @@
 //! Low-level C99 FFI bindings for Caracal v1.0 (`CARACAL_1.0`).
 
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct Camera {
     pub abi_version: u32,
     pub struct_size: u32,
@@ -39,6 +39,7 @@ pub struct Point {
     pub img_y: f64,
 }
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Config {
     pub abi_version: u32,
     pub struct_size: u32,
@@ -54,6 +55,7 @@ pub struct Config {
     pub offset_y_px: f64,
 }
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Detection {
     abi_version: u32,
     struct_size: u32,
@@ -75,7 +77,7 @@ pub struct Detection {
     pub pose_cov: [f64; 36],
     pub covariance_valid: i32,
     pub profile: i32,
-    board_h: [f64; 8],
+    pub board_h: [f64; 8],
 }
 #[repr(C)]
 pub struct Workspace {
@@ -91,6 +93,7 @@ extern "C" {
     pub fn caracal_available(backend: i32) -> i32;
 
     pub fn caracal_workspace_size(w: i32, h: i32) -> usize;
+    pub fn caracal_camera_init(c: *mut Camera);
     pub fn caracal_config_init(c: *mut Config);
     pub fn caracal_detection_init(d: *mut Detection);
     pub fn caracal_extract_points(
@@ -117,6 +120,26 @@ extern "C" {
         n: *mut i32,
     ) -> i32;
     pub fn caracal_ink(p: i32, id: i32, width: f64, u: f64, v: f64) -> i32;
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        unsafe {
+            let mut c = std::mem::MaybeUninit::uninit();
+            caracal_camera_init(c.as_mut_ptr());
+            c.assume_init()
+        }
+    }
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        unsafe {
+            let mut c = std::mem::MaybeUninit::uninit();
+            caracal_config_init(c.as_mut_ptr());
+            c.assume_init()
+        }
+    }
 }
 
 impl Default for Detection {

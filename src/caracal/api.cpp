@@ -222,7 +222,8 @@ size_t caracal_workspace_size(int w, int h) {
   size_t sc2 = sc2_workspace_size(w, h);
   if (!frame || !sc2)
     return 0;
-  uint64_t rad_need = uint64_t(w) * uint64_t(h) * 3u + 65536u;
+  uint64_t rad_need =
+      uint64_t(w) * uint64_t(h) * 4u + 16u * uint64_t(max(w, h)) + 65536u;
   uint64_t inner = max({uint64_t(frame), uint64_t(sc2) + 32768u, rad_need});
   uint64_t n = uint64_t(w) * uint64_t(h) + inner;
   return n > PTRDIFF_MAX
@@ -253,7 +254,7 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
       !(abs(cfg->offset_x_px) < 1e7 && abs(cfg->offset_y_px) < 1e7))
     return CARACAL_INVALID_ARGUMENT;
   if (cfg->reserved || cfg->profile > CARACAL_SC2 || cfg->backend > 5 ||
-      (f & ~255u) || !valid(c) || !(cfg->side_m > 0 && cfg->side_m <= 1e6) ||
+      (f & ~127u) || !valid(c) || !(cfg->side_m > 0 && cfg->side_m <= 1e6) ||
       popcount(cfg->erasure_mask) > 16 ||
       (cfg->profile >= CARACAL_ARRAY16 && cfg->erasure_mask))
     return CARACAL_INVALID_ARGUMENT;
@@ -267,8 +268,6 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
       return CARACAL_ABI_MISMATCH;
   if (!(f & CARACAL_FLAG_UNDISTORT))
     c.model = 0;
-  if (!(f & CARACAL_FLAG_MULTIPLE))
-    capacity = 1;
   const uint8_t *orig_gray = gray;
   const int orig_stride = stride;
   auto buffer = static_cast<uint8_t *>(ws.data);

@@ -98,7 +98,9 @@ func TestEnumAndStatusParityWithCHeader(t *testing.T) {
 		t.Fatalf("profile enum mismatch: %v", pr)
 	}
 	fl := parseCEnum(t, hdr, "caracal_detect_flags_t")
-	if fl["CARACAL_FLAG_FAST"] != FlagFast || fl["CARACAL_FLAG_UNDISTORT"] != FlagUndistort || fl["CARACAL_FLAG_MOTION_BLUR"] != FlagMotionBlur {
+	if _, hasMulti := fl["CARACAL_FLAG_MULTIPLE"]; hasMulti || len(fl) != 8 ||
+		fl["CARACAL_FLAG_FAST"] != FlagFast || fl["CARACAL_FLAG_UNDISTORT"] != FlagUndistort ||
+		fl["CARACAL_FLAG_MOTION_BLUR"] != FlagMotionBlur || FlagDefault != (FlagPose|FlagRefine|FlagUndistort) {
 		t.Fatalf("flags mismatch: %v", fl)
 	}
 	for s := StatusOK; s <= StatusNoConvergence; s++ {
@@ -169,10 +171,26 @@ func TestFlagsAndRenderBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	cam := Camera{Fx: 500, Fy: 500, Cx: 279.5, Cy: 139.5}
+	// Additive Flags (RawFlags == false) must preserve FlagDefault (Pose | Refine | Undistort)!
 	hits, err := det.DetectWithOptions(blur, w, cam, 0.16, 4, Options{
-		Flags: FlagPose | FlagRefine | FlagMotionBlur,
+		Flags: FlagMotionBlur,
 	})
 	if err != nil || len(hits) != 2 {
 		t.Fatalf("expected 2 motion-blurred hits, got %d (err=%v)", len(hits), err)
 	}
+	if !hits[0].PoseValid || !hits[1].PoseValid || hits[0].Profile != Grid || hits[0].VtcBits <= 0 {
+		t.Fatalf("additive Flags clobbered PoseValid or metadata: %+v", hits[0])
+	}
+	// RawFlags == true with Flags: FlagMotionBlur disables PoseValid cleanly:
+	noPose, err := det.DetectWithOptions(blur, w, cam, 0.16, 4, Options{
+		Flags:    FlagMotionBlur,
+		RawFlags: true,
+		Prior:    &noPosePrior,
+		Backend:  BackendScalar,
+	})
+	if err != nil || len(noPose) != 2 || noPose[0].PoseValid {
+		t.Fatalf("RawFlags/unvalid Prior check failed: err=%v hits=%+v", err, noPose)
+	}
 }
+
+var noPosePrior = Detection{ID: 41, PoseValid: false}

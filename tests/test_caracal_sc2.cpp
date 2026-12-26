@@ -318,7 +318,7 @@ int main() {
                            275, &det, 1, &n_det) == CARACAL_OK &&
             n_det == 1 && det.id == 195 && det.inverted == 1);
 
-    // 4-marker CARACAL_FLAG_MULTIPLE test in 560x560 canvas
+    // 4-marker multi-detection test in 560x560 canvas (capacity = 4, default config)
     std::vector<uint8_t> quad_img(560 * 560, 235);
     for (int q = 0; q < 4; ++q) {
       ro.id = 300 + q;
@@ -333,7 +333,6 @@ int main() {
     caracal_config_init(&cfg);
     cfg.profile = CARACAL_SC2;
     cfg.side_m = 0.30;
-    cfg.detect_flags |= CARACAL_FLAG_MULTIPLE;
     cfg.camera.fx = cfg.camera.fy = 600.0;
     cfg.camera.cx = cfg.camera.cy = 279.5;
     std::vector<uint8_t> ws560(caracal_workspace_size(560, 560));
@@ -346,7 +345,7 @@ int main() {
     for (int q = 0; q < 4; ++q)
       REQUIRE(dets[q].id == 300 + q && dets[q].pose_valid == 1);
 
-    std::printf("[PASS] API, 0-alloc, SVG, mirror/invert, extract_points, and 4-marker MULTIPLE\n");
+    std::printf("[PASS] API, 0-alloc, SVG, mirror/invert, extract_points, and 4-marker multi-detection\n");
   }
 
   // 2. Regime A: 96-trial Centered Blind Descent (50.0 m -> 0.030 m = 3 cm!) on 4.0 m pad

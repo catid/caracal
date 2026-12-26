@@ -55,10 +55,9 @@ typedef enum {
   CARACAL_FLAG_ALLOW_INVERTED = 2,
   CARACAL_FLAG_POSE = 4,
   CARACAL_FLAG_REFINE = 8,
-  CARACAL_FLAG_MULTIPLE = 16,
-  CARACAL_FLAG_UNDISTORT = 32,
-  CARACAL_FLAG_FAST = 64,
-  CARACAL_FLAG_MOTION_BLUR = 128
+  CARACAL_FLAG_UNDISTORT = 16,
+  CARACAL_FLAG_FAST = 32,
+  CARACAL_FLAG_MOTION_BLUR = 64
 } caracal_detect_flags_t;
 /* Integer pixel centers, coefficients in normalized camera coordinates.
    Brown uses k1..3 and p1,p2. KB uses k1..4 in radians. */

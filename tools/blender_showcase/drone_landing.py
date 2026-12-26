@@ -34,7 +34,7 @@ def ensure_m3_texture() -> Path:
     if str(py_bind) not in sys.path:
         sys.path.insert(0, str(py_bind))
     import caracal
-    # 2640 = 66 * 40 aligns every M3 fine cell and pip boundary to exact integer pixels (quiet=0.0).
+    # 2640 px high-resolution lossless SC2 landing pad texture (quiet=0.0).
     raw = bytes(caracal.render(caracal.SC2, 93, pixels=2640, quiet=0.0))
     img = bpy.data.images.new('caracal_sc2_id93_gen', width=2640, height=2640, alpha=False)
     # Write lossless PNG directly via zlib/struct so Blender's bundled Python needs zero external PIL.
@@ -351,7 +351,7 @@ def main(args):
             is_belly = view == 'belly'
             cone.show(not is_belly)
             z_cur = rows[frame]['z_m']
-            # High-altitude belly frames span ~30-90 px across 66x66 M3 fine cells: use 96 stratified
+            # High-altitude belly frames span ~30-90 px across SC2 rings and micro-field: use 96 stratified
             # primary AA rays (<0.4s at 0 bounces) so subpixel optical integration is completely alias-free.
             default_spp = (96 if z_cur > 2.5 else (32 if z_cur > 0.9 else 16)) if is_belly else 16
             samples = args.samples or default_spp

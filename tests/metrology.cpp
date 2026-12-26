@@ -701,7 +701,7 @@ void pointSpans() {
   REQUIRE(!reader.points(cfg, frame, W, hit[0], span(points).first(1)));
   REQUIRE(points[1].obj_x == 2 && points[1].obj_y == 3 &&
           points[1].img_x == -4 && points[1].img_y == -5);
-  REQUIRE(reader.status() == CARACAL_BUFFER_TOO_SMALL);
+  REQUIRE(reader.status() == CARACAL_BUFFER_TOO_SMALL && reader.required_points() == 225);
   REQUIRE(reader.points(cfg, frame, W, hit[0], points) == 225);
   REQUIRE(!reader.points(cfg, span(frame).first(W), W, hit[0], points));
   REQUIRE(reader.status() == CARACAL_INVALID_ARGUMENT);

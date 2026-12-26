@@ -41,7 +41,7 @@ y_d &= y\bigl(1 + k_1 r^2 + k_2 r^4 + k_3 r^6\bigr) + p_1\bigl(r^2 + 2 y^2\bigr)
 \end{aligned}
 ```
 
-mapped to sensor pixels via $`(u, v) = (f_x x_d + c_x,\; f_y y_d + c_y)`$. Within the injective calibrated domain, `caracal_undistort_point` inverts $`(x_d, y_d) \mapsto (x, y)`$ via damped `2×2` Jacobian Newton iteration, returning `CARACAL_NO_CONVERGENCE` if the iterate leaves the valid branch or fails the residual tolerance.
+mapped to sensor pixels via $`(u, v) = (f_x x_d + c_x,\; f_y y_d + c_y)`$. Within the injective calibrated domain, `caracal_undistort_point` inverts $`(x_d, y_d) \mapsto (x, y)`$ via bracketed radial or `2×2` Jacobian Newton iteration and projects to undistorted pinhole pixels $`(f_x x + c_x,\; f_y y + c_y)`$, returning `CARACAL_INVALID_ARGUMENT` if the iterate leaves the injective branch or fails the residual tolerance.
 
 ### Kannala–Brandt Equidistant Fisheye (`CARACAL_KANNALA_BRANDT = 2`, `[k1, k2, k3, k4]`)
 With incidence angle $`\theta = \arctan(r) \in [0, \pi/2)`$:

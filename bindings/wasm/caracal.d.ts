@@ -23,11 +23,11 @@ export const Flag: Readonly<{
   ALLOW_INVERTED: 2;
   POSE: 4;
   REFINE: 8;
-  MULTIPLE: 16;
-  UNDISTORT: 32;
-  FAST: 64;
-  MOTION_BLUR: 128;
+  UNDISTORT: 16;
+  FAST: 32;
+  MOTION_BLUR: 64;
 }>;
+export const DEFAULT_FLAGS: 28;
 export const Logo: Readonly<{NONE: 0; RECT: 1; CIRCLE: 2}>;
 export const HandMode: Readonly<{EYE_IN_HAND: 0; EYE_TO_HAND: 1}>;
 
@@ -67,6 +67,8 @@ export interface Options {
   capacity?: number;
   backend?: number;
   flags?: number;
+  extraFlags?: number;
+  extra_flags?: number;
   stride?: number;
 }
 export interface Score {
@@ -127,5 +129,12 @@ export interface Caracal {
   destroy(): void;
   free(): void;
 }
-export function createCaracal(binary: BufferSource | string | URL): Promise<Caracal>;
-export function loadCaracalWasm(source: BufferSource | string | URL): Promise<Caracal>;
+export type CaracalWasmSource =
+  | BufferSource
+  | Uint8Array
+  | Response
+  | WebAssembly.Module
+  | string
+  | URL;
+export function createCaracal(binary: CaracalWasmSource): Promise<Caracal>;
+export function loadCaracalWasm(source: CaracalWasmSource): Promise<Caracal>;

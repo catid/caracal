@@ -37,9 +37,10 @@ class TestCaracal(unittest.TestCase):
         reader = caracal.Detector(w, h, caracal.GRID)
         reader.config.camera.fx = reader.config.camera.fy = 500
         reader.config.camera.cx, reader.config.camera.cy = 279.5, 139.5
-        reader.config.detect_flags |= caracal.MULTIPLE
         hits = reader.detect(frame)
         self.assertEqual(sorted(d.id for d in hits), [41, 219])
+        one_hit = reader.detect(frame, max_detections=1)
+        self.assertEqual(len(one_hit), 1)
 
     def test_bad_frame(self):
         with self.assertRaises(ValueError):
@@ -138,11 +139,11 @@ class TestCaracal(unittest.TestCase):
             "CARACAL_FLAG_ALLOW_INVERTED": caracal.INVERTED,
             "CARACAL_FLAG_POSE": caracal.POSE,
             "CARACAL_FLAG_REFINE": caracal.REFINE,
-            "CARACAL_FLAG_MULTIPLE": caracal.MULTIPLE,
             "CARACAL_FLAG_UNDISTORT": caracal.UNDISTORT,
             "CARACAL_FLAG_FAST": caracal.FAST,
             "CARACAL_FLAG_MOTION_BLUR": caracal.MOTION_BLUR,
         })
+        self.assertEqual(caracal.DEFAULT_FLAGS, caracal.POSE | caracal.REFINE | caracal.UNDISTORT)
         for st in range(7):
             self.assertNotEqual(caracal.status_string(st), "unknown status")
         for be in range(6):

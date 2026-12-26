@@ -265,7 +265,7 @@ def _point_in_convex_quad(px, py, quad):
 
 def _select_m3_visual_lattice(extracted_pts, side_m, W, H, pitch66_px, vis_c):
     """Build a crisp, uncluttered display sub-grid + active interior lock window purely from
-    genuine libcaracal caracal_extract_points measurements on the 66x66 M3 lattice."""
+    genuine libcaracal caracal_extract_points measurements on the SC2 interior lattice."""
     # Map each real interior point (exclude the 4 outer guard corners at +-5/11) to its integer (gx, gy) in 1..65
     grid_map = {}
     for ox, oy, ix, iy in extracted_pts:
@@ -280,7 +280,7 @@ def _select_m3_visual_lattice(extracted_pts, side_m, W, H, pitch66_px, vis_c):
     if len(grid_map) < 9:
         return [], [], None
 
-    # Keep displayed M3 sub-lattice clean and uncluttered (~110-220 px spacing in belly cam = ~32-65 px in GIF)
+    # Keep displayed SC2 sub-lattice clean and uncluttered (~110-220 px spacing in belly cam = ~32-65 px in GIF)
     if pitch66_px < 48.0:
         step = 6   # 10x10 macro-cell intersections
     else:
@@ -298,11 +298,11 @@ def _select_m3_visual_lattice(extracted_pts, side_m, W, H, pitch66_px, vis_c):
         if (gx, gy + step) in nodes:
             edges.append((p_a, nodes[(gx, gy + step)]))
 
-    # When outer corners clip off-screen (vis_c == 0), locate a real 4-corner measured interior M3 window
+    # When outer corners clip off-screen (vis_c == 0), locate a real 4-corner measured interior SC2 window
     # cleanly visible inside the frame and clear of the top HUD cards.
     win_quad = None
     if vis_c == 0:
-        span_cells = 3 * step  # 18 fine M3 cells (3x3 macro-cells, ~630 px square at 0.18 m)
+        span_cells = 3 * step  # 18 fine SC2 cells (3x3 macro-cells, ~630 px square at 0.18 m)
         margin = 54.0
         hud_left_x, hud_left_y = W * 0.48, H * 0.25
         hud_right_x, hud_right_y = W * 0.48, H * 0.12
@@ -406,7 +406,7 @@ def run_detector_v1(
     det = caracal.Detector(W, H, profile=prof_id)
     det.config.side_m = side_m
     det.config.erasure_mask = int(erasure_mask, 0)
-    det.config.detect_flags = caracal.POSE | caracal.REFINE | (caracal.MULTIPLE if multiple else 0)
+    det.config.detect_flags = caracal.POSE | caracal.REFINE
     det.config.camera.fx = fx
     det.config.camera.fy = fy
     det.config.camera.cx = eff_cx
@@ -433,7 +433,7 @@ def run_detector_v1(
         trans = [float(h.translation[k]) for k in range(3)]
         rms_px = float(h.reproj_err_px)
 
-        # When >= 8 interior lattice points are measured (e.g. M3 66x66 close-range & zero-corner frames),
+        # When >= 8 interior lattice points are measured (e.g. SC2 close-range & zero-corner frames),
         # refine 6-DoF pose across the full measured subpixel lattice via real caracal_estimate_pose!
         if len(pts) >= 8:
             p_multi = geo.estimate_pose(det.config.camera, pts)
@@ -530,7 +530,7 @@ def render_hud_image(
         else:
             qcol = neon_cyan
 
-        # 1. Real measured M3 66x66 interior lattice sub-grid + close-up active lock window
+        # 1. Real measured SC2 interior lattice sub-grid + close-up active lock window
         lat_nodes_1x, lat_edges_1x, win_quad_1x = _select_m3_visual_lattice(
             ext_pts, side_m, W, H, pitch66_1x, vis_c
         )
@@ -570,7 +570,7 @@ def render_hud_image(
                 _draw_corner_brackets(vdraw, ret2, qcol, arm_frac=0.34, w_inner=40, w_casing=68, max_coord=max_coord)
                 _draw_edge_ticks(vdraw, ret2, qcol, tick_len=36 * S, w_inner=30, w_casing=56, max_coord=max_coord)
                 _draw_scan_sweep(vdraw, ret2, qcol, scan_phase, w_core=28, w_casing=54)
-                pill_queue.append((tcx - rad2, tcy - rad2 - 70 * S, f"LOCKED  M3 #{d['id']}", qcol))
+                pill_queue.append((tcx - rad2, tcy - rad2 - 70 * S, f"LOCKED  SC2 #{d['id']}", qcol))
             else:
                 # Mid & close approach: thick 5px-GIF target quad + heavy 6px-GIF corner brackets + edge ticks + scan beam!
                 outer2 = _expand_quad(pts2, pad_px=16 * S)
@@ -592,10 +592,10 @@ def render_hud_image(
 
                 if tag_span_1x < 820.0:
                     tx, ty = outer2[0]
-                    lbl = f"M3 #{d['id']}  66x66 LATTICE" if pts_cnt >= 100 else (f"M3 #{d['id']}  2D-FFT LOCK" if tier >= 3 else f"LOCKED  M3 #{d['id']}")
+                    lbl = f"SC2 #{d['id']}  MICRO-FIELD" if pts_cnt >= 100 else (f"SC2 #{d['id']}  TIER-3 LOCK" if tier >= 3 else f"LOCKED  SC2 #{d['id']}")
                     pill_queue.append((tx, ty - 68 * S, lbl, qcol))
         elif win_quad_1x is not None:
-            # Zero-corner M3 66x66 local lattice touchdown lock: bold gold window reticle + scan beam!
+            # Zero-corner SC2 local micro-field touchdown lock: bold gold window reticle + scan beam!
             win2 = [(p[0] * S, p[1] * S) for p in win_quad_1x]
             _draw_thick_quad(vdraw, win2, neon_gold, w_inner=36, w_casing=64, max_coord=max_coord)
             br2 = _expand_quad(win2, pad_px=34 * S)
@@ -611,11 +611,11 @@ def render_hud_image(
 
             top_cx = 0.5 * (win2[0][0] + win2[1][0])
             top_y = min(win2[0][1], win2[1][1]) - 74 * S
-            lbl = f"M3 LATTICE  ID #{d['id']} (0/4 CORNERS)"
+            lbl = f"SC2 MICRO-FIELD  ID #{d['id']} (0/4 CORNERS)"
             tw_est = vdraw.textbbox((0, 0), lbl, font=f_tag)[2]
             pill_queue.append((top_cx - tw_est * 0.5, top_y, lbl, neon_gold))
 
-        # 3. Crisp high-contrast M3 lattice intersection nodes
+        # 3. Crisp high-contrast SC2 lattice intersection nodes
         if lat_nodes_1x:
             r_blk = 20 if vis_c > 0 else 24
             r_fill = 12 if vis_c > 0 else 15
@@ -845,7 +845,7 @@ def cmd_split(args):
 # Exact 22-color flat/cel master palette matching rendered flat materials + pure vivid HUD accents
 _CEL_PALETTE_22 = [
     (0, 0, 0),         # 0 reserved transparent
-    (6, 10, 16),       # 1 dark halo / M3 black ink
+    (6, 10, 16),       # 1 dark halo / SC2 black ink
     (10, 14, 22),      # 2 split canvas & HUD card bg
     (13, 22, 36),      # 3 badge bg
     (36, 44, 55),      # 4 drone obsidian / dark steel
@@ -856,7 +856,7 @@ _CEL_PALETTE_22 = [
     (135, 162, 192),   # 9 flat architectural sky
     (136, 144, 154),   # 10 single mid-gray AA / alloy
     (160, 198, 236),   # 11 HUD key label light blue
-    (216, 222, 230),   # 12 M3 white print / chalk paint / drone white
+    (216, 222, 230),   # 12 SC2 white print / chalk paint / drone white
     (248, 252, 255),   # 13 pure HUD white text & scan spine
     (0, 245, 255),     # 14 vivid electric cyan
     (0, 172, 192),     # 15 cyan AA

@@ -72,7 +72,7 @@ Initialize `caracal_camera_t`, `caracal_config_t`, `caracal_detection_t` (every 
 
 ## Reading the result
 
-A `CARACAL_OK` return with `count == 0` is a normal miss. To find multiple markers, add `CARACAL_FLAG_MULTIPLE` to `cfg.detect_flags` and pass `1..65536` initialized slots; hits are sorted by ID then top-left corner.
+A `CARACAL_OK` return with `count == 0` is a normal miss. To find multiple markers, pass `2..65536` initialized slots as `max_detections`; hits are sorted by ID then top-left corner.
 
 Corners follow the printed square clockwise from top left, with integer coordinates at pixel centers. Camera axes point right (`+X`), down (`+Y`) and forward (`+Z`), mapping object points by `R * x_obj + t` in meters (reflect object `x` first when `mirrored` is set).
 
@@ -90,13 +90,13 @@ Set `fx`, `fy`, `cx` and `cy` in pixels at the active frame resolution (`caracal
 | `CARACAL_BROWN_CONRADY` | Radial `k1, k2, k3` and tangential `p1, p2` |
 | `CARACAL_KANNALA_BRANDT` | Equidistant fisheye polynomial `k1..k4` in radians |
 
-Use a calibration that remains one-to-one across the working field of view; pure radial inversion tracks the increasing branch outward from the optical axis. `caracal_undistort_point` maps one sensor pixel back to normalized pinhole coordinates and returns `CARACAL_NO_CONVERGENCE` if inversion fails.
+Use a calibration that remains one-to-one across the working field of view; pure radial inversion tracks the increasing branch outward from the optical axis. `caracal_undistort_point` maps one sensor pixel back to undistorted pinhole pixel coordinates `(fx * x + cx, fy * y + cy)` and returns `CARACAL_INVALID_ARGUMENT` if the point lies outside the injective domain or fails to converge.
 
-When `CARACAL_FLAG_UNDISTORT` (`32`, enabled by default) is set with a non-pinhole camera, the detector rectifies a virtual pinhole window at `(fx, fy)`. Wide fisheye peripheries can fall outside the centered window; pan the virtual window in pinhole pixels via `cfg.offset_x_px` (`+` right) and `cfg.offset_y_px` (`+` down), while all returned corners and poses stay in raw sensor coordinates.
+When `CARACAL_FLAG_UNDISTORT` (`16`, enabled by default) is set with a non-pinhole camera, the detector rectifies a virtual pinhole window at `(fx, fy)`. Wide fisheye peripheries can fall outside the centered window; pan the virtual window in pinhole pixels via `cfg.offset_x_px` (`+` right) and `cfg.offset_y_px` (`+` down), while all returned corners and poses stay in raw sensor coordinates.
 
-Default `detect_flags` enable `CARACAL_FLAG_POSE` (`4`), `CARACAL_FLAG_REFINE` (`8`) and `CARACAL_FLAG_UNDISTORT` (`32`). Clear `POSE` for ID/corners only, clear `REFINE` to skip final template fitting, or add `CARACAL_FLAG_FAST` (`64`) to skip secondary recovery passes. Add `CARACAL_FLAG_ALLOW_MIRRORED` (`1`) or `CARACAL_FLAG_ALLOW_INVERTED` (`2`) only when mirrored optics or inverted contrast actually occur.
+Default `detect_flags` enable `CARACAL_FLAG_POSE` (`4`), `CARACAL_FLAG_REFINE` (`8`) and `CARACAL_FLAG_UNDISTORT` (`16`). Clear `POSE` for ID/corners only, clear `REFINE` to skip final template fitting, or add `CARACAL_FLAG_FAST` (`32`) to skip secondary recovery passes. Add `CARACAL_FLAG_ALLOW_MIRRORED` (`1`) or `CARACAL_FLAG_ALLOW_INVERTED` (`2`) only when mirrored optics or inverted contrast actually occur.
 
-Enable `CARACAL_FLAG_MOTION_BLUR` (`128`) for shutter-blurred `FAR`, `GRID` or `ARRAY16` frames. It requires no IMU or extra workspace, adding roughly `15%` overhead on sharp `GRID` frames and extra recovery time on blurred candidates; see the [blur benchmarks](BENCHMARKS.md) and [Chapter 2 algorithm](math/02-cshc16-windows-and-vtc.md).
+Enable `CARACAL_FLAG_MOTION_BLUR` (`64`) for shutter-blurred `FAR`, `GRID` or `ARRAY16` frames. It requires no IMU or extra workspace, adding roughly `15%` overhead on sharp `GRID` frames and extra recovery time on blurred candidates; see the [blur benchmarks](BENCHMARKS.md) and [Chapter 2 algorithm](math/02-cshc16-windows-and-vtc.md).
 
 Leave `cfg.backend = CARACAL_AUTO` for normal SIMD dispatch. `caracal_available_backends()` returns a bitmask of supported kernels. `caracal_active_backend(backend)` reports which kernel a request resolves to, returning `CARACAL_AUTO` if an explicit override is unavailable on the host CPU, whereas `caracal_detect` fails closed with `CARACAL_UNSUPPORTED_BACKEND`.
 
@@ -203,7 +203,7 @@ caracal_status_t fit_camera(int model, int width, int height,
 }
 ```
 
-Inspect `fit->quality_flags` bitmask: `CARACAL_WEAK_COVERAGE` (`1`, `< 12` of the 16 `4 × 4` `fov_coverage_mask` cells populated in `cell_counts`), `CARACAL_WEAK_TILT` (`2`, `tilt_span_deg < 15` or `tilt_std_deg < 5`), and `CARACAL_SINGULAR` (`4`, ill-conditioned Fisher/Schur matrix). Check `sigma_fx`, `sigma_fy`, `sigma_cx`, `sigma_cy` (pixels) and `sigma_dist[5]` (`k1, k2, p1, p2, k3` for Brown–Conrady; `k1..k4` for Kannala–Brandt).
+Inspect `fit->flags` bitmask: `CARACAL_WEAK_COVERAGE` (`1`, `< 12` of the 16 `4 × 4` `fov_coverage_mask` cells populated in `cell_counts`), `CARACAL_WEAK_TILT` (`2`, `tilt_span_deg < 15` or `tilt_std_deg < 5`), and `CARACAL_SINGULAR` (`4`, ill-conditioned Fisher/Schur matrix). Check `sigma_fx`, `sigma_fy`, `sigma_cx`, `sigma_cy` (pixels) and `sigma_dist[5]` (`k1, k2, p1, p2, k3` for Brown–Conrady; `k1..k4` for Kannala–Brandt).
 
 ## Pose, uncertainty and motion
 

@@ -712,7 +712,7 @@ int main(int argc, char **argv) {
       caracal_config_init(&cfg);
       cfg.profile = CARACAL_GRID;
       cfg.side_m = 0.18;
-      cfg.detect_flags = CARACAL_FLAG_MULTIPLE | CARACAL_FLAG_ALLOW_MIRRORED |
+      cfg.detect_flags = CARACAL_FLAG_ALLOW_MIRRORED |
                          CARACAL_FLAG_POSE | CARACAL_FLAG_REFINE |
                          CARACAL_FLAG_MOTION_BLUR;
       cfg.camera.fx = kFx;
@@ -951,7 +951,7 @@ int main(int argc, char **argv) {
       caracal_config_t cfg;
       caracal_config_init(&cfg);
       cfg.profile = CARACAL_ARRAY16;
-      cfg.detect_flags = CARACAL_FLAG_MULTIPLE | CARACAL_FLAG_ALLOW_INVERTED |
+      cfg.detect_flags = CARACAL_FLAG_ALLOW_INVERTED |
                          CARACAL_FLAG_ALLOW_MIRRORED | CARACAL_FLAG_MOTION_BLUR;
       caracal_detection_t dets[4];
       for (auto &d : dets)

@@ -45,10 +45,10 @@ const (
 	FlagAllowInverted = 2
 	FlagPose          = 4
 	FlagRefine        = 8
-	FlagMultiple      = 16
-	FlagUndistort     = 32
-	FlagFast          = 64
-	FlagMotionBlur    = 128
+	FlagUndistort     = 16
+	FlagFast          = 32
+	FlagMotionBlur    = 64
+	FlagDefault       = FlagPose | FlagRefine | FlagUndistort
 )
 
 func StatusString(status int) string {
@@ -82,22 +82,28 @@ type Options struct {
 	Prior                                  *Detection
 	ReadoutTime, SigmaPx, OffsetX, OffsetY float64
 	Angular, Linear                        [3]float64
+	ErasureMask                            uint64
+	Backend                                int
 	Flags                                  uint32
 	RawFlags                               bool
 	Points                                 bool
 }
 type Detection struct {
-	Ambiguity        float64
-	Covariance       [36]float64
-	CovarianceValid  bool
-	Points           []Point
-	ID, Tier, MeshCount int
-	MeshXY           []float64
-	PoseValid        bool
-	Corners          [8]float64
-	Rotation         [9]float64
-	Translation      [3]float64
-	RMSE, Confidence float64
+	Ambiguity                float64
+	Covariance               [36]float64
+	CovarianceValid          bool
+	Points                   []Point
+	ID, Tier, MeshCount      int
+	Profile                  int
+	Mirrored, Inverted       bool
+	MeshXY                   []float64
+	PoseValid                bool
+	Corners                  [8]float64
+	BoardH                   [8]float64
+	Rotation                 [9]float64
+	Translation              [3]float64
+	RMSE, Confidence         float64
+	VtcBits, Margin          float64
 }
 type Detector struct {
 	w, h    int
@@ -123,15 +129,20 @@ func (r *Detector) DetectWithOptions(gray []byte, stride int, camera Camera, sid
 	if len(r.scratch) == 0 || stride < r.w || stride > 2147483647 || int64(stride)*int64(r.h-1)+int64(r.w) > int64(len(gray)) || capacity < 1 || capacity > 65536 {
 		return nil, errors.New("invalid frame or capacity")
 	}
-	if options.Flags > 255 {
+	if options.Flags > 127 {
 		return nil, errors.New("invalid flags")
+	}
+	if options.Backend < BackendAuto || options.Backend > BackendWasmSIMD128 {
+		return nil, errors.New("invalid backend")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var cfg C.caracal_config_t
 	C.caracal_config_init(&cfg)
 	cfg.profile = C.uint32_t(r.profile)
+	cfg.backend = C.uint32_t(options.Backend)
 	cfg.side_m = C.double(side)
+	cfg.erasure_mask = C.uint64_t(options.ErasureMask)
 	cfg.offset_x_px = C.double(options.OffsetX)
 	cfg.offset_y_px = C.double(options.OffsetY)
 	o := &cfg.pose_options
@@ -141,7 +152,7 @@ func (r *Detector) DetectWithOptions(gray []byte, stride int, camera Camera, sid
 		o.ang_vel_rad_s[i] = C.double(options.Angular[i])
 		o.lin_vel_m_s[i] = C.double(options.Linear[i])
 	}
-	if options.Prior != nil {
+	if options.Prior != nil && options.Prior.PoseValid {
 		o.has_prior_pose = 1
 		for i, x := range options.Prior.Rotation {
 			o.prior_rotation[i] = C.double(x)
@@ -155,11 +166,10 @@ func (r *Detector) DetectWithOptions(gray []byte, stride int, camera Camera, sid
 	c.fx, c.fy, c.cx, c.cy = C.double(camera.Fx), C.double(camera.Fy), C.double(camera.Cx), C.double(camera.Cy)
 	c.k1, c.k2, c.k3, c.k4 = C.double(camera.K[0]), C.double(camera.K[1]), C.double(camera.K[2]), C.double(camera.K[3])
 	c.p1, c.p2 = C.double(camera.P[0]), C.double(camera.P[1])
-	if options.RawFlags || options.Flags != 0 {
+	if options.RawFlags {
 		cfg.detect_flags = C.uint32_t(options.Flags)
-	}
-	if capacity > 1 && !options.RawFlags {
-		cfg.detect_flags |= C.CARACAL_FLAG_MULTIPLE
+	} else {
+		cfg.detect_flags |= C.uint32_t(options.Flags)
 	}
 	out := make([]C.caracal_detection_t, capacity)
 	for i := range out {
@@ -201,11 +211,19 @@ func (r *Detector) DetectWithOptions(gray []byte, stride int, camera Camera, sid
 				v.MeshXY[j] = float64(d.mesh_xy[j])
 			}
 		}
+		v.Profile = int(d.profile)
+		v.Mirrored = d.mirrored != 0
+		v.Inverted = d.inverted != 0
 		v.PoseValid = d.pose_valid != 0
 		v.RMSE = float64(d.reproj_err_px)
 		v.Confidence = float64(d.confidence)
+		v.VtcBits = float64(d.vtc_bits)
+		v.Margin = float64(d.margin)
 		for j, f := range d.corners {
 			v.Corners[j] = float64(f)
+		}
+		for j, f := range d.board_h {
+			v.BoardH[j] = float64(f)
 		}
 		for j, f := range d.rotation {
 			v.Rotation[j] = float64(f)

@@ -8,7 +8,8 @@ OK, INVALID_ARGUMENT, ABI_MISMATCH, BUFFER_TOO_SMALL, UNSUPPORTED_BACKEND, DEGEN
 AUTO, SCALAR, AVX2, AVX512BW, NEON, WASM_SIMD128 = range(6)
 FAR, GRID, ARRAY16, SC2 = range(4)
 PINHOLE, BROWN_CONRADY, KANNALA_BRANDT = range(3)
-MIRRORED, INVERTED, POSE, REFINE, MULTIPLE, UNDISTORT, FAST, MOTION_BLUR = (1 << i for i in range(8))
+MIRRORED, INVERTED, POSE, REFINE, UNDISTORT, FAST, MOTION_BLUR = (1 << i for i in range(7))
+DEFAULT_FLAGS = POSE | REFINE | UNDISTORT
 U, D, I, S, P = C.c_uint32, C.c_double, C.c_int, C.c_size_t, C.c_void_p
 def _load_caracal_lib():
     from pathlib import Path
@@ -170,9 +171,9 @@ class Detector:
         if capacity is not None and max_detections is not None and capacity != max_detections:
             raise ValueError("conflicting capacity and max_detections")
         if capacity is None:
-            capacity = max_detections if max_detections is not None else (
-                64 if (self.config.detect_flags & MULTIPLE) else 1
-            )
+            capacity = 64 if max_detections is None else max_detections
+        if isinstance(capacity, bool) or not isinstance(capacity, int):
+            raise TypeError("capacity must be an integer")
         view = memoryview(image).cast("B")
         if not (1 <= capacity <= 65536 and w <= stride < 2**31 and len(view) >= stride*(h-1)+w):
             raise ValueError("invalid capacity, stride or image length")
@@ -244,18 +245,28 @@ _stereo = _fn("calibrate_stereo", I, C.POINTER(Camera), C.POINTER(Camera), P, P,
 _hand = _fn("calibrate_hand_eye", I, I, P, P, I, _Workspace, P)
 
 
-def _view(points):
+def _view_buf(points):
     n = len(points)
     if not 1 <= n <= 65536:
         raise ValueError("invalid point count")
-    # The pointer field keeps its backing array alive throughout the call.
-    return _View((Point*n)(*points), n)
+    buf = (Point*n)(*points)
+    return _View(buf, n), buf
+
+
+def _require_camera(cam):
+    if not isinstance(cam, Camera):
+        raise TypeError("expected Camera instance")
+
+
+def _require_options(options):
+    if options is not None and not isinstance(options, PoseOptions):
+        raise TypeError("expected PoseOptions or None")
 
 
 class Geometry:
     """One reusable geometry workspace per thread, sized in views or markers."""
     def __init__(self, capacity=64):
-        if not 1 <= capacity <= 1024:
+        if isinstance(capacity, bool) or not isinstance(capacity, int) or not 1 <= capacity <= 1024:
             raise ValueError("invalid capacity")
         self._scratch = C.create_string_buffer(_geo_size(capacity))
         self._ws = _Workspace(C.addressof(self._scratch), len(self._scratch))
@@ -269,23 +280,37 @@ class Geometry:
         return n
 
     def estimate_pose(self, camera, points, options=None):
-        result, view = Pose(), _view(points)
+        _require_camera(camera)
+        _require_options(options)
+        view, keepalive = _view_buf(points)
+        result = Pose()
         with self._lock:
-            _check(_pose(camera, self._ws, view, options, C.byref(result)))
+            _check(_pose(C.byref(camera), self._ws, view,
+                         None if options is None else C.byref(options), C.byref(result)))
+        del keepalive
         return result
 
     def localize_rig(self, camera, markers, options=None):
         """Use (id, profile, side_m, marker_to_rig, points) for each observation."""
+        _require_camera(camera)
+        _require_options(options)
         n = self._count(markers)
         data = (_Marker*n)()
+        keepalive = []
         for i, (marker_id, profile, side, transform, points) in enumerate(markers):
+            if not isinstance(transform, Transform):
+                raise TypeError("expected Transform for marker_to_rig")
             max_id = 4095 if profile >= ARRAY16 else 3663
             if not (0 <= profile <= 3 and 0 <= marker_id <= max_id):
                 raise ValueError("invalid marker")
-            data[i] = _Marker(marker_id, profile, side, transform, _view(points))
+            vw, buf = _view_buf(points)
+            keepalive.append(buf)
+            data[i] = _Marker(marker_id, profile, side, transform, vw)
         result = Pose()
         with self._lock:
-            _check(_rig(camera, self._ws, data, n, options, C.byref(result)))
+            _check(_rig(C.byref(camera), self._ws, data, n,
+                        None if options is None else C.byref(options), C.byref(result)))
+        del keepalive
         return result
 
     def calibrate(self, model, width, height, views):
@@ -293,19 +318,37 @@ class Geometry:
         if not (0 <= model <= 2 and 32 <= width <= 65536 and 32 <= height <= 65536):
             raise ValueError("invalid model or dimensions")
         n = self._count(views)
-        data = (_View*n)(*map(_view, views))
+        keepalive = []
+        vlist = []
+        for pts in views:
+            vw, buf = _view_buf(pts)
+            keepalive.append(buf)
+            vlist.append(vw)
+        data = (_View*n)(*vlist)
         result, poses = Calibration(), (ViewResult*n)()
         with self._lock:
             _check(_mono(model, width, height, data, n, self._ws, C.byref(result), poses))
+        del keepalive
         return result, poses
 
     def calibrate_stereo(self, left, right, views_left, views_right):
         """Return the left-to-right transform and board poses in the left camera."""
+        _require_camera(left)
+        _require_camera(right)
         n = self._count(views_left, views_right)
-        a, b = (_View*n)(*map(_view, views_left)), (_View*n)(*map(_view, views_right))
+        keepalive = []
+        alist, blist = [], []
+        for pts_l, pts_r in zip(views_left, views_right):
+            vw_l, buf_l = _view_buf(pts_l)
+            vw_r, buf_r = _view_buf(pts_r)
+            keepalive.extend((buf_l, buf_r))
+            alist.append(vw_l)
+            blist.append(vw_r)
+        a, b = (_View*n)(*alist), (_View*n)(*blist)
         result, poses = Stereo(), (ViewResult*n)()
         with self._lock:
-            _check(_stereo(left, right, a, b, n, self._ws, C.byref(result), poses))
+            _check(_stereo(C.byref(left), C.byref(right), a, b, n, self._ws, C.byref(result), poses))
+        del keepalive
         return result, poses
 
     def calibrate_hand_eye(self, mode, gripper_to_base, board_to_camera):

@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <caracal/caracal.h>
 #include <cmath>
+#include <cassert>
 #include <cstring>
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n) {
   if (n < 2)
@@ -112,7 +113,13 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n) {
     d.id = 0;
     d.profile = cfg.profile;
     mutate(d.board_h);
-    caracal_extract_points(&cfg, ws, pixels, 64, 64, 64, &d, p[0], 9, &count);
+    if (caracal_extract_points(&cfg, ws, pixels, 64, 64, 64, &d, p[0], 9, &count) == CARACAL_OK) {
+      assert(count >= 0 && count <= 9);
+      for (int k = 0; k < count; ++k) {
+        assert(std::isfinite(p[0][k].obj_x) && std::isfinite(p[0][k].obj_y) &&
+               std::isfinite(p[0][k].img_x) && std::isfinite(p[0][k].img_y));
+      }
+    }
   }
   }
   return 0;

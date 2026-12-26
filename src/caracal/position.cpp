@@ -1,5 +1,6 @@
 #include "../caracal_sc2.hpp"
 #include "geometry.hpp"
+#include <bit>
 namespace caracal::geo {
 // Hartley centering and isotropic RMS scaling on both planes, followed
 // by a robust re-fit in the same coordinate system.
@@ -437,7 +438,11 @@ using namespace caracal::geo;
 caracal_status_t caracal_estimate_pose(const Cam *c, Ws ws, View v,
                                        const Opt *op, Pose *out) {
   Opt o = op ? *op : Opt{};
-  if (!c || !out || !ws.data || !camera(*c) || !good(v) || !options(o))
+  if (!c || !out || !ws.data || !good(v) || !options(o))
+    return CARACAL_INVALID_ARGUMENT;
+  if (c->abi_version != 1 || c->struct_size != sizeof(*c))
+    return CARACAL_ABI_MISMATCH;
+  if (!camera(*c))
     return CARACAL_INVALID_ARGUMENT;
   if (ws.bytes < caracal_calibration_workspace_size(1))
     return CARACAL_BUFFER_TOO_SMALL;
@@ -447,7 +452,11 @@ caracal_status_t caracal_localize_rig(const Cam *c, Ws ws, const Marker *m,
                                       int count, const Opt *op, Pose *out) {
   Opt o = op ? *op : Opt{};
   auto bytes = caracal_calibration_workspace_size(count);
-  if (!c || !m || !out || !ws.data || !bytes || !camera(*c) || !options(o))
+  if (!c || !m || !out || !ws.data || !bytes || !options(o))
+    return CARACAL_INVALID_ARGUMENT;
+  if (c->abi_version != 1 || c->struct_size != sizeof(*c))
+    return CARACAL_ABI_MISMATCH;
+  if (!camera(*c))
     return CARACAL_INVALID_ARGUMENT;
   if (ws.bytes < bytes)
     return CARACAL_BUFFER_TOO_SMALL;
@@ -822,12 +831,33 @@ caracal_status_t caracal_extract_points(const caracal_config_t *cfg, Ws ws,
       int64_t(stride) * h > INT32_MAX)
     return CARACAL_INVALID_ARGUMENT;
   if (cfg->abi_version != 1 || cfg->struct_size != sizeof(*cfg) ||
+      cfg->camera.abi_version != 1 ||
+      cfg->camera.struct_size != sizeof(cfg->camera) ||
       d->abi_version != 1 || d->struct_size != sizeof(*d))
     return CARACAL_ABI_MISMATCH;
-  if (cfg->profile > CARACAL_SC2 || unsigned(d->profile) != cfg->profile ||
-      d->id < 0 || !(cfg->side_m > 0 && cfg->side_m <= 1e6) ||
-      !camera(cfg->camera))
+  Opt opt = cfg->pose_options;
+  opt.image_height = h;
+  const uint32_t max_id = cfg->profile >= CARACAL_ARRAY16 ? 4096u : 3664u;
+  if (cfg->reserved || cfg->profile > CARACAL_SC2 || cfg->backend > 5 ||
+      (cfg->detect_flags & ~127u) ||
+      std::popcount(cfg->erasure_mask) > 16 ||
+      (cfg->profile >= CARACAL_ARRAY16 && cfg->erasure_mask) ||
+      !std::isfinite(cfg->offset_x_px) || !std::isfinite(cfg->offset_y_px) ||
+      !(std::abs(cfg->offset_x_px) < 1e7 && std::abs(cfg->offset_y_px) < 1e7) ||
+      !options(opt) || unsigned(d->profile) != cfg->profile ||
+      unsigned(d->id) >= max_id || unsigned(d->mirrored) > 1u ||
+      unsigned(d->inverted) > 1u || d->mesh_count < 0 ||
+      d->mesh_count > 225 ||
+      !(d->pose_valid == 0 ||
+        (d->pose_valid == 1 && load(d->rotation, d->translation).valid())) ||
+      !(cfg->side_m > 0 && cfg->side_m <= 1e6) || !camera(cfg->camera))
     return CARACAL_INVALID_ARGUMENT;
+  for (double v : d->corners)
+    if (!std::isfinite(v))
+      return CARACAL_INVALID_ARGUMENT;
+  for (double v : d->board_h)
+    if (!std::isfinite(v))
+      return CARACAL_INVALID_ARGUMENT;
   if (ws.bytes < caracal_calibration_workspace_size(1))
     return CARACAL_BUFFER_TOO_SMALL;
   auto pts = new (aligned(ws)) Point[CARACAL_MAX_POINTS];

@@ -6,6 +6,7 @@
 #endif
 #include "caracal/fwht.hpp"
 #include "caracal/internal.hpp"
+#include "caracal/caracal.hpp"
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -26,10 +27,23 @@ CARACAL_NOINLINE void *operator new(size_t n) {
   std::abort();
 }
 void *operator new[](size_t n) { return ::operator new(n); }
+CARACAL_NOINLINE void *operator new(size_t n, const std::nothrow_t &) noexcept {
+  countCall();
+  return std::malloc(n ? n : 1);
+}
+void *operator new[](size_t n, const std::nothrow_t &tag) noexcept {
+  return ::operator new(n, tag);
+}
 CARACAL_NOINLINE void operator delete(void *p) noexcept { std::free(p); }
 CARACAL_NOINLINE void operator delete(void *p, size_t) noexcept { std::free(p); }
+CARACAL_NOINLINE void operator delete(void *p, const std::nothrow_t &) noexcept {
+  std::free(p);
+}
 void operator delete[](void *p) noexcept { std::free(p); }
 void operator delete[](void *p, size_t) noexcept { std::free(p); }
+void operator delete[](void *p, const std::nothrow_t &) noexcept {
+  std::free(p);
+}
 #ifdef CARACAL_WRAP
 extern "C" {
 void *__real_malloc(size_t);
@@ -1089,7 +1103,7 @@ static void auditClassRegressionChecks() {
 
 static void round2RegressionChecks() {
   // 1. RC2-1: Single 70-degree perspective-tilted CARACAL_FAR & CARACAL_GRID
-  //    marker with CARACAL_FLAG_MULTIPLE (capacity = 4) must emit EXACTLY 1
+  //    marker with capacity = 4 must emit EXACTLY 1
   //    detection (never duplicating due to projective centroid vs corner-mean shift).
   for (caracal_profile_t prof : {CARACAL_FAR, CARACAL_GRID}) {
     constexpr int W = 640, H = 480;
@@ -1128,7 +1142,7 @@ static void round2RegressionChecks() {
     cfg.profile = prof;
     cfg.side_m = side_m;
     cfg.camera.fx = fx; cfg.camera.fy = fy; cfg.camera.cx = cx; cfg.camera.cy = cy;
-    cfg.detect_flags = CARACAL_FLAG_POSE | CARACAL_FLAG_REFINE | CARACAL_FLAG_MULTIPLE;
+    cfg.detect_flags = CARACAL_FLAG_POSE | CARACAL_FLAG_REFINE;
     caracal_detection_t dets[4];
     for (auto &d : dets) caracal_detection_init(&d);
     int n = 0;
@@ -1136,7 +1150,7 @@ static void round2RegressionChecks() {
                          W, H, W, dets, 4, &n) == CARACAL_OK,
           "RC2-1 tilted multitag caracal_detect OK");
     check(n == 1 && dets[0].id == 195 && dets[0].pose_valid == 1,
-          "RC2-1 70-deg tilted marker with MULTIPLE emits exactly 1 deduplicated hit");
+          "RC2-1 70-deg tilted marker with capacity=4 emits exactly 1 deduplicated hit");
   }
 
   // 2. RC2-7: Border-touching clutter / cropped ARRAY16 frame never fabricates
@@ -1197,7 +1211,7 @@ static void round2RegressionChecks() {
     cfg.camera.fx = cfg.camera.fy = 500.0;
     cfg.camera.cx = (W - 1) * 0.5;
     cfg.camera.cy = (H - 1) * 0.5;
-    cfg.detect_flags = CARACAL_FLAG_MULTIPLE | CARACAL_FLAG_ALLOW_MIRRORED |
+    cfg.detect_flags = CARACAL_FLAG_ALLOW_MIRRORED |
                        CARACAL_FLAG_ALLOW_INVERTED | CARACAL_FLAG_POSE;
 
     // Public caracal_detect with capacity = 2 on a 3-tag (2 normal + 1 mirrored) scene
@@ -1540,6 +1554,109 @@ int main() {
             "payload-only inverted CARACAL_FAR extracts 4 guard points");
       watching = false;
       check(allocations == 0, "zero allocations");
+    }
+
+    // Round-6 adversarial input, forged extract_points, SVG NULL/nonzero, ABI mismatch, and C++20 capacity checks
+    {
+      for (uint32_t prof = CARACAL_FAR; prof <= CARACAL_SC2; ++prof) {
+        caracal_render_options_t ro;
+        caracal_render_options_init(&ro);
+        ro.profile = prof;
+        ro.id = 42;
+        ro.pixels = 192;
+        size_t req = 12345;
+        check(caracal_render_svg(&ro, nullptr, 64, &req) == CARACAL_INVALID_ARGUMENT && req == 0,
+              "R6 caracal_render_svg rejects buf==NULL && bytes!=0 and zeroes required");
+        check(caracal_render_svg(&ro, nullptr, 0, &req) == CARACAL_OK && req > 32,
+              "R6 caracal_render_svg size query OK");
+
+        std::vector<uint8_t> canvas(192 * 199, 235);
+        check(caracal_render_gray(&ro, canvas.data(), 199, canvas.size()) == CARACAL_OK,
+              "R6 render odd-stride canvas");
+        caracal_config_t cfg;
+        caracal_config_init(&cfg);
+        cfg.profile = prof;
+        cfg.camera.fx = cfg.camera.fy = 350.0;
+        cfg.camera.cx = cfg.camera.cy = 95.5;
+
+        size_t ws_n = caracal_workspace_size(192, 192);
+        std::vector<uint8_t> ws_buf(ws_n + 64, 0x5A);
+        caracal_workspace_t ws{ws_buf.data() + 13, ws_n}; // deliberately misaligned!
+        caracal_detection_t det;
+        caracal_detection_init(&det);
+        int nd = 0;
+        check(caracal_detect(&cfg, ws, canvas.data(), 192, 192, 199, &det, 1, &nd) == CARACAL_OK &&
+                  nd == 1 && det.id == 42,
+              "R6 misaligned workspace + odd-stride detect OK");
+
+        caracal_point_t pts[CARACAL_MAX_POINTS];
+        int pcnt = -1;
+        caracal_detection_t forged = det;
+        forged.id = (prof >= CARACAL_ARRAY16) ? 4096 : 3664;
+        check(caracal_extract_points(&cfg, ws, canvas.data(), 192, 192, 199, &forged, pts, 64, &pcnt) ==
+                  CARACAL_INVALID_ARGUMENT && pcnt == 0,
+              "R6 extract_points rejects out-of-range marker ID");
+
+        forged = det;
+        forged.board_h[0] = std::numeric_limits<double>::quiet_NaN();
+        check(caracal_extract_points(&cfg, ws, canvas.data(), 192, 192, 199, &forged, pts, 64, &pcnt) ==
+                  CARACAL_INVALID_ARGUMENT,
+              "R6 extract_points rejects NaN board_h");
+
+        forged = det;
+        forged.pose_valid = 1;
+        forged.rotation[0] = 1e250;
+        check(caracal_extract_points(&cfg, ws, canvas.data(), 192, 192, 199, &forged, pts, 64, &pcnt) ==
+                  CARACAL_INVALID_ARGUMENT,
+              "R6 extract_points rejects non-SO(3) forged pose");
+
+        caracal_config_t bad_cfg = cfg;
+        bad_cfg.pose_options.readout_time_s = std::numeric_limits<double>::quiet_NaN();
+        check(caracal_extract_points(&bad_cfg, ws, canvas.data(), 192, 192, 199, &det, pts, 64, &pcnt) ==
+                  CARACAL_INVALID_ARGUMENT,
+              "R6 extract_points rejects NaN pose_options");
+
+        bad_cfg = cfg;
+        bad_cfg.camera.struct_size = 0;
+        check(caracal_extract_points(&bad_cfg, ws, canvas.data(), 192, 192, 199, &det, pts, 64, &pcnt) ==
+                  CARACAL_ABI_MISMATCH,
+              "R6 extract_points returns CARACAL_ABI_MISMATCH on bad camera struct_size");
+
+        // C++20 caracal::detector::points() returns 0 written elements & exposes required_points() on CARACAL_BUFFER_TOO_SMALL
+        caracal::detector cpp_det(192, 192);
+        caracal_point_t one_pt[1];
+        int written_pts = cpp_det.points(cfg, std::span<const uint8_t>(canvas), 199, det, one_pt);
+        check(written_pts == 0 && cpp_det.status() == CARACAL_BUFFER_TOO_SMALL && cpp_det.required_points() >= 4,
+              "R6 C++20 detector::required_points preserves required count on CARACAL_BUFFER_TOO_SMALL");
+
+        caracal::detector bad_det(15, 15);
+        check(bad_det.status() == CARACAL_INVALID_ARGUMENT &&
+                  bad_det.detect(cfg, std::span<const uint8_t>(canvas), 199, std::span(&det, 1)) == 0 &&
+                  bad_det.status() == CARACAL_INVALID_ARGUMENT,
+              "R6 C++20 invalid detector fails closed");
+      }
+
+      // Consistent CARACAL_ABI_MISMATCH across estimate_pose, localize_rig, and calibrate_stereo
+      caracal_camera_t bad_cam;
+      caracal_camera_init(&bad_cam);
+      bad_cam.abi_version = 99;
+      std::vector<uint8_t> gws(caracal_calibration_workspace_size(4));
+      caracal_point_t quad4[4] = {{-0.1, -0.1, 100, 100}, {0.1, -0.1, 200, 100},
+                                  {0.1, 0.1, 200, 200}, {-0.1, 0.1, 100, 200}};
+      caracal_view_t vw{quad4, 4};
+      caracal_pose_t pout{};
+      check(caracal_estimate_pose(&bad_cam, {gws.data(), gws.size()}, vw, nullptr, &pout) ==
+                CARACAL_ABI_MISMATCH,
+            "R6 estimate_pose returns CARACAL_ABI_MISMATCH on bad camera abi_version");
+      caracal_rig_marker_t rm{0, CARACAL_FAR, 0.2, {{1,0,0,0,1,0,0,0,1},{0,0,0}}, vw};
+      check(caracal_localize_rig(&bad_cam, {gws.data(), gws.size()}, &rm, 1, nullptr, &pout) ==
+                CARACAL_ABI_MISMATCH,
+            "R6 localize_rig returns CARACAL_ABI_MISMATCH on bad camera abi_version");
+      caracal_view_t vws[3] = {vw, vw, vw};
+      caracal_stereo_t sout{};
+      check(caracal_calibrate_stereo(&bad_cam, &bad_cam, vws, vws, 3, {gws.data(), gws.size()}, &sout, nullptr) ==
+                CARACAL_ABI_MISMATCH,
+            "R6 calibrate_stereo returns CARACAL_ABI_MISMATCH on bad camera abi_version");
     }
   }
 }
