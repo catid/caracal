@@ -1,0 +1,294 @@
+# Where does SIMD help Caracal?
+
+A camera row contains 16 consecutive pixels of value 235. The contour search wants the first pixel below 64. Can it skip all 16 in one step?
+
+**Yes.** A single comparison on a 128-bit register can rule out all 16 bytes. If the next group starts with `235 235 12 12 …`, the first dark pixel is two places into that group.
+
+This is **single instruction, multiple data** (SIMD). Caracal also uses vectors to score thousands of patterns.
+
+**`cfg.backend` selects the scorer.** The target and build flags determine which image loops use vectors.
+
+[Scalar walkthrough](codec_details.md) · [Math overview](math.md) · [Measurements](docs/BENCHMARKS.md) · [C API](include/caracal/caracal.h)
+
+## 1. Which parts of a frame use vectors?
+
+These are the explicit vector paths in [detect.cpp](src/caracal/detect.cpp), [mesh.cpp](src/caracal/mesh.cpp) and the [WebAssembly kernels](src/caracal/fwht_wasm_simd128.cpp). The compiler can also vectorize ordinary C++ loops.
+
+| Work | x86-64 | AArch64 | WebAssembly SIMD128 |
+| --- | --- | --- | --- |
+| Tile extrema, clipping counts and row thresholds | SSE2 | NEON | 16-byte comparisons and reductions |
+| Collect candidate edges | SSE2 rejects empty patches | NEON rejects empty patches | 16-pixel edge mask |
+| Accumulate a tile's gradient products | Common C++ loop | Widening multiply-adds | Pairwise dot products |
+| Find saddle candidates | SSE2 | NEON | Eight positions per mask |
+| Project and interpolate a cell's 16 samples | Common C++ loop | Common C++ loop | Two positions per `f64x2` vector |
+| Walsh transforms and masked codeword scores | Scalar, AVX2 or AVX-512BW | Scalar or NEON | Scalar or SIMD128 |
+
+The frame and lattice searches use different subsets of this work. FAR and GRID can start from a quadrilateral.
+
+GRID and ARRAY16 can start from interior crossings. [SC2](src/caracal_sc2.cpp) has its own ring, bullseye and square searches and doesn't call the Walsh scorer.
+
+### How do pixels turn into a quadrilateral?
+
+On the first segmentation pass, four loads of 16 bytes cover **four adjacent 4 × 4 tiles**. Minima and maxima down the columns, then across groups of four columns, give a contrast range for each tile. Seven or more samples at or above 246 mark a tile as saturated for this pass.
+
+This lets the search keep connected pieces of a frame across glare. The contour search can also run through bright pixels in a special bridging pass. Unsaturated run endpoints supply the outline.
+
+For a candidate patch, SSE2 and NEON can reject all 16 pixels when none is dark enough. The WebAssembly helper `wasm_edges_4x4_mask` also compares each dark pixel with neighbors two pixels left, right, above and below. Each set bit identifies one candidate edge point.
+
+**The hull and quadrilateral fit still use point geometry.** The code sorts the surviving points, builds a convex hull and looks for a large quadrilateral. The subsequent line searches sample across each edge to refine it.
+
+<details>
+<summary>How does each machine skip the 16 bright pixels?</summary>
+
+In the ordinary run search, SSE2 tests `min(pixel, threshold) == threshold` in unsigned bytes. A 16-bit mask of `0xffff` means every pixel is bright enough.
+
+NEON checks the minimum byte of the vector. Both can step through a mixed group one pixel at a time.
+
+WebAssembly makes a bit mask of the dark pixels. With a nonzero mask, counting trailing zeros gives the first dark position.
+
+The reverse test finds the end of the run. Short tails use individual reads. Flipped, inverted and bridging views have separate conditions for using these loops.
+
+</details>
+
+### How does the reader tell a corner from a line?
+
+A straight edge has strong gradients in one direction. A corner has gradients in two. For horizontal and vertical central differences `u` and `v` in a 4 × 4 tile, `peaks` accumulates three sums.
+
+```text
+a = sum(u²)      b = sum(v²)      c = sum(u·v)
+energy = (a·b − c²) / (a + b + 1)
+```
+
+When all gradients are parallel, the numerator vanishes. NEON widens the products to 32 bits.
+
+WebAssembly takes dot products of pairs of signed 16-bit differences. The common code takes the integer part of the energy and uses nearby responses to estimate a location.
+
+The lattice search tests a different pattern. Its fine filter compares opposite diagonals and compares horizontal with vertical neighbors. A sum of absolute differences above 153 sends a location on for closer inspection.
+
+The coarse filter compares opposing pairs farther apart. A passing location is only a proposal.
+
+<details>
+<summary>Why can the SSE2 filter skip 30 positions on a flat patch?</summary>
+
+Look at a 32 × 3 strip. If every pixel has the same upper five bits, the largest intensity difference is 31. Each of the two tests compares two sums of two pixels, so each difference is at most 62.
+
+Even together they contribute at most 124, short of the 154 needed to pass. The strip covers the neighborhoods of 30 possible centers. The filter can advance by 30 and leave the last column available for the next test.
+
+</details>
+
+### What does bilinear sampling cost?
+
+Consider one projected point a quarter of a pixel to the right and halfway down this patch.
+
+```text
+ 20   60      top     20 + 0.25 × (60 − 20)  = 30
+100  140      bottom 100 + 0.25 × (140 − 100) = 110
+              result  30 + 0.50 × (110 − 30)  = 70
+```
+
+For an ordinary unflipped, uninverted view, `wasm_read_cell_16` projects pairs of subcell centers through the homography and checks that all four neighbors of each point are available. The addresses can be unrelated. It fetches their bytes separately, then interpolates both positions together.
+
+This optimization applies to `readCell`. Full-frame lens rectification in [api.cpp](src/caracal/api.cpp) uses the common [image sampler](src/caracal/internal.hpp).
+
+## 2. How do 64 measurements score thousands of markers?
+
+Use the [four measurements from the worked example](codec_details.md). A Walsh butterfly replaces `a, b` with `a + b, a − b`. Two stages give four correlations.
+
+```text
+Input              −6    −7    −1     4
+Pair neighbors    −13     1     3    −5
+Pair two apart    −10    −4   −16     6
+```
+
+The −16 is the score for `+ + − −`. Reverse that template's polarity and the score becomes +16.
+
+This four-point transform illustrates the arithmetic. The actual coarse scorer places the measurements at [12-bit column indices](docs/math/01-d4-codebook-and-fwht.md) and performs eight 4,096-point transforms.
+
+| Scorer | Signed 16-bit lanes | IDs per masked byte lookup group | Source |
+| --- | ---: | ---: | --- |
+| Scalar | 1 | 1 | [Reference loops](src/caracal/fwht_scalar.cpp) |
+| AVX2 | 16 | 32 | [AVX2](src/caracal/fwht_avx2.cpp) |
+| AVX-512BW | 32 | 64 | [AVX-512BW](src/caracal/fwht_avx512.cpp) |
+| NEON | 8 | 16 | [NEON](src/caracal/fwht_neon.cpp) |
+| WebAssembly SIMD128 | 8 | 16 | [SIMD128](src/caracal/fwht_wasm_simd128.cpp) |
+
+### Why are there three ways to call the transform?
+
+- **Coarse FAR or GRID.** `caracal_score` takes 64 signed bytes. Each of eight groups of templates, called cosets, has its own input sign changes. The largest valid magnitudes across all groups determine the two scores.
+- **ARRAY16 window.** `transform` takes a seeded array. One transform scores 4,096 IDs for a placement and keeps the two largest *signed* values. The vector reductions temporarily hide the winning entry to find the runner-up, then restore it.
+- **GRID window.** `transformRaw` leaves all 4,096 values in place. For each of eight cosets the window code can skip a losing group, then check the lookup table for canonical entries. The placement has already fixed the orientation.
+
+<details>
+<summary>Why group the first six Walsh stages together?</summary>
+
+The coarse input has only 64 contributions spread over 4,096 entries. For each signed sample, the high six bits of its column select one 64-entry block. The low six bits determine the pattern of plus and minus signs within that block.
+
+The x86-64 AVX2 kernel builds each block as four 16-lane rows. AVX-512BW uses two 32-lane vectors and masks for sign changes.
+
+NEON and SIMD128 use eight 8-lane rows. These kernels store the 64 adjusted inputs in `t[4032..4095]` and write that last block after reading its inputs.
+
+Three radix-4 passes at strides of 64, 256 and 1,024 elements finish the transform. Each pass combines two butterfly stages. The last also finds the largest magnitude in the coset.
+
+Compare the [shared x86 kernels](src/caracal/fwht_simd.hpp) with the [scalar implementation](src/caracal/fwht_scalar.cpp). The scalar loop clears the array, scatters the samples and runs six radix-4 passes. Both schedules implement the same twelve stages.
+
+</details>
+
+### Can skipping a group change a tie?
+
+Suppose the best two scores so far are 100 and 90. A coset with a maximum of 90 can be skipped. A maximum of 100 can change the winner or raise the runner-up to 100.
+
+Even when both scores already equal 100, a tie can supply a smaller ID.
+
+The skip condition is `maximum <= next && maximum < best`. Surviving lanes go through [the same tie rules](src/caracal/fwht.hpp).
+
+The smallest ID wins, then the smallest state. A different orientation of the same ID can supply `next`.
+
+## 3. How can a byte shuffle return an exact 16-bit score?
+
+Suppose a cutout covers the top left of the printed payload. After a quarter-turn, a different part of the image must be ignored. For a non-symmetric `erasure_mask` the coarse reader maps the observations back to each of eight orientations and zeros the same canonical cells in each copy.
+
+Four cells have only 16 possible sign patterns. For each group of four, tabulate the 16 signed sums.
+
+A four-bit piece of the candidate codeword selects the right sum. Consecutive bytes of the transposed dictionary hold that selector for consecutive IDs.
+
+One sum can range from −512 to +512. **Look it up twice**, once for its unsigned low byte and once for its signed high byte.
+
+| Group sum | High | Low | Reconstructed |
+| ---: | ---: | ---: | --- |
+| −300 | −2 | 212 | −2 × 256 + 212 |
+| +450 | 1 | 194 | 1 × 256 + 194 |
+| Total | −1 | 406 | −256 + 406 = **150** |
+
+The low total already exceeds 255. The kernels widen those bytes, accumulating even and odd IDs separately.
+
+For all 16 groups the low total is at most 4,080 and the high total stays between −32 and 32. The final correlation fits in a signed 16-bit word.
+
+AVX2 and AVX-512BW repeat a 16-byte table in each 128-bit part of the register for `vpshufb`. NEON uses `vqtbl1q_u8` and WebAssembly uses `i8x16.swizzle`. The scalar loop indexes 16-bit sums directly.
+
+<details>
+<summary>How much temporary storage does that take?</summary>
+
+[The unpacker](src/caracal/code.cpp) expands the 3,664 canonical words into 16 rows padded to 3,712 bytes each. The frame workspace reserves 59,392 bytes for these rows plus 640 bytes of scratch, **60,032 bytes** in all.
+
+Padding permits full loads at the end. Only real IDs enter the ranking.
+
+The reader populates the rows when a nonzero mask changes under rotation or reflection. A centered square hole is symmetric, so the ordinary scorer can simply read zeros there. The caller always sizes the complete workspace with `caracal_workspace_size`.
+
+</details>
+
+## 4. Which backend will my program use?
+
+`caracal_active_backend(CARACAL_AUTO)` returns a concrete enum. Pass it to `caracal_backend_name` to log the choice. The preference order is AVX-512BW, AVX2, NEON, WebAssembly SIMD128, then scalar.
+
+| Question | API behavior |
+| --- | --- |
+| Can I request `b`? | `caracal_available(b)` accepts AUTO and supported kernels. |
+| Which kernels are present? | `caracal_available_backends()` has bit `1u << b` for each available concrete backend. AUTO has no bit. |
+| What if a named kernel is unavailable? | `caracal_active_backend(b)` returns `CARACAL_AUTO` as a sentinel. An explicit request in `caracal_detect` returns `CARACAL_UNSUPPORTED_BACKEND` and `caracal_score` returns −1. |
+| Will `CARACAL_SCALAR` turn off every vector instruction? | It selects the scalar scoring loop. Baseline image loops and compiler optimizations still apply. |
+
+### How does the binary stay portable?
+
+[The CMake build](CMakeLists.txt) probes the compiler target. In the usual GCC or Clang x86-64 build, common files use the SSE2 baseline with AVX disabled.
+
+Only the AVX source files get the higher instruction sets. The 32-bit x86 build omits the AVX-512 file.
+
+[The dispatcher](src/caracal/code.cpp) caches x86 capabilities. AVX-512BW selection requires **AVX2, AVX-512F, BW and VL**.
+
+The glibc build uses compiler CPU checks. The other x86 path checks CPUID and the register state enabled by the OS via XGETBV.
+
+AArch64 uses ARMv8-A NEON. The common native core disables exceptions, RTTI and link-time optimization. Keeping specialized functions in separate object files lets the [binary audit](tests/audit_caracal.py) check which instructions reached the baseline.
+
+**WebAssembly needs a module choice before instantiation.** `scripts/build_wasm.sh` builds `caracal_simd128.wasm` and `caracal_scalar.wasm`. `caracal.wasm` is a copy of the SIMD128 module.
+
+Use the scalar file on an engine without SIMD128. The [JS loader](bindings/wasm/caracal.mjs) instantiates the file you supply.
+
+The SIMD build keeps vector instructions in one source file and disables relaxed SIMD. Both modules export the 27 C functions, memory and `__heap_base` and require zero host imports.
+
+## 5. What speedup can I measure?
+
+On one AMD Ryzen Threadripper PRO 9985WX logical CPU, the full 64-sample `caracal_score` call below returned ID 195, best 256 and next 74 every time. Times include checking the return values. Input preparation is outside the timed loop.
+
+| Scorer | Median µs per call | Range of nine batch means (µs) |
+| --- | ---: | ---: |
+| Scalar | 45.861 | 45.838–46.046 |
+| AVX2 | 6.446 | 6.430–6.463 |
+| AVX-512BW | 4.009 | 4.005–4.011 |
+
+A repeat on the same CPU gave medians of 44.718 µs for scalar, 6.366 µs for AVX2 and 3.971 µs for AVX-512BW. Both runs checked all 9,000 timed calls per backend.
+
+The first run gives about **7.1×** the scalar throughput with AVX2 and **11.4×** with AVX-512BW on one repeated input with warm data. A frame can have no candidates or many candidates, and spends time on search, sampling and pose. Use the [whole-frame benchmark](docs/BENCHMARKS.md) to budget for a camera.
+
+<details>
+<summary>Reproduce the scorer measurement on Linux</summary>
+
+Save this as `score.c`. Each batch makes 1,000 calls after one untimed call per backend.
+
+The program prints microseconds per call for each batch. Sort each row and take its fifth value.
+
+```c
+#define _POSIX_C_SOURCE 200809L
+#include <caracal/caracal.h>
+#include <stdio.h>
+#include <time.h>
+
+static double seconds(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return now.tv_sec + 1e-9 * now.tv_nsec;
+}
+
+int main(void) {
+    int8_t y[64] = {-6, -7, -1, 4};
+    for (int i = 4; i < 64; ++i) {
+        double u = (i % 8 - 3.5) / 12, v = (i / 8 - 3.5) / 12;
+        y[i] = caracal_ink(CARACAL_FAR, 195, 0, u, v) ? 4 : -4;
+    }
+    for (int b = CARACAL_SCALAR; b <= CARACAL_WASM_SIMD128; ++b) {
+        if (!caracal_available(b)) continue;
+        caracal_score_t s;
+        if (caracal_score(y, b, &s)) return 1;
+        printf("%s", caracal_backend_name(b));
+        for (int j = 0; j < 9; ++j) {
+            double start = seconds();
+            for (int k = 0; k < 1000; ++k) {
+                if (caracal_score(y, b, &s) || s.id != 195 ||
+                    s.best != 256 || s.next != 74 ||
+                    s.rot || s.mirrored || s.inverted) return 1;
+            }
+            printf(" %.3f", (seconds() - start) * 1000);
+        }
+        puts("");
+    }
+    return 0;
+}
+```
+
+The run used GCC 13.3, the [Release shared build](README.md) and logical CPU 16. Choose a CPU allowed on your machine.
+
+```sh
+cc -std=c99 -O3 -Iinclude score.c -Lbuild -Wl,-rpath,build -lcaracal -o score
+taskset -c 16 ./score
+```
+
+</details>
+
+### How do I check the compiled kernels?
+
+From the repository root with a Linux shared build, run the [scorer comparisons](tests/caracal_tests.cpp) and the binary audit. The tests compare against direct sums, including ties and −128 inputs. The audit inspects the object files, stack reports and library exports.
+
+```sh
+ctest --test-dir build -R caracal_tests --output-on-failure
+python3 -B -O tests/audit_caracal.py build/libcaracal.so
+```
+
+The audit checks for wide adds and subtracts in the specialized objects, forbidden instructions in baseline objects, weak symbols in AVX objects, vector spills in selected kernels, heap imports, nonzero object BSS and stack frames over 12,288 bytes. The frame limit applies per function.
+
+For WebAssembly, provide Clang, `wasm-ld`, LLVM inspection tools and WASI C and C++ headers. Set `WASI_SYSROOT` if the headers are outside the [script's search paths](scripts/build_wasm.sh).
+
+```sh
+scripts/build_wasm.sh
+node bindings/wasm/test_node.mjs
+```
+
+[How the scores become a detection](codec_details.md) · [Integer bounds](docs/math/02-cshc16-windows-and-vtc.md) · [Proof scope](proofs/caracal_bounds/README.md)

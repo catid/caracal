@@ -1,82 +1,119 @@
-# Multi-Scale Landing Pad Evaluation (`CARACAL_SC2`)
+# What can SC2 see during a descent?
 
-> **Navigation:** [Overview](../README.md) · [Practical Usage](USAGE.md) · [Benchmarks](BENCHMARKS.md) · [Math Overview](../math.md) · [Ch. 6 — Scale-Continuous SC2](math/06-scale-continuous-sc2.md)
+A 4 m square viewed head-on at 50 m with an 800 px focal length spans about **64 px**. At 3 cm the same 640 × 480 camera sees a patch only **24 × 18 mm** across. The outer frame has long since left the image.
 
----
+The [SC2 test](../tests/test_caracal_sc2.cpp) asks whether the reader can identify the same kind of print at both scales. The results below come from **synthetic images**.
 
-## 1. Overview & Unified 3-Band Binary Geometry
+They measure the detector with known camera parameters. They don't establish a flight envelope or a touchdown accuracy.
 
-Autonomous vertical landing requires a single passive target that locks reliably at entry altitude (when the entire pad subtends `27–48 px`), transitions smoothly without dead zones as outer features clip past the sensor border, and maintains sub-millimeter 6-DoF pose down to `3–5 cm` touchdown under `100–220 mm` lateral wind drift, tilt, cast shadows, and partial occlusion.
+[How the pad works](../codec_details.md#4-how-does-one-pad-work-at-different-scales) · [Print a pad](../targets/README.md) · [Camera setup](USAGE.md) · [Other measurements](BENCHMARKS.md)
 
-`CARACAL_SC2` (`4,096` IDs `0..4095`) partitions the normalized unit square $`[-0.5, +0.5]^2`$ into three **radially disjoint, `100%`-binary** concentric zones separated by continuous white moats (compatible with standard laser printing, vinyl cutting, CNC stencils, and UV-cured aluminum-composite sign board):
+## Which views worked?
 
-1. **Outer Square Border & `[24, 12, 8]` Golay Spandrel ($`r \ge 0.3083`$):** Solid black outer square frame ($`0.442 \lt \max(\lvert u vert, \lvert v vert) \le 0.496`$) enclosing `32` spandrel binary tiles (`8` $`D_4`$-asymmetric sync bits `0x35` + `24` whitened Extended Binary Golay bits `0x0E42D1`, exact $`d_{\min} = 8`$, cross-$`D_4`$ $`d_{\min} = 6`$). Provides long-range small-card (`26.7–48 px`), `75°–80°` grazing-tilt, and `20–40 px` blur recovery via `3 × 256` Byte-LUT soft ML decoding and `32 × 32` forward-PSF linear deconvolution.
-2. **Four Disjoint `18`-Primary `[9, 4, 6]_8` Reed–Solomon Rings ($`u_r \in \{0.2960, 0.2108, 0.1501, 0.1069\}`$):** Geometric scale ratio $`0.712 pprox 1/\sqrt{2}`$ with non-symmetric multi-harmonic primary spacing (`5`-point projective cross-ratio partial-arc acquisition) and doubly-extended $`[9, 4, 6]_8`$ MDS symbols ($`d_{\min} = 6`$, repeated twice per ring for $`d_{\min} = 12`$), recovering exact ID and 6-DoF pose even under `30%–60%` missing wedges when the outer square border is clipped or occluded.
-3. **Central Punctured Two-Tier Concentric-Bullseye Micro-Field ($`r \le 0.0785`$):** Radially symmetric `(core, inner moat, ring)` bullseye anchors (`0.000 px` satellite centroid pull) on a `64 × 64` mid-close grid ($`u_P = 0.00825`$, `33.0 mm` on a `4.0 m` pad) and an odd-`11:1` white-moat punctured `256 × 256` touchdown grid ($`u_P = 0.00075`$, `3.0 mm` on a `4.0 m` pad), indexed by a maximal `511`-period coupled 2D $`[9, 6, 3]_8`$ LFSR (`O(1)` single-error + `1/2`-erasure Cramer solver) and $`[9, 4, 6]_8`$ payload satellites.
+Both GCC and Clang Release runs gave these counts on x86-64. Each success required one returned detection with the correct ID, a valid pose and the error checks described below.
 
----
+| View | Depth | Prior pose | Successes |
+| --- | --- | --- | ---: |
+| Near the center, clean | 12 depths from 50 m to 3 cm | None | 96/96 |
+| Offset 180 mm, clean | 6 depths from 50 cm to 3 cm | None | 96/96 |
+| Offset 180 mm, simulated dirt | First view at 15 cm | None | 32/32 |
+| Same sequences | Last view at 3 cm | Propagated when available | **30/32** |
 
-## 2. `4.0 m` Outdoor Helipad Matrix (`50.0 m → 0.03 m`, `78` Cells × `24` Trials)
+The clean sets use independent images. The last two rows come from 32 five-frame sequences.
 
-Evaluated across `1,872` synthetic camera frames (`640 × 480`, `f = 800 px` plus `f = 600 px` wide-FOV checks, `24` paired random poses/IDs per cell, fixed-focus optical PSF, sensor noise, and lighting gradients):
+Two sequences failed the last check. A successful endpoint doesn't imply five uninterrupted detections.
 
-| Condition Group (`4.0 m` Pad) | Cells | Blind ID Recall | Blind 6-DoF Pose Recall | Tracked (`has_prior_pose`) | Wrong IDs |
-| :--- | :---: | ---: | ---: | ---: | :---: |
-| **`alt22` continuous descent (`50.0 m → 0.03 m`, `12°` tilt)** | `22` | **`99.8%`** (`min 95.8%`) | **`99.6%`** (`0.03°` @ `3 cm`) | **`100.0%`** (`22 / 22` at `100%`) | `0` |
-| **`trans_20_40cm` fine `2 cm` transition sweep (`0.20..0.40 m`)** | `11` | **`99.6%`** (`min 95.8%`) | **`99.6%`** (`0.02°–0.09°`) | **`100.0%`** (`11 / 11` at `100%`) | `0` |
-| **`lateral_drift` off-center touchdown (`100..220 mm` drift)** | `12` | **`99.3%`** (`min 95.8%`) | **`99.3%`** | **`99.7%`** | `0` |
-| **`missing_wedge` radial sector occlusion (`25%..60%` @ `8 m`)** | `6` | **`84.7%`** (`min 75.0%`) | **`84.7%`** | **`88.9%`** | `0` |
-| **`slot_dirt` random blotches (`10%, 15%, 25%` @ `8 m`)** | `3` | **`100.0%`** | **`100.0%`** | **`100.0%`** | `0` |
-| **`interior_blob` & `dirt + 45% wedge` (`30%..60%` @ `8 m`)** | `5` | **`44.2%`** (`30%`: `91.7%`) | **`44.2%`** | **`45.8%`** | `0` |
-| **`grazing_tilt` (`45°..75°` @ `8 m`) & `far_tilt` (`60°..70°` @ `30 m`)** | `7` | **`97.6%`** (`min 83.3%`) | **`97.6%`** | **`98.8%`** | `0` |
-| **`optical_blur` (`σ = 2..4 px` defocus, `16..36 px` smear @ `8 m`)** | `6` | **`97.2%`** (`min 91.7%`) | **`97.2%`** | **`97.9%`** | `0` |
-| **`print_dpi` quantization (`150, 300, 600 DPI` @ `0.20 m + 180 mm`)** | `3` | **`100.0%`** (`0.0 pp` loss) | **`100.0%`** | **`100.0%`** | `0` |
-| **`focal_600px` wide-FOV checks (`50 m`, `0.28 m`, `0.20 m + 180 mm`)** | `3` | **`100.0%`** | **`100.0%`** | **`100.0%`** | `0` |
-| **All `78` Outdoor Cells (`1,872` Frames)** | **`78`** | **`94.60%`** | **`94.39%`** | **`95.35%`** | **`0`** |
+### How large were the depth errors?
 
-### Selected Altitude Checkpoints (`50.0 m → 0.03 m`, `4.0 m` Pad, Blind Single-Frame)
+The fixture reports root mean square (RMS) error in the camera's Z direction at three endpoints. Units matter here.
 
-| Altitude `z` | Active Band | Blind ID / Pose Recall | Median Rotation Error |
-| ---: | :--- | ---: | ---: |
-| `50.00 m` | `[24, 12, 8]` Golay border + Ring `0` (`37.8 px` radius) | `100.0% / 100.0%` | `0.32°` |
-| `20.00 m` | Rings `0–2` (`[9, 4, 6]_8` multi-ring consensus) | `100.0% / 100.0%` | `0.33°` |
-| `5.00 m` | Rings `0–3` (`72` primaries + `72` data spots) | `100.0% / 100.0%` | `0.08°` |
-| `1.00 m` | Inner rings (`outer border clipped`) | `100.0% / 100.0%` | `0.12°` |
-| `0.40 m` | Ring `3` → `64 × 64` Tier M bullseye handoff | `100.0% / 100.0%` | `0.03°` |
-| `0.28 m` | `64 × 64` Tier M bullseye micro-field | `100.0% / 100.0%` | `0.04°` |
-| `0.10 m` | Tier M + `256 × 256` punctured Tier F bullseyes | `100.0% / 100.0%` | `0.23°` |
-| `0.05 m` | `256 × 256` punctured Tier F bullseyes | `100.0% / 100.0%` | `0.03°` |
-| `0.03 m` | `256 × 256` punctured Tier F bullseyes (`3 cm` touchdown) | `100.0% / 100.0%` | `0.03°` |
+| View | Depth | Images | RMS error |
+| --- | ---: | ---: | ---: |
+| Near center | 50 m | 8 | 201.06 mm |
+| Near center | 3 cm | 8 | 0.54 µm |
+| Offset 180 mm | 3 cm | 16 | 1.12 µm |
 
----
+At 3 cm the 3 mm fine pitch spans roughly 80 pixels when front-facing. The simulation knows the pitch, lens, print flatness and scale exactly.
 
-## 3. `500 mm` Indoor Pad Matrix (`15.0 m → 0.05 m`, `29` Cells × `24` Trials)
+Even a 0.1% scale error alone would correspond to 30 µm at that depth. Don't transfer the micrometer figures to a physical print.
 
-On a `500 × 500 mm` indoor pad (`640 × 480`, `f = 800 px`, `696` frames), `CARACAL_SC2` spans `300:1` range from a `26.7 px` distant card at `15.0 m` down to `5 cm` close-up hover where the outer border and outer rings lie completely outside the viewport:
+### What counts as a successful pose?
 
-| `500 mm` Indoor Regime | Representative Cells | Blind ID / 6-DoF Pose Recall | Median Rotation Error | Wrong IDs |
-| :--- | :--- | ---: | ---: | :---: |
-| **Far acquisition (`15.0 m`, `10.0 m`, `6.0 m`)** | `26.7 px`, `40.0 px`, `66.7 px` full pad | `100.0% / 93.1%` (`100%` @ `<= 10 m`) | `0.23°–2.56°` | `0` |
-| **Mid approach (`3.5 m`, `2.0 m`, `1.0 m`)** | Unclipped concentric rings | `100.0% / 100.0%` | `0.13°–0.62°` | `0` |
-| **Clipped close-up (`0.50, 0.25, 0.14, 0.08, 0.05 m`)** | Outer border clipped out of frame | `99.2% / 98.3%` (`100%` @ `0.05–0.25 m`) | `0.03°–0.08°` | `0` |
-| **Off-center close-up drift (`35 mm @ 8 cm`, `25 mm @ 5 cm`)** | Pure interior micro-field crop | `95.8% / 87.5%` (`100%` @ `5 cm`) | `0.21°–0.63°` | `0` |
-| **Steep grazing tilt (`45°, 60°, 70°, 75°, 80°` @ `1.5 m`)** | Up to `5.76:1` foreshortening (`80°`) | `94.2% / 94.2%` (`83.3%` @ `80°`) | `0.05°–0.30°` | `0` |
-| **Missing sector wedges (`30%, 45%, 60%` @ `1.5 m`)** | Partial-arc `[9, 4, 6]_8` recovery | `76.4% / 72.2%` (`70.8%` @ `60%` wedge) | `0.71°–1.02°` | `0` |
-| **Blur & lighting (`20 px` smear, `σ = 3–5 px`, `5:1` shadow)** | `sRGB γ = 2.2` + hard shadow edge | `100.0% / 100.0%` (`79.2%` ID @ `40 px`) | `0.08°–1.73°` | `0` |
-| **All `29` Indoor Cells (`696` Frames)** | `15.0 m → 0.05 m` + stress | **`89.08% / 85.49%`** | — | **`0`** |
+For the near-center trials, the test compares `translation[2]` to the true center depth $`z`$. It requires absolute error below $`0.20z+0.025`$ meters.
 
-Compare single-scale profiles when selecting a target:
-- Use **`CARACAL_FAR`** when you only need long-range / grazing-tilt detection of a small unclipped square (`20–80 px`) without close-up borderless hover.
-- Use **`CARACAL_GRID`** (`49` `X`-saddles) or **`CARACAL_ARRAY16`** (`225` `X`-saddles, `0.26 ms` median) for camera/stereo calibration boards, tabletop manipulation, and `CARACAL_FLAG_MOTION_BLUR` (`0–40 px` shutter smear recovery).
-- Use **`CARACAL_SC2`** whenever a single passive target must maintain continuous ID and 6-DoF pose across `300:1` to `1,667:1` scale changes (`50 m → 3 cm` on `4.0 m` outdoor pads or `15 m → 5 cm` on `500 mm` indoor pads).
+This is a loose rejection threshold. The 3 cm endpoint also has a separate RMS requirement of at most 3.5 µm.
 
----
+For offset trials, a chosen point $`P=(x,y,0)`$ on a 180 mm radius lies on the optical axis. The renderer sets $`t=(0,0,z)^\mathsf{T}-RP`$. The test measures the **camera Z of that point**, which can differ from the pad center's Z and the perpendicular distance to the plane.
 
-## 4. Negative-Control False-Accept Audit & Single-Thread Clutter Latency
+```math
+\hat q=\hat R P+\hat t,\qquad
+\lvert\hat q_z-z\rvert\lt0.20z+0.010.
+```
 
-Across `1,000` structured `640 × 480` non-marker clutter frames (`250` architectural/tarmac edge scenes, `250` high-contrast checkerboards/grids, `250` natural gravel/foliage textures, and `250` periodic dot/ring patterns) plus `600` near-valid adversarial frames (`200` random `GF(8)` bullseye lattices, `200` random `18`-spot concentric rings, and `200` random `32`-tile square frames) on a single Threadripper 9980X core:
+The clean offset set also requires $`\sqrt{\hat q_x^2+\hat q_y^2}\lt0.010`$ m. The dirt sequence checks depth without that lateral requirement. None of these three sweeps imposes a separate angle-error limit.
 
-| Negative Suite (`640 × 480`, `1T`) | Frames | False Accepts | `p50` Latency | `p95` Latency | `p99` Latency | Max Latency |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Common `H0` structured clutter (4 families)** | `1,000` | **`0 / 1,000`** | `8.59 ms` | `14.96 ms` | `15.66 ms` | `15.99 ms` |
-| **Adversarial near-valid rings, frames & `GF(8)` bullseyes** | `600` | **`0 / 600`** | `< 9.5 ms` | `< 15.5 ms` | `< 16.0 ms` | `< 16.5 ms` |
+## What information does tracking receive?
+
+In the dirt sequences, the camera looks at the same offset point at **15, 10, 7, 5 and 3 cm**. The first image has no prior. On later frames the test can reuse the last qualifying rotation and translation, subtracting the **known change in simulated depth** from the predicted Z.
+
+The test uses ground truth to decide whether a depth estimate qualifies for propagation. It retains the last qualifying pose through a missed frame. ID equality is checked when counting the endpoints.
+
+That makes this a test with an assisted prediction. A deployed tracker has to supply its own prediction and reject unreliable updates.
+
+<details>
+<summary>How are the synthetic images made?</summary>
+
+The pinhole camera has `fx = fy = 800`, `cx = 319.5` and `cy = 239.5` in a 640 × 480 image. The pad side is 4 m. Angles are composed as Z, Y, X Euler rotations.
+
+| Set | Samples | Pose variation |
+| --- | --- | --- |
+| Near center | 8 per depth | X, Y, Z angles near 9°, −11°, 17° with ±2° jitter. Lateral offsets up to 1.2% of depth per axis. |
+| Clean offset | 16 per depth | Random displacement direction and yaw. X and Y angles split a 14° amplitude using cosine and sine. |
+| Dirt | 32 sequences | Same construction with 20° amplitude. Fixed orientation per sequence. |
+
+The first set uses depths of 50, 32.47, 16.99, 8.89, 3.75, 1.58, 0.667, 0.281, 0.119, 0.050, 0.040 and 0.030 m. The clean offset set uses 0.50, 0.25, 0.15, 0.10, 0.05 and 0.03 m. The clean trials sample IDs from 0–4095 and the dirt sequences from 0–255.
+
+The renderer maps subpixel locations back to the pad and samples `caracal_ink`. It uses 4 × 4 samples per pixel above 8 m and 2 × 2 otherwise.
+
+When both fine-detail tests mark the center unresolved, it substitutes 0.255 ink coverage inside radius 0.156 times the side. This approximation is specific to the fixture.
+
+Simulated dirt uses ellipses with semiaxes of 18–48 px and ink coverage 0.35–0.65. The renderer adds them until they cover at least 15% of **image pixels**. It changes the pattern between frames.
+
+The near-center blur has Gaussian standard deviation 0.81 px. The offset sets use $`\sqrt{0.81^2+(0.030/z)^2}`$ px with $`z`$ in meters. Given blurred ink fraction $`a`$, the sensor draws a Poisson count of mean $`2400(0.87-0.74a)`$, adds Gaussian read noise with standard deviation 5 counts, scales to 8 bits and clips.
+
+</details>
+
+## What happened without a pad?
+
+The detector returned **zero detections in 650 images** with both mirror and inversion searches enabled. These were 150 speckled surfaces, 150 rotated checkerboards, 150 collections of random spots and 200 lattices with randomized satellite dots.
+
+The result applies to those generated negatives. It cannot give a zero false-accept probability for other surfaces. The test also exercises two steeply tilted 1 m targets, mirrored coordinates, an off-screen center and multiple markers in one frame.
+
+## Will the 500 mm sheet give the same range?
+
+The [500 mm sheet](printables/caracal_sc2_landing_pad_500mm.svg) carries a **450 mm marker**. It has medium bullseyes. At this size the SVG generator omits the fine field used in the closest 4 m views.
+
+For an initial scale estimate, use $`w\approx fS/z`$ with focal length $`f`$ in pixels, side $`S`$ and depth $`z`$ in the same units. At 50 m and 800 px focal length, the 450 mm marker would span only 7.2 pixels. The 4 m results cannot predict its detection rate.
+
+The [printable test](../tests/printables.py) checks the 450 mm artwork in a separate front-facing rasterized view. It recovered ID 195 at 0.818247 m for an expected 0.818182 m.
+
+### How does the Blender descent compare?
+
+The [showcase](../tools/blender_showcase/README.md#how-many-frames-had-a-usable-detection) uses a 450 mm marker, ID 93, and a different camera. At 15 m its 990 px focal length projects the marker onto about **30 px**.
+
+The first frame missed. At 18 cm it read the ID and measured 108 points with all four outer corners out of view.
+
+In that render the detector returned the correct ID with a valid pose in **73 of 84** independent calls, with 11 misses and no wrong IDs. The showcase counts IDs and pose flags. It doesn't apply the depth and lateral error checks above.
+
+## How do I reproduce these checks?
+
+From the repository root on Linux, build with testing enabled. The SC2 executable runs independent synthetic cases in parallel. Its elapsed time includes rendering.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=ON
+cmake --build build --parallel
+ctest --test-dir build -R test_caracal_sc2 -V
+python3 -B tests/printables.py build
+```
+
+The fixture uses fixed random seeds. Standard library random distributions and floating-point behavior can vary across builds. See the [SC2 calculations](math/05-scale-continuous-sc2.md) for the geometry and the [benchmarks](BENCHMARKS.md) for the machine and compiler settings.

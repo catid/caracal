@@ -1,0 +1,384 @@
+# How Caracal reads a marker
+
+A camera sees the first four cells of a FAR marker. The first two look dark, the third is barely dark and the fourth looks light. Which of these two prints fits better?
+
+| From left to right | Cell 0 | Cell 1 | Cell 2 | Cell 3 |
+| --- | ---: | ---: | ---: | ---: |
+| Measured contrast | −6 | −7 | −1 | +4 |
+| ID 195 | Dark | Dark | Light | Light |
+| ID 0 | Dark | Light | Dark | Light |
+
+Both prints agree with three of the four observations. **ID 195 fits better.** Its one disagreement is on the faint −1, while ID 0 disagrees on the strong −7.
+
+Give a match the magnitude of the measurement and a mismatch its negative. A missing measurement contributes zero.
+
+```text
+ID 195     6 + 7 − 1 + 4 = 16
+ID   0     6 − 7 + 1 + 4 =  4
+```
+
+That's a **soft decision**. Keeping the strength of each vote breaks a tie that counting black and white cells can't break.
+
+## Do those four votes identify the print?
+
+No. We compared just two upright prints.
+
+Other IDs and orientations fit all four votes. With the other 60 samples set to zero, `caracal_score` returns a tie at **18**.
+
+Now fill the remaining cells from the real ID 195 print, giving each one weight 4. ID 195 earns `16 + 60 × 4 = 256`.
+
+The next best score is **74**. The reader has both a winner and a measure of how close the competition came.
+
+<details>
+<summary>Try those exact numbers with the C API</summary>
+
+FAR is 12 cell pitches across, including its guard and light rim. The centers of the eight payload cells along one axis lie at −3.5 through +3.5 pitches from the middle. Divide by 12 to get the coordinates that `caracal_ink` expects.
+
+```c
+#include <caracal/caracal.h>
+#include <stdio.h>
+
+int main(void) {
+    int8_t y[64] = {-6, -7, -1, 4};
+    caracal_score_t s;
+    if (caracal_score(y, CARACAL_AUTO, &s)) return 1;
+    printf("%d %d\n", s.best, s.next);  /* 18 18 */
+    for (int i = 4; i < 64; ++i) {
+        double u = (i % 8 - 3.5) / 12, v = (i / 8 - 3.5) / 12;
+        y[i] = caracal_ink(CARACAL_FAR, 195, 0, u, v) ? 4 : -4;
+    }
+    if (caracal_score(y, CARACAL_AUTO, &s)) return 1;
+    printf("%d %d %d\n", s.id, s.best, s.next);  /* 195 256 74 */
+    return 0;
+}
+```
+
+These are inputs to the scorer. `caracal_detect` also needs to find the square, measure contrast and reject accidental matches. A winning score by itself doesn't establish a detection.
+
+</details>
+
+[Find a square](#1-how-does-the-camera-find-the-square) · [Read an ID](#2-what-if-the-print-is-upside-down) · [Read a crop](#3-how-can-a-crop-tell-you-where-it-is) · [Read a pad](#4-how-does-one-pad-work-at-different-scales) · [Fit a pose](#5-how-does-a-square-give-you-a-pose) · [Calibrate](#6-how-do-you-learn-the-camera-parameters)
+
+## 1. How does the camera find the square?
+
+Imagine placing a 100 mm GRID print on a desk. An 8 × 8 grid of cells at the center carries the ID.
+
+A dark guard surrounds them. A light rim separates the guard from the desk.
+
+| Print | What the reader can start with | IDs |
+| --- | --- | ---: |
+| FAR | A dark square around 8 × 8 solid cells | 0–3663 |
+| GRID | A similar square or crossings inside its 8 × 8 patterned cells | 0–3663 |
+| ARRAY16 | Crossings in a borderless 16 × 16 sheet | 0–4095 |
+| SC2 | A coded frame, a ring of dots or a patch of bullseyes | 0–4095 |
+
+For a framed marker, one search groups neighboring 4 × 4 **image pixels** with strong local contrast. Another follows dark runs along scanlines. A run can be much thinner than a tile, which helps when you're looking almost along the paper.
+
+Edge points give a convex outline. Four points on that outline propose a quadrilateral. The reader searches across its sides for brightness transitions and fits lines through consistent edge samples.
+
+### How do you read a square that looks like a trapezoid?
+
+A **homography** maps a point on the flat print to a point in a pinhole image. Four suitable corner pairs determine it. Even if the far edge looks shorter, the reader can now ask where the center of each printed cell should fall.
+
+Those positions usually land between pixels. The reader interpolates nearby gray values and uses the guard, light rim and payload to estimate the available contrast.
+
+Bright glare can erase a measurement. An erased cell casts no vote.
+
+<details>
+<summary>Where could the four signed numbers in the example come from?</summary>
+
+Suppose the reader estimates black at 0 and white at 240. Halfway between them is 120. On the linear sampling path, subtracting 120 gives the vote directly.
+
+| Sample | 114 | 113 | 119 | 124 |
+| --- | ---: | ---: | ---: | ---: |
+| Vote | −6 | −7 | −1 | +4 |
+
+These samples are all close to gray. Even after we fill the other 60 cells with votes of magnitude 4, the sum of squared votes is only **1,062**. The ordinary framed reader asks for at least **65,000**.
+
+The scorer can tell us which print fits those votes. The image reader has good reason to ask for a clearer view.
+
+[Contrast, shadows and the acceptance checks](docs/math/01-d4-codebook-and-fwht.md#why-can-a-high-score-still-fail)
+
+</details>
+
+## 2. What if the print is upside down?
+
+Rotate the 8 × 8 grid clockwise. Cell (0, 0) moves to (7, 0). Turn it again and the same cell lands at (7, 7).
+
+The **ID stays the same**, but which printed corner is at the top of the picture has changed.
+
+A square has four rotations and four reflected orientations. Together these eight operations form the group **D4**.
+
+Reversing light and dark gives 16 appearances per ID. FAR and GRID give each ID a set of 16 distinct coarse patterns that no other ID uses.
+
+The framed reader compares all of them. If the winning coarse pattern requires a reflection or inversion the application hasn't allowed, that candidate fails. Relabeling it as the best ordinary print could silently give the wrong pose.
+
+### Can you score all those patterns without reading the cells again?
+
+Take two measurements `a` and `b`. Their sum scores the pattern `+ +` and their difference scores `+ −`. Negating each score covers the two opposite patterns.
+
+Try this on the first two measurements and then the last two. Combine the resulting sums and differences the same way.
+
+```text
+First pair       −6 + (−7) = −13       −6 − (−7) =  1
+Second pair      −1 +   4  =   3       −1 −   4  = −5
+Combine sums    −13 +   3  = −10      −13 −   3  = −16
+Combine diffs     1 + (−5) =  −4        1 − (−5) =   6
+```
+
+The −16 scores `+ + − −`. Flip all four signs to get `− − + +`, the start of ID 195, and its score is +16. Flipping the pattern behind −4 gives the start of ID 0 and its score of +4.
+
+This is a four-point **fast Walsh–Hadamard transform** (FWHT). The full reader puts the 64 measurements into a 4,096-entry array at positions specified by the codebook. Twelve rounds of sums and differences evaluate 4,096 patterns together.
+
+Eight choices of the starting signs cover the coarse dictionary. A lookup table discards unused entries and translates the others into IDs and orientations.
+
+Tied scores favor the lowest ID, then the lowest packed state `rotation + 4 × mirrored + 8 × inverted`. Even another orientation of the winning ID can be the runner-up.
+
+<details>
+<summary>What changes if I cut a hole for a logo?</summary>
+
+A centered square cutout covers the same cells when you turn the paper. Give those cells zero weight once.
+
+A wide, shallow rectangle covers a different set after a quarter-turn. The reader first puts the observations in each possible orientation, then erases the specified cells in print coordinates.
+
+For that second case the reader groups the cells four at a time. There are only 16 possible dark and light patterns in a group.
+
+It tabulates their scores and adds the 16 group scores for each candidate. The result is the same dot product as in the opening example.
+
+[How to specify the mask](docs/USAGE.md) · [Codebook and distance bounds](docs/math/01-d4-codebook-and-fwht.md)
+
+</details>
+
+## 3. How can a crop tell you where it is?
+
+Hide everything except the upper left 4 × 4 payload cells. Here are the body colors of two real GRID markers. `+` means light and `−` means dark.
+
+```text
+ID 1383           ID 2137
++ + + −           + + + −
++ − − −           + − − −
++ − + +           + − + +
+− − − −           − − − −
+```
+
+Even a perfect camera couldn't distinguish these two from the body colors alone. Zoom in on just the first cell. Each GRID and ARRAY16 cell is a **4 × 4 pattern of smaller squares**, called CSHC-16.
+
+```text
+ID 1383           ID 2137
++ − + −           + + + −
++ + + +           + + + −
++ + + +           + + + +
+− + + +           − + + +
+```
+
+The four corners are fixed. The middle four squares carry the body color. Of the eight remaining squares, seven agree with the body.
+
+One, the **pip**, has the opposite color. It moved from the top edge to the right edge. Now the prints differ.
+
+<details>
+<summary>Can I reproduce this crop without a camera?</summary>
+
+Render the two GRID prints at 550 px. The extra margin takes 55 px per edge. The built-in light rim and dark guard take another 60.
+
+That puts the start of the first cell at pixel (115, 115). Each cell is 40 px wide.
+
+```python
+import caracal
+
+reader = caracal.Detector(160, 160, caracal.GRID)
+reader.config.side_m = 0.180
+camera = reader.config.camera
+camera.fx = camera.fy = 1200
+camera.cx = camera.cy = 274.5 - 115
+
+for marker_id in (1383, 2137):
+    image = caracal.render(caracal.GRID, marker_id, pixels=550)
+    crop = bytearray()
+    for y in range(115, 275):
+        start = y * 550 + 115
+        crop.extend(image[start:start + 160])
+    hit, = reader.detect(crop, capacity=1)
+    points = reader.points(crop, hit)
+    print(hit.id, len(points), round(hit.corners[0], 1))
+```
+
+Expect `1383 9 -60.5` and `2137 9 -60.5`. A 4 × 4 patch contains nine interior crossings.
+
+The predicted left edge of the full print is **60 pixels beyond** the crop's left boundary at −0.5. No outside corner appears in either input.
+
+</details>
+
+### What do the corners and pip each tell us?
+
+Where four cells meet, the corner colors alternate around the junction. That makes a bright diagonal crossing a dark one, called a **saddle**.
+
+Nearby saddles reveal the local cell spacing and the directions of the rows and columns. A half-turn preserves the diagonals.
+
+The pip has eight possible positions. One bit helps locate the patch on the board. Two more depend on the ID.
+
+GRID uses a fixed pattern of location bits. ARRAY16 repeats a small code with position-dependent sign changes so that moving four cells doesn't simply reproduce the same message.
+
+### Which placement wins?
+
+A 4 × 4 crop fits at 5 × 5 positions in GRID. Two remaining orientations make **50 placements**.
+
+On ARRAY16 the same count is 13 × 13 × 2 = **338**. A larger crop leaves fewer positions to try.
+
+A placement fixes the location bit in each cell. Imagine letting each cell choose its own best body and pip among the remaining possibilities. Adding those scores gives an **upper bound**.
+
+A single ID must explain all the cells together, so it can't do better. The reader tries promising placements first and stops when the rest can't improve the two scores or change a winning tie.
+
+The winner still needs convincing crossings, the expected pip contrast and clear separation from alternatives. For example, on a 16-cell observation at least four cells must each show both the right saddle and a distinct pip. A plain checkerboard can supply excellent crossings and still fail.
+
+<details>
+<summary>How does the reader score a pip it can barely see?</summary>
+
+Add the 12 measurements outside the corners. Call the sum `S`.
+
+If the predicted pip has measurement `z`, subtract `2·z` to reverse its contribution. For a dark body, reverse the sign of the whole result.
+
+In the first cell of ID 1383 above, eleven light squares and one dark square give `S = 10` at unit contrast. The right pip gives `10 − 2·(−1) = 12`. The wrong pip gives `10 − 2·(+1) = 8`.
+
+Once the placement fixes the location bit, four pip positions remain. A four-point Walsh transform expresses those four scores as contributions to the larger transform. This lets the ID search use the measurements directly, even when the darkest square is uncertain.
+
+[Window distances, search bounds and acceptance tests](docs/math/02-cshc16-windows-and-vtc.md)
+
+</details>
+
+### What if the camera moved during exposure?
+
+A moving camera can spread a small pip over several neighbors. With `CARACAL_FLAG_MOTION_BLUR`, the reader can estimate the smear from one frame.
+
+It can fit the larger cell bodies first, predict how they blur, then look for the smaller pip signals in what's left. FAR only needs the body signals.
+
+ARRAY16 can also score how much time a moving sample spends over each part of a cell. After decoding, the known artwork gives the reader a template for refining the alignment.
+
+The extra search takes time, and on a lightly blurred image it can increase pose error. See the [measured tradeoffs](docs/BENCHMARKS.md).
+
+## 4. How does one pad work at different scales?
+
+A 4 m SC2 pad seen straight on through a camera with a focal length of 800 pixels spans 64 pixels at 50 m. At 1 m it would span 3,200 pixels. The 640-pixel-wide camera in the [descent test](docs/DRONE_LANDING_SHOOTOUT.md) can now see only a patch.
+
+**The ID lives at several scales.** All the features have known positions relative to the same center. The reader can work out where that center is even after it leaves the image.
+
+| What the camera can resolve | How it identifies the pad | Reported `tier` |
+| --- | --- | ---: |
+| Outer square | 8 orientation tiles and 24 coded tiles | 1 |
+| One or more of four rings | Data dots between known reference dots | 1 |
+| Medium bullseyes | Two smaller dots next to each bullseye | 2 |
+| Fine bullseyes | The same idea at 1/11 of the medium spacing | 3 |
+
+This table follows an approach to the pad. The reader itself tries a supplied prior pose first, then the rings, the bullseyes and finally the frame. It can start from a single image.
+
+### How can I tell which bullseye I'm looking at?
+
+Each bullseye has an **address dot** and a **data dot**. Each dot can occupy one of eight angular positions.
+
+A patch of addresses tells you where the patch belongs. The data positions tell you which ID was printed.
+
+Number the positions of each dot from 0 to 7. In the medium field on pad 195, the cell at column 31, row 31 has address position 1 and data position 4. Write those numbers in binary and combine them with XOR, which flips the bits where the second operand has a 1.
+
+```text
+Address     001
+Data        100
+XOR         101  = 5
+```
+
+That gives one of nine symbols for ID 195. Do the same calculation on the surrounding eight bullseyes and you get [all nine symbols](docs/math/05-scale-continuous-sc2.md). The reader uses the addresses to propose a placement, then checks the individual addresses and the ID symbols against that proposal.
+
+<details>
+<summary>Can I make the same pad at any size?</summary>
+
+At 4 m the medium and fine spacings are 33 mm and 3 mm. At 450 mm the fine address dots would be only 0.03645 mm across. The SVG generator leaves out a field when its address dot would be smaller than 0.10 mm.
+
+A close view needs enough visible, distinct features. Looking at a blank part of the pad or magnifying one dot until it fills the frame can lose the detection. The reader can't infer arbitrary missing detail from the previous image.
+
+[Print dimensions](targets/README.md) · [SC2 codes and geometry](docs/math/05-scale-continuous-sc2.md) · [What the descent tests measure](docs/DRONE_LANDING_SHOOTOUT.md)
+
+</details>
+
+## 5. How does a square give you a pose?
+
+A 100 mm marker seen straight on is 60 pixels wide. A camera with a focal length of 600 pixels sees it at about `600 × 0.100 / 60 = 1 m`. If you enter 110 mm for the same print, you'll estimate 1.1 m instead.
+
+A tilted marker gives more information. The nearer edge can look longer and two parallel sides can appear to converge. Once the ID tells us which corner is which, we can estimate a rotation and a translation that explain the picture.
+
+### How do you measure less than one pixel?
+
+Suppose an edge would give intensity 20 on one side and 220 on the other. A pixel reading 70 is a quarter of the way from dark to light. With uniform illumination and a sharp straight edge, that's consistent with light covering a quarter of the pixel.
+
+The real reader has to allow for blur. On a framed print it can predict how much light the known artwork would send to nearby pixels, then adjust the warp, black and white levels and blur width. On a lattice it can follow both arms of a crossing and look for their common center.
+
+| Quantity | What it tells you |
+| --- | --- |
+| `corners` | Where the four corners of the **whole print** project, even outside the image |
+| `mesh_xy` | Image positions kept by the detector, if any |
+| `caracal_extract_points` | Which visible features could be measured on the original image, each paired with its physical position |
+
+For example, a FAR print has a light rim. You can measure the four corners of the dark guard even when the outer edge of the white paper blends into the background.
+
+The fitted geometry extends those measurements to the nominal print corners. Use the measured points for calibration.
+
+### Why does the lens matter?
+
+The simple division by depth assumes a pinhole. A real lens can bend a straight line near the edge of the image.
+
+Brown–Conrady models radial and tangential displacement. Kannala–Brandt uses the ray angle, which helps with fisheye lenses.
+
+Given a lens model, the reader can search a rectified image where lines are straight. When fitting a pose to sensor measurements, it predicts where each feature would land **through that lens**. The distance between the prediction and the measurement is the reprojection error.
+
+### Can two poses explain the same picture?
+
+Yes, within measurement error. Hold a small print almost face-on and tilt its upper edge a little toward or away from you. The difference in the image can be tiny.
+
+This is a **perspective-n-point** (PnP) problem. We know the positions of n points on the paper and their positions in the image. We want the pose that projects the first set onto the second.
+
+For a plane, Caracal uses infinitesimal plane-based pose estimation (IPPE) to get two initial tilts. It refines each pose against the observed pixels, giving less weight to points with large errors.
+
+A planar `pose_ambiguity` ratio near 1 means the two reprojection errors are close. A plausible previous pose can help select between close fits.
+
+The 6 × 6 covariance describes local uncertainty around a chosen solution. It can't represent two separate solutions.
+
+<details>
+<summary>What if the image rows were taken at different times?</summary>
+
+A rolling-shutter sensor reads the top and bottom rows at different times. If a camera rotates while the sensor is reading, a vertical edge can lean. Given the readout time and camera velocity, the solver predicts each point at its measured row and reports a pose at the middle of the readout.
+
+Exposure blur spreads a feature **within** a row's exposure. Rolling shutter shifts observations **between** rows. A camera can exhibit both.
+
+[Projection equations, pose branches, timing and covariance](docs/math/03-distortion-pose-and-rig.md)
+
+</details>
+
+## 6. How do you learn the camera parameters?
+
+One frontal image of a square tells you the ratio of focal length to distance. A 600 px lens at 1 m and a 1,200 px lens at 2 m give it the same apparent width. Taking ten copies of that image leaves the same uncertainty.
+
+Tilt the board in different directions and move it across the frame. The right angles and equal physical spacings are known. The way those properties change in the images helps separate focal length, lens distortion and the pose of each view.
+
+The solver first estimates how the plane maps into each image. Then it adjusts one set of lens parameters and a separate board pose for each picture to reduce the reprojection errors.
+
+**Keep the measurements from every view.** In particular, a calibration point near the edge can tell you more about distortion than another one close to the center. After fitting, look at the 4 × 4 coverage map, tilt spread and residuals on images you didn't use for the fit.
+
+### What if I have two cameras?
+
+Imagine that the left camera sees only the left half of a large board and the right camera sees only the right half. Both sets of points have coordinates in the same board frame. That gives the two cameras a shared reference even with no common visible dot.
+
+Calibrate the lenses first. For each synchronized pair the solver estimates one board pose. A single rigid transform from camera 1 to camera 2 must make all the right-camera measurements line up too.
+
+### What if I have several prints or a robot?
+
+For a rigid target, measure how each print sits in the rig. Transform each observed point into that common 3D frame. One rig pose then predicts measurements from several faces, even when some prints are only partly visible.
+
+For a robot, collect **synchronized absolute poses** of the gripper in the base and the board in the camera. Move through rotations about more than one axis. The fixed relationship you're looking for depends on which part carries the camera.
+
+| Setup | What moves with the gripper? | What the solver returns |
+| --- | --- | --- |
+| Eye in hand | Camera | Camera → gripper |
+| Eye to hand | Board | Camera → base |
+
+Compare two exposures. The robot motion and the apparent motion of the board constrain the same unknown mount from two directions. [The hand-eye equations](docs/math/04-calibration-handeye-and-lean4.md#how-do-the-motion-equations-follow) show how the fixed board pose cancels out.
+
+A useful check is to transform the board poses into the frame where the board should be fixed. They should agree across the motions. A timing mismatch, reversed transform or loose mount can spoil that agreement even when every individual picture fits well.
+
+[Start with a working program](docs/USAGE.md) · [Read the equations](math.md) · [See how SIMD speeds up the same calculations](simd_details.md)

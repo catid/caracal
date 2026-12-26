@@ -1,144 +1,219 @@
-# How a square becomes a pose
+# How does Caracal turn a picture into a pose?
 
-Think of a marker as a message printed across scales. From across the room you see the average brightness of large cells or concentric rings. Move closer and the fine structure inside the print carries full orientation and identity of its own.
+A 120 mm FAR print fills 72 pixels in a front-facing picture. Its dark square fills 60.
 
-## Four ways to spend ink
-
-| Profile | Whole side | What the reader looks for |
-| --- | --- | --- |
-| FAR | 12 coarse pitches | A quiet rim, a dark guard and 64 solid signs |
-| GRID | 11 coarse pitches | A guard and 8 × 8 cells with alternating corners and a rim pip |
-| ARRAY16 | 16 pitches | A borderless 16 × 16 lattice with position-dependent offsets |
-| SC2 | Normalized pad | A Golay outer border, four 18-sector Reed–Solomon rings and a two-tier bullseye micro-field |
-
-Print and detect with the same profile. FAR and GRID index `3,664` mirror- and polarity-free IDs; ARRAY16 and SC2 index `4,096` IDs (`0..4095`). On GRID, ARRAY16 and SC2, a close-up crop can recover its exact place on the target even after the outer square border leaves the camera frame.
-
-## Soft votes and fast sums
-
-Let $`y_i`$ be the signed contrast of cell $`i`$, positive for white. Weak or missing samples contribute little or nothing. For a candidate sign sequence $`s`$, independent equal-variance Gaussian noise makes maximum likelihood equivalent to maximizing the correlation
+The camera's focal length is 600 pixels. How far away is the paper?
 
 ```math
-C(s) = \sum_i y_i s_i.
+Z=\frac{fS}{w}=\frac{600\cdot0.120}{72}
+  =\frac{600\cdot0.100}{60}=1\ \mathrm{m}.
 ```
 
-An 8 × 8 square has eight spatial symmetries ($`D_4`$). Including both polarities gives sixteen states per free orbit.
+Both widths work. The dark guard covers 10 of the print's 12 pitches.
 
-For one coset, write $`s_i=b_i(-1)^{\langle u,c_i\rangle}`$, where $`b_i`$ is a known sign, $`c_i`$ is a 12-bit column and the inner product is binary. Scatter each signed observation into its column so a Walsh–Hadamard transform scores every candidate simultaneously:
+Pair its 60 pixels with the full 120 mm and the same calculation gives **1.2 m**. Even a perfect edge measurement can give the wrong range.
+
+We need to know what was printed, which part we can see and how the camera projects it. Here's the short route through those three problems.
+
+[Worked example without algebra](codec_details.md) · [Five detailed chapters](math_details.md) · [Implementation and SIMD](simd_details.md) · [Using the API](docs/USAGE.md)
+
+## 1. What does a gray cell tell us?
+
+Take a signed contrast $`y_i`$, positive for light. A candidate pattern assigns sign $`s_i=+1`$ to light and $`s_i=-1`$ to dark. Its score is
+
+```math
+C(s)=\sum_i y_i s_i.
+```
+
+Suppose two prints disagree on one cell. A reading of +7 gives the light candidate a lead of 14.
+
+A reading of +1 gives it a lead of 2. A missing sample, set to zero, gives neither candidate an advantage.
+
+For independent Gaussian noise with equal variance and a common positive contrast, maximizing the score minimizes squared error. It also makes sense as a voting rule when the image isn't that simple. A weak reading can help without overruling several strong ones.
+
+### How many patterns compete?
+
+FAR and GRID share an 8 × 8 code for the **body colors**. Four rotations and four reflected orientations form the eight symmetries of a square, $`D_4`$. Reversing light and dark doubles the count again.
+
+| Count | Meaning |
+| ---: | --- |
+| 65,536 | All combinations of 16 binary generator rows |
+| 6,912 | Patterns with fewer than 16 distinct appearances |
+| 58,624 | Remaining appearances |
+| 3,664 | IDs, each accounting for 16 appearances |
+
+Taking a complement negates the correlation. That lets the reader score one of each pair and use the sign to choose the polarity.
+
+It keeps the best and next best magnitudes. A close competitor can be a different orientation of the **same ID**.
+
+### How do 64 readings fit into a 4,096-point transform?
+
+Pick one of eight groups of starting signs $`b_i`$. In each group the first 12 generator rows give a binary column $`c_i`$ per cell. The 12-bit index $`u`$ selects the signs $`b_i(-1)^{\langle u,c_i\rangle_2}`$, where the subscript denotes parity.
+
+Place each reading at its column address, with its starting sign. Then every wanted correlation is one entry of a Walsh–Hadamard transform.
 
 ```math
 a_j=\sum_{i:c_i=j} b_i y_i,\qquad
-C(u)=\sum_{j=0}^{4095} a_j(-1)^{\langle u,j\rangle}.
+C(u)=\sum_{j=0}^{4095}(-1)^{\langle u,j\rangle_2}a_j.
 ```
 
-Twelve stages of $`(a,b)\mapsto(a+b,a-b)`$ replace 4,096 separate dot products. Eight unsigned cosets cover the coarse search, with magnitude handling polarity and a lookup table mapping the best valid slot to ID and orientation while tracking the runner-up margin.
+Twelve rounds of $`(a,b)\mapsto(a+b,a-b)`$ compute all 4,096 entries. A lookup table discards unused patterns and returns the ID and orientation associated with each valid entry.
 
-When an asymmetric cutout or glare mask changes which cells are zeroed per orientation, Caracal rotates observations into canonical order first, splits each 64-bit codeword into 16 four-bit nibbles, and sums precomputed 16-entry nibble tables with SIMD byte shuffles.
+A hole in the print rotates with the paper. If the hole has the same symmetry as the square, zero its cells just once. For an asymmetric `erasure_mask`, the reader reorients the measurements before applying the mask and evaluates the scores in groups of four cells.
 
-## What counts as evidence?
+[Chapter 1 derives the transform, the tie rule and the minimum distance of 24.](docs/math/01-d4-codebook-and-fwht.md)
 
-Under $`H_0`$ with independent fair signs on $`m`$ observed cells, a union bound across $`T`$ trials of $`S`$ states gives
+## 2. What survives when the camera sees only a crop?
+
+A 4 × 4 crop of the body colors can match two different GRID IDs exactly. Even knowing *where* you cropped doesn't always resolve the tie. GRID and ARRAY16 also put a pattern of 16 smaller squares inside each cell.
+
+Four fixed corners mark crossing lines. The four central squares and seven of the eight remaining squares carry the body sign $`b`$. One contrasting square, the **pip**, carries information through its position.
 
 ```math
-\Pr(\text{any match with at most }e\text{ errors})
-\le \min\left(1, TS\,2^{-m}\sum_{k=0}^e \binom{m}{k}\right).
+\text{Whole-cell mean}=\frac{4b+7b-b}{16}=\frac58 b.
 ```
 
-Image-driven proposals and periodic textures (such as a pip-less checkerboard) violate a naive sign model. The GRID and ARRAY16 lattice readers therefore require active saddle contrast, orthogonal minority-pip dip, same-quadrant radial step, sync-phase separation, and soft bit-evidence
+From a distance the body sign survives averaging. Up close the pip has eight possible positions. One bit helps locate the cell and two carry ID information.
+
+### How does the reader know which patch fits?
+
+If the 12 noncorner samples sum to $`S`$ and the predicted pip has value $`z`$, the cell score is $`b(S-2z)/12`$. Subtracting twice the pip flips its sign. An ideal light cell gives 1 for the right pip and ⅔ for any other.
+
+For each possible placement, let every cell pick its own best body and pip consistent with the location bit. The sum is an **upper bound** on what any one ID can score there.
+
+Try placements in decreasing order of that bound. Stop when the untried placements can't improve the second score or tie the winner.
+
+| A 4 × 4 patch | GRID | ARRAY16 |
+| --- | ---: | ---: |
+| Origins in one orientation | 25 | 169 |
+| Placements including a half-turn | 50 | 338 |
+| Least number of different encoded bits between IDs at one placement | 11 | 13 |
+| Least number between different placements, allowing any IDs | 10 | 6 |
+
+These are bit distances for the encoded observations. Moving a pip on paper changes exactly two small squares, even if several bits change.
+
+### Why can a crisp checkerboard fail?
+
+A checkerboard supplies strong crossings. It doesn't supply the expected pips.
+
+In the sharp lattice reader, at least a quarter of the observed cells must each have **both** a strong saddle and a distinct pip. The reader also checks the body, competing pip positions, stripes, correlation and accumulated evidence.
+
+### Do the reported bits predict a false-positive rate?
+
+For an idealized experiment, let $`m`$ measured signs be independent fair coin flips. Compare them with $`S`$ fixed candidate strings in each of $`T`$ trials.
+
+Let $`A`$ be the event that any comparison has at most $`e`$ errors. The union bound gives
 
 ```math
-L(z)=1-\log_2(1+\exp(-2z)),
+\Pr(A)
+\le\min\left(1,TS\,2^{-m}\sum_{j=0}^e\binom{m}{j}\right).
 ```
 
-requiring at least one quarter of observed cells to exhibit both a saddle and the predicted minority pip simultaneously, while debiting one bit per enabled mirror or polarity-inversion flag.
+With 16 signs and 58,624 appearances, even one trial and zero errors give an upper bound of about 0.895. The bound counts duplicate restrictions. It says very little about real crops.
 
-## Camera geometry
-
-Transform marker meters into camera coordinates and divide by depth:
+In a photograph the proposals are selected from the same pixels that supply the measurements. Nearby cells can share blur or texture. The reader accumulates soft evidence using
 
 ```math
-(X,Y,Z)^\mathsf{T}=R(u,v,0)^\mathsf{T}+t,\qquad
-x=X/Z,\quad y=Y/Z,\quad r^2=x^2+y^2.
+E(x)=1-\log_2(1+\exp(-2x)).
 ```
 
-Pinhole projection keeps $`(x, y)`$. Brown–Conrady adds radial and tangential distortion:
+A missing vote gives zero. A strong agreement approaches one bit. A strong contradiction can cost several bits.
+
+The framed and sharp lattice paths subtract search penalties, including one bit per enabled mirror or inversion option. Their `vtc_bits` values are decision statistics. SC2 reports a different score in the same field.
+
+<details>
+<summary>What if motion smears the pips?</summary>
+
+The expected rim sign is $`(7-1)b/8=0.75b`$. A blur model can therefore predict the coarse image before it knows the exact pip positions.
+
+With `CARACAL_FLAG_MOTION_BLUR` the reader can estimate a point spread function, fit the coarse bodies, subtract their blurred contribution and recover pip evidence from the residual. ARRAY16 also has a search that integrates the moving artwork over the exposure. The two approaches have different checks and costs.
+
+</details>
+
+[Chapter 2 derives the integer bounds, registration search, rejection tests and blur models.](docs/math/02-cshc16-windows-and-vtc.md)
+
+## 3. Which pixels constrain the pose?
+
+Measure a feature at sensor pixel $`p_i`$. Its known print position $`X_i`$ is in meters relative to the marker center. A rotation $`R`$ and translation $`t`$ predict a camera point $`q_i`$, then a pixel.
 
 ```math
 \begin{aligned}
-a&=1+k_1r^2+k_2r^4+k_3r^6,\\
-x_d&=ax+2p_1xy+p_2(r^2+2x^2),\\
-y_d&=ay+p_1(r^2+2y^2)+2p_2xy.
+q_i&=RX_i+t,\\
+(x_d,y_d)&=L(q_{ix}/q_{iz},q_{iy}/q_{iz}),\\
+\pi(q_i)&=(f_x x_d+c_x,f_y y_d+c_y).
 \end{aligned}
 ```
 
-Kannala–Brandt fisheye distortion uses the ray angle $`\theta=\arctan r`$:
+The lens map $`L`$ can leave the ray unchanged, apply Brown–Conrady radial and tangential distortion, or use the ray angle in the Kannala–Brandt model. `caracal_extract_points` pairs measured pixels with object coordinates. The four whole-print corners can be extrapolations well outside the image.
+
+The pose solver minimizes a robust cost on the residuals $`p_i-\pi(q_i)`$. For a planar target it starts from two possible tilts. On the ordinary planar path it compares both reprojection errors on a common set of inliers.
 
 ```math
-\theta_d=\theta(1+k_1\theta^2+k_2\theta^4+k_3\theta^6+k_4\theta^8),
-\qquad (x_d,y_d)=\frac{\theta_d}{r}(x,y),
+\begin{aligned}
+E&=\sqrt{\frac{1}{N}\sum_i\lVert p_i-\pi(q_i)\rVert^2},\\
+\text{ambiguity}&=\max\left(1,\frac{E_{\rm high}}{\max(E_{\rm low},10^{-10})}\right).
+\end{aligned}
 ```
 
-using the continuous limit at $`r=0`$, followed by $`(f_x x_d+c_x,f_y y_d+c_y)`$ and Newton inversion for undistortion. Before sampling, Caracal linearizes approximate sRGB gamma and normalizes regional illumination gain so cast shadows do not skew edge centroids.
+A ratio near one means the two image fits are close. A previous pose can help choose a branch. The local 6 × 6 covariance, when available, concerns the chosen branch only.
 
-## Measured points and two poses
+### How does a rolling shutter change that prediction?
 
-The decoded warp predicts saddle locations ($`s(i,j)/16`$ for $`i,j \in \{-7,\dots,7\}`$ on ARRAY16; $`s(i,j)/11`$ for $`i,j \in \{-3,\dots,3\}`$ on GRID), refined directly on the sensor via edge-derivative centroids.
-
-From $`H \sim K[R_1\ R_2\ t]`$, IPPE recovers the two planar normal-reflection branches and refines both against lens-projected pixels:
+For image height $`H`$, measured row $`v`$, readout duration $`T`$, angular velocity $`\omega`$ and linear velocity $`V`$ in camera axes, the solver uses
 
 ```math
-e_i=q_i-\pi(RP_i+t),\qquad
-E=\sqrt{\frac{1}{N}\sum_i \lVert e_i\rVert_2^2}.
+\begin{aligned}
+\Delta t&=T(v/H-1/2),\\
+q_{iv}&=\exp(-[\omega]_\times\Delta t)(RX_i+t-V\Delta t).
+\end{aligned}
 ```
 
-The ambiguity ratio $`\max\bigl(1,\, E_2/\max(E_1,10^{-10})\bigr)`$ flags near-planar flip sensitivity; an optional prior pose selects the continuous branch when both hypotheses fit within sensor noise. For a rolling shutter with readout duration $`T`$, image height $`h`$, linear velocity $`u`$ and angular velocity $`\omega`$ in midpoint camera axes, row $`v`$ is evaluated at
+A 480-row sensor with a 12 ms readout observes row 0 at −6 ms and row 240 at zero. Reported pose refers to the midpoint. Exposure blur within a row is a separate effect.
 
-```math
-\Delta t=T(v/h-1/2),\qquad
-Q_i=\exp(-[\omega]_\times\Delta t)(RP_i+t-u\Delta t).
-```
+[Chapter 3 covers lens inversion, subpixel fits, planar ambiguity, covariance, rigs and row timing.](docs/math/03-distortion-pose-and-rig.md)
 
-## Motion blur without an IMU
+## 4. What can several pictures tell us?
 
-Shutter smear and platform vibration convolve the marker with an unknown point-spread function $`h`$:
+One frontal square constrains the ratio of focal length to distance. Tilt it about two different axes and the way its right angles project helps separate those two quantities.
 
-```math
-I = h * (B_{\mathrm{coarse}} + \Delta_{\mathrm{pip}}) + \eta,
-```
-
-where $`B_{\mathrm{coarse}}`$ is the coarse cell body and $`\Delta_{\mathrm{pip}}`$ holds the single flipped perimeter pip per cell (leaving expected rim reflectance $`\tfrac{7-1}{8} b_i = 0.75\,b_i`$). When `CARACAL_FLAG_MOTION_BLUR` is enabled, Caracal estimates and subtracts the blurred coarse background in the cell domain, unmixes the eight perimeter pip slots on the residual so standard Walsh decoding and clutter checks apply, and refines the verified marker's pose directly against a fitted blurred template without deconvolving the image. Chapter 2 gives the full cell-domain Gram Landweber and Linear-MMSE equations.
-
-## Learning a lens, stereo and hand-eye
-
-Hartley-normalized homographies feed Zhang's absolute-conic constraints on $`B=K^{-\mathsf{T}}K^{-1}`$:
+For a pinhole camera with intrinsics $`K`$, a plane has homography $`H\sim K[r_1\ r_2\ t]`$. The first two rotation columns are orthogonal and have equal length. With $`h_i`$ the columns of $`H`$ and $`B=K^{-\mathsf{T}}K^{-1}`$, this gives two constraints per view.
 
 ```math
 h_1^\mathsf{T}Bh_2=0,\qquad
 h_1^\mathsf{T}Bh_1=h_2^\mathsf{T}Bh_2.
 ```
 
-Cauchy-reweighted Levenberg–Marquardt refines intrinsics, distortion and per-view poses while eliminating pose blocks via the Schur complement:
+These constraints help initialize single-camera calibration. A robust fit then adjusts the camera parameters and the board pose of each view together.
 
-```math
-S=A-\sum_v C_v D_v^{-1}C_v^\mathsf{T},\qquad
-S\,\delta=g-\sum_v C_v D_v^{-1}g_v.
-```
+| Problem | What stays fixed across the observations? |
+| --- | --- |
+| Stereo | With both lenses calibrated, a single camera 1 → camera 2 transform links synchronized views, even of disjoint board patches |
+| Rigid target | Known marker → rig transforms let one rig pose explain all visible features |
+| Eye in hand | The board stays fixed in the robot base. Solve for camera → gripper. |
+| Eye to hand | The board stays fixed on the gripper. Solve for camera → base. |
 
-Inverting the undamped inlier Schur complement estimates marginal parameter uncertainties. Stereo bundle adjustment initializes $`T_{12}`$ from the polar rotation of summed relative rotations and jointly refines both cameras even across disjoint visible board patches.
+If $`G_i`$ maps gripper to base and $`C_i`$ maps board to camera, the hand-eye solution $`X`$ makes $`G_iXC_i`$ constant for eye in hand or $`G_i^{-1}XC_i`$ constant for eye to hand. Comparing pairs of observations gives the familiar equation $`AX=XB`$.
 
-For hand-eye calibration ($`C_i`$ board-to-camera, $`G_i`$ gripper-to-base, with $`F_i=G_i`$ for eye-in-hand and $`F_i=G_i^{-1}`$ for eye-to-hand), invariance of $`F_i X C_i`$ yields
+[Chapter 4 derives the calibration fits and their uncertainty estimates.](docs/math/04-calibration-handeye-and-lean4.md) · [What the Lean proofs establish](proofs/caracal_bounds/README.md) · [What the tests measure](docs/BENCHMARKS.md)
 
-```math
-A X=X B,\qquad A=F_i^{-1}F_j,\quad B=C_i C_j^{-1},
-```
+## 5. How does a landing pad cover a change of scale?
 
-initialized in closed form via Park–Martin rotation-log alignment and refined jointly on $`\mathrm{SE}(3)`$.
+The width calculation at the top works in reverse. With an 800 px lens, a front-facing 4 m pad spans 64 px at 50 m.
 
-## From fifty meters to three centimeters
+At 1 m it spans 3,200 px. A camera that could see the whole pad now sees a patch.
 
-Descending from `50 m` to `3 cm` onto a `4 m` pad (`1,667:1`) stresses two regimes simultaneously: dense nested checkerboards lose macro contrast at long range, while lateral wind drift at touchdown leaves only a small off-center patch inside the camera frustum with outer pad corners behind the camera plane ($`Z \lt 0`$).
+SC2 encodes one of 4,096 IDs at several scales, all in a common coordinate system.
 
-`SC2` partitions the unit square into three `100%`-binary, radially disjoint bands separated by pure white moats: an outer `[24, 12, 8]` Extended Binary Golay + `8`-sync square border for `27–64 px` small-card and grazing-tilt acquisition, four `18`-sector `[9, 4, 6]_8` Reed–Solomon circular rings for mid-range and partial-arc recovery, and a central punctured two-tier (`64 × 64` and `256 × 256`) concentric-bullseye `[9, 6, 3]_8` coupled-LFSR micro-field with pole-polar perspective disk debiasing and visible-centroid `SE(3)` PnP. Chapter 6 details the ring codes, `511`-period LFSR patch solver and `H0` consensus bounds.
+| Feature | What carries the ID? | What locates the measurement? |
+| --- | --- | --- |
+| Square frame | 24 extended Golay bits | Square edges and eight sync tiles |
+| Four rings | Nine symbols over an eight-element field, each repeated twice per ring | Reference dots on each ring |
+| Medium and fine bullseyes | Data dot direction combined with address dot direction | Patches of addresses at pitches 0.00825 and 0.00075 of the side |
 
-## Further reading and formal proofs
+For a bullseye with address position 1 and data position 4, the recovered symbol is $`1\oplus4=5`$. The address patch tells us **which** of the nine symbols it is. With only a small patch visible, the reader estimates the pose near the measured features first, then shifts the origin back to the pad center.
 
-The [five-chapter mathematical reference](math_details.md) derives the codebook bounds, window thresholds, suffix pruning rules, lens Jacobians and `SC2` constructions. Seventeen core discrete, fixed-point and scale-coverage theorems are machine-checked in Zero-Mathlib Lean 4 under [proofs/caracal_bounds](proofs/caracal_bounds/README.md).
+The physical SVG omits dot fields that would be too small to print under its size rule. The 450 mm marker on the 500 mm sheet has the medium field.
+
+A 4 m marker has both. A successful read still requires enough visible features.
+
+[Chapter 5 works through the nine symbols, addresses and perspective correction.](docs/math/05-scale-continuous-sc2.md) · [Synthetic descent results](docs/DRONE_LANDING_SHOOTOUT.md)

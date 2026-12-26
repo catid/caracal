@@ -1,22 +1,59 @@
-# Printable Calibration Targets & Multi-Scale Landing Pads (12 Ready-to-Print Vector SVGs)
+# Which marker should I print?
 
-Download the SVG matching your paper or rigid board format. Print at **100% Actual Size** with **Fit-to-Page** and automatic scaling disabled. Verify the `100 mm` calibration ruler bar between tick centers with calipers and measure the printed square independently before trusting metric depth. Mount the sheet flat on a rigid, matte substrate.
+For a first camera test, print **[GRID on A4](caracal_grid_a4.svg)** or **[GRID on US Letter](caracal_grid_us_letter.svg)**. Both encode ID 195 on a 180 mm square. Set `profile = CARACAL_GRID` and `side_m = 0.180`.
 
-| Sheet | Media Size (mm) | Profile | Marker Side (mm) | `side_m` (m) | Typical Use Case |
-| :--- | :--- | :--- | ---: | ---: | :--- |
-| [FAR US Letter](caracal_far_us_letter.svg) | 215.9 × 279.4 | `CARACAL_FAR` | 180 | 0.180 | Long-range robot / dock marker |
-| [GRID US Letter](caracal_grid_us_letter.svg) | 215.9 × 279.4 | `CARACAL_GRID` | 180 | 0.180 | Occlusion-tolerant marker + 49-saddle board |
-| [ARRAY16 US Letter](caracal_array16_us_letter.svg) | 215.9 × 279.4 | `CARACAL_ARRAY16` | 180 | 0.180 | 225-saddle intrinsic / stereo calibration board |
-| [SC2 US Letter](caracal_sc2_us_letter.svg) | 215.9 × 279.4 | `CARACAL_SC2` | 180 | 0.180 | Benchtop multi-scale approach & touchdown target |
-| [GRID ISO A4](caracal_grid_a4.svg) | 210 × 297 | `CARACAL_GRID` | 180 | 0.180 | ISO A4 49-saddle board & general fiducial |
-| [ARRAY16 ISO A4](caracal_array16_a4.svg) | 210 × 297 | `CARACAL_ARRAY16` | 180 | 0.180 | ISO A4 225-saddle camera calibration target |
-| [SC2 ISO A4](caracal_sc2_a4.svg) | 210 × 297 | `CARACAL_SC2` | 180 | 0.180 | ISO A4 multi-scale approach & touchdown target |
-| [ARRAY16 ISO A3](caracal_array16_a3.svg) | 297 × 420 | `CARACAL_ARRAY16` | 264 | 0.264 | Large-FOV / fisheye / stereo calibration board |
-| [SC2 ISO A3](caracal_sc2_a3.svg) | 297 × 420 | `CARACAL_SC2` | 264 | 0.264 | Medium UAV / AGV multi-scale docking target |
-| [ARRAY16 US Tabloid](caracal_array16_tabloid_11x17.svg) | 279.4 × 431.8 | `CARACAL_ARRAY16` | 248 | 0.248 | 11×17 in wide-baseline stereo calibration board |
-| [SC2 US Tabloid](caracal_sc2_tabloid_11x17.svg) | 279.4 × 431.8 | `CARACAL_SC2` | 248 | 0.248 | 11×17 in multi-scale docking target |
-| [SC2 500 mm Landing Pad](caracal_sc2_landing_pad_500mm.svg) | 500 × 500 | `CARACAL_SC2` | 450 | 0.450 | Indoor UAV landing pad (`450 mm` marker on `500 mm` media) |
+Use FAR for a simple framed target, ARRAY16 for more calibration points, or SC2 for a camera that approaches the target until the frame disappears from view.
 
-Every sheet encodes **ID 195** (`100%` binary black-and-white vector geometry) with a `100 mm` physical verification ruler and printing instructions in the reserved bottom footer. On the `500 × 500 mm` landing-pad sheet, the printed marker square is **`450 mm` (`side_m = 0.450`)** so the ruler and footer sit outside the quiet zone. Full-bleed `500 mm` (`side_m = 0.500`) and `4.0 m` (`side_m = 4.000`) multi-scale evaluations are reported in [DRONE_LANDING_SHOOTOUT.md](../DRONE_LANDING_SHOOTOUT.md), matching calibrated `SC2` sheets are mirrored in [targets/README.md](../../targets/README.md), and distinct IDs (`0..4095` on `ARRAY16`/`SC2`, `0..3663` on `FAR`/`GRID`) can be generated via `caracal_gen`.
+## What size goes into the detector?
 
-See [docs/USAGE.md](../USAGE.md) for camera calibration and `caracal_gen` CLI options. To regenerate all 12 sheets from a shared build, run `python3 -B tests/printables.py build --write`; omit `--write` to verify byte-identical SVG output and 12/12 end-to-end rasterized 6-DoF pose round trips.
+Every link below opens an SVG for **ID 195**. The last column gives the nominal marker side in meters. The page includes space for margins and a ruler.
+
+| Paper or board | Page size (mm) | Download a marker | `side_m` |
+| --- | ---: | --- | ---: |
+| US Letter | 215.9 × 279.4 | [FAR](caracal_far_us_letter.svg) · [GRID](caracal_grid_us_letter.svg) · [ARRAY16](caracal_array16_us_letter.svg) · [SC2](caracal_sc2_us_letter.svg) | 0.180 |
+| A4 | 210 × 297 | [GRID](caracal_grid_a4.svg) · [ARRAY16](caracal_array16_a4.svg) · [SC2](caracal_sc2_a4.svg) | 0.180 |
+| A3 | 297 × 420 | [ARRAY16](caracal_array16_a3.svg) · [SC2](caracal_sc2_a3.svg) | 0.264 |
+| US Tabloid | 279.4 × 431.8 | [ARRAY16](caracal_array16_tabloid_11x17.svg) · [SC2](caracal_sc2_tabloid_11x17.svg) | 0.248 |
+| Square pad | 500 × 500 | [SC2](caracal_sc2_landing_pad_500mm.svg) | **0.450** |
+
+**The 500 mm sheet carries a 450 mm marker.** Entering 0.500 for that print overstates depth by about 11%. The [SC2 printing guide](../../targets/README.md) explains which details appear at each size.
+
+## How do I check the scale?
+
+1. Print the SVG at **100% actual size**. Disable fit-to-page and automatic scaling. Mount it flat on a matte backing.
+2. Measure between the centers of the 0 and 100 mm ticks. Check the square in both directions. Unequal scaling across the axes calls for a reprint.
+3. Use the measured side of the whole marker in meters, including its built-in light rim. Exclude the page margin, footer and any extra quiet zone.
+
+If the light rim blends into the paper, measure across the outside edges of the dark frame. Divide that width by the fraction below to recover the whole side.
+
+| Marker | Dark frame as a fraction of the side | Example |
+| --- | ---: | --- |
+| FAR | 10/12 | 150 mm across the frame → 180 mm side |
+| GRID | 10/11 | 163.64 mm across the frame → about 180 mm side |
+| SC2 | 0.992 | 446.4 mm across the frame → 450 mm side |
+| ARRAY16 | No frame | 16 cell pitches span the side |
+
+## How do I change the ID?
+
+From the repository root, use the [generator](../../tools/caracal_gen.cpp) in a [CMake build](../../README.md). For example, this makes an A4 sheet with the same dimensions as the GRID example.
+
+```sh
+build/caracal_gen --sheet a4 --profile GRID --id 42 --side-mm 180 grid-42.svg
+```
+
+[Use the print in a camera program](../USAGE.md) · [How the marker works](../../codec_details.md)
+
+<details>
+<summary>How can I verify all 12 files from source?</summary>
+
+With a Linux shared build, run the [sheet test](../../tests/printables.py) from the repository root with Python assertions enabled.
+
+```sh
+python3 -B tests/printables.py build
+```
+
+It generates comparison files in the build directory, checks byte identity, page geometry and ruler ticks, then rasterizes the artwork and checks detection, ID and depth. The allowed relative depth error is below 0.5% in this synthetic view. A physical printer can add its own scale error.
+
+Appending `--write` regenerates the SVGs in this directory.
+
+</details>

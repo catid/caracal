@@ -1,24 +1,50 @@
-# Calibrated `CARACAL_SC2` Printable Targets (4 Vector SVGs)
+# Which SC2 pad fits my camera?
 
-These `100%`-binary vector SVG sheets render `CARACAL_SC2` (`ID 195`, `4,096`-ID space `0..4095`) with an integrated **100 mm verification ruler** for desktop bench testing, lab metrology, and indoor landing-pad trials (the US Tabloid sheet is available alongside these in [docs/printables/README.md](../docs/printables/README.md)):
+Suppose the printer takes 500 mm square stock. The [pad sheet](caracal_sc2_landing_pad_500mm.svg) reserves space for a ruler and prints **450 mm of marker**. Use `CARACAL_SC2`, ID 195 and `side_m = 0.450`.
 
-| File | Sheet Format | Page Size | Marker `side_mm` | Rendered Tiers at `side_mm` |
-| :--- | :--- | :--- | ---: | :--- |
-| [caracal_sc2_us_letter.svg](caracal_sc2_us_letter.svg) | US Letter | `215.9 × 279.4 mm` | `180 mm` | `[24, 12, 8]` Golay border + `4` `[9, 4, 6]_8` rings + `64 × 64` Tier M |
-| [caracal_sc2_a4.svg](caracal_sc2_a4.svg) | ISO A4 | `210.0 × 297.0 mm` | `180 mm` | `[24, 12, 8]` Golay border + `4` `[9, 4, 6]_8` rings + `64 × 64` Tier M |
-| [caracal_sc2_a3.svg](caracal_sc2_a3.svg) | ISO A3 | `297.0 × 420.0 mm` | `264 mm` | `[24, 12, 8]` Golay border + `4` `[9, 4, 6]_8` rings + `64 × 64` Tier M |
-| [caracal_sc2_landing_pad_500mm.svg](caracal_sc2_landing_pad_500mm.svg) | `500 mm` Pad | `500.0 × 500.0 mm` | `450 mm` | `[24, 12, 8]` Golay border + `4` `[9, 4, 6]_8` rings + `64 × 64` Tier M |
+| Download | Page (mm) | Marker (mm) | `side_m` |
+| --- | ---: | ---: | ---: |
+| [US Letter](caracal_sc2_us_letter.svg) | 215.9 × 279.4 | 180 | 0.180 |
+| [A4](caracal_sc2_a4.svg) | 210 × 297 | 180 | 0.180 |
+| [A3](caracal_sc2_a3.svg) | 297 × 420 | 264 | 0.264 |
+| [Square pad](caracal_sc2_landing_pad_500mm.svg) | 500 × 500 | 450 | 0.450 |
 
-## Printing & Metrology Checklist
+These files match the [full print collection](../docs/printables/README.md), which also has [US Tabloid](../docs/printables/caracal_sc2_tabloid_11x17.svg). Print at actual size.
 
-1. Print at **100% Actual Size** (disable *Fit to Page* and printer auto-scaling) on matte stock or rigid matte aluminum-composite sign board.
-2. Measure the **100 mm** bar at the bottom of the sheet with calipers or a steel rule, then measure the printed outer square width and pass that exact value in meters as `cfg.side_m` (`0.450` on the `500 mm` media sheet).
-3. When generating `CARACAL_SC2` vector output through `caracal_render_svg` or `caracal_gen`, concentric ring spots smaller than `0.04 mm` diameter and micro-field satellite discs smaller than `0.10 mm` diameter at the requested `side_mm` are omitted automatically so desktop sheets stay compact (`~270 KiB`) without sub-dot printer clutter (the `256 × 256` punctured Tier F micro-field activates automatically on larger `>= 1.24 m` outdoor landing pads).
+Disable automatic scaling and measure between the 0 and 100 mm ticks. The dark frame spans 99.2% of the nominal marker side.
 
-## Generating Full-Scale `1.5 m – 4.0 m` Outdoor Helipads
+## Why does the center look different on a large print?
 
-To generate a `4.0 m` (`4,000 mm`) outdoor VTOL landing pad carrying the `[24, 12, 8]` Golay + `8`-sync outer frame, all `4` concentric `18`-sector `[9, 4, 6]_8` Reed–Solomon rings, the `64 × 64` Tier M concentric-bullseye micro-field (`33.0 mm` pitch), and the `256 × 256` punctured Tier F micro-field (`3.0 mm` pitch, `0.324 mm` satellite diameter `>= 0.10 mm`) for the `50 m → 3 cm` (`1,667:1`) envelope:
+Each sheet here has a coded square frame, four rings of dots and a central field of bullseyes. On a large enough marker the SVG generator adds a finer field between those bullseyes.
+
+**Generate at the final physical size.** Enlarging a desktop SVG won't add the missing dots. Shrinking a large SVG can put them below the printer's resolution.
+
+| Field | Center spacing as a fraction of the side | First whole-mm side included in SVG | Spacing on a 4 m marker |
+| --- | ---: | ---: | ---: |
+| Medium | 0.00825 | 113 mm | 33 mm |
+| Fine | 0.00075 | 1,235 mm | 3 mm |
+
+<details>
+<summary>Where do the two size cutoffs come from?</summary>
+
+The [SVG renderer](../src/caracal_sc2.cpp) tests the diameter of the address dot, which is 0.108 times the spacing. It omits an entire field below 0.10 mm. At 4,000 mm the fine dot measures 0.108 × 3 = 0.324 mm.
+
+The four larger rings use a separate 0.04 mm diameter cutoff for primary and data dots. These are drawing rules. Check a sample from the printer for distinct dots and white gaps before producing a full pad.
+
+</details>
+
+## How do I make a 4 m marker?
+
+Run the [generator](../tools/caracal_gen.cpp) from the repository root after [building Caracal](../README.md).
 
 ```sh
-build/caracal_gen --profile SC2 --id 195 --side-mm 4000 --quiet 0.02 helipad_4000mm.svg
+build/caracal_gen --profile SC2 --id 195 --side-mm 4000 --quiet 0.02 pad.svg
 ```
+
+This adds 80 mm of white space per edge. The SVG is **4,160 mm** wide and the detector needs **`side_m = 4.000`**.
+
+Use `--quiet 0` for artwork exactly 4 m wide. You can choose IDs from 0 through 4095.
+
+For a centered, front-facing view, multiply the marker side by focal length in pixels and divide by depth in the same length units. At 50 m with an 800 px lens, a 4 m marker spans 64 px. Close in, check whether the visible patch still contains enough bullseyes to identify the pad.
+
+[See the synthetic descent tests](../docs/DRONE_LANDING_SHOOTOUT.md) · [How SC2 reads a crop](../docs/math/05-scale-continuous-sc2.md) · [Configure a detector](../docs/USAGE.md)
