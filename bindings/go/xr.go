@@ -17,14 +17,12 @@ import (
 )
 
 const (
-	XRAnchor  = C.CARACAL_XR_ANCHOR
-	XRTag32   = C.CARACAL_XR_TAG32
-	XRUUID128 = C.CARACAL_XR_UUID128
-	XRPublic  = C.CARACAL_XR_PUBLIC
-	XRSecret  = C.CARACAL_XR_SECRET
+	XRAnchor = C.CARACAL_XR_ANCHOR
+	XRPublic = C.CARACAL_XR_PUBLIC
+	XRSecret = C.CARACAL_XR_SECRET
 )
 
-// XRPrint measures the active square including any black frame in meters.
+// XRPrint measures the 16-cell active square in meters, excluding the quiet zone.
 // Leave Key zero for XRPublic. XRSecret requires a private, nonzero key.
 type XRPrint struct {
 	Profile, Tenant, KeyMode uint32
@@ -64,7 +62,7 @@ func (m XRPrint) write(c *C.caracal_xr_print_t) {
 }
 
 // EncodeGrid returns the padded side and one byte per cell, 1 for ink.
-// Pack IDs little endian with zero high bits, or supply the UUID octets.
+// Pack the 15-bit ID little endian with all unused bits zero.
 func (m XRPrint) EncodeGrid(payload [16]byte) (int, []byte, error) {
 	var c C.caracal_xr_print_t
 	m.write(&c)

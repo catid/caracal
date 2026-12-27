@@ -50,6 +50,7 @@ constexpr Sip start(const uint8_t *key) {
 constexpr uint8_t katKey[] = {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};
 static_assert(start(katKey).finish(0) == 0x726fdb47dd0e0e31ULL);
 constexpr uint64_t mask40 = (uint64_t(1) << 40) - 1;
+constexpr uint64_t mask15 = (uint64_t(1) << kPayloadBits) - 1;
 
 void clear(void *dst, size_t n) {
   auto *p = static_cast<volatile uint8_t *>(dst);
@@ -61,7 +62,7 @@ void clear(void *dst, size_t n) {
 caracal_status_t validate(const caracal_xr_print_t &m) {
   if (m.abi_version != CARACAL_ABI_VERSION || m.struct_size != sizeof(m))
     return CARACAL_ABI_MISMATCH;
-  if (m.reserved || m.print < CARACAL_XR_ANCHOR || m.print > CARACAL_XR_UUID128 ||
+  if (m.reserved || m.print != CARACAL_XR_ANCHOR ||
       !(m.side_m > 0 && m.side_m <= 1e6))
     return CARACAL_INVALID_ARGUMENT;
   unsigned nonzero = 0, diff = 0;
@@ -76,15 +77,14 @@ caracal_status_t validate(const caracal_xr_print_t &m) {
 }
 
 Check::Check(const caracal_xr_print_t &m) {
-  const auto &p = profile(m.print);
-  payload = p.payload;
+  const auto &p = profile();
   tenantHi = m.tenant >> 16;
   // The domain prefix has ten bytes. Only the first eight bytes form a
   // complete invariant word, so carry the last two into each suffix.
   Sip s = start(m.key_mode == CARACAL_XR_PUBLIC ? publicKey : m.key);
-  uint64_t domain = payload == 128 ? 0x01425443 : 0x02425443;
+  constexpr uint64_t domain = 0x02425443ULL;
   s.absorb(domain | (uint64_t(p.letter) << 32) |
-           (uint64_t(payload) << 40) | (uint64_t(m.tenant) << 48));
+           (uint64_t(kPayloadBits) << 40) | (uint64_t(m.tenant) << 48));
   a = s.a;
   b = s.b;
   c = s.c;
@@ -96,37 +96,23 @@ Check::~Check() { clear(this, sizeof(*this)); }
 
 uint64_t Check::tag(const Bits &m) const {
   Sip s{a, b, c, d};
-  uint64_t tail;
-  if (payload == 128) {
-    s.absorb(tenantHi | (m.w[0] << 16));
-    s.absorb((m.w[0] >> 48) | (m.w[1] << 16));
-    tail = (26ULL << 56) | (m.w[1] >> 48);
-  } else {
-    uint64_t id = m.w[0] & ((uint64_t(1) << payload) - 1);
-    tail = (uint64_t(payload == 15 ? 12 : 14) << 56) | tenantHi | (id << 16);
-  }
+  uint64_t id = m.w[0] & mask15;
+  uint64_t tail = (12ULL << 56) | tenantHi | (id << 16);
   uint64_t out = s.finish(tail) & mask40;
   clear(&s, sizeof(s));
-  // CTB2's involutive labeling spreads a one-bit check typo across
-  // 39 input positions. CTB1 UUIDs keep the unmodified 40-bit check.
-  if (payload != 128)
-    out ^= (0 - uint64_t(std::popcount(out) & 1)) & mask40;
+  // Involutive labeling spreads a one-bit check typo across 39 input positions.
+  out ^= (0 - uint64_t(std::popcount(out) & 1)) & mask40;
   return out;
 }
 
 bool Check::matches(const Bits &m) const {
-  uint64_t field = m.w[payload / 64] >> (payload & 63);
-  if (payload == 32)
-    field |= m.w[1] << 32;
+  uint64_t field = m.w[0] >> kPayloadBits;
   return ((field ^ tag(m)) & mask40) == 0;
 }
 
 Bits Check::pack(const uint8_t bytes[16]) const {
-  Bits m{{load64(bytes), load64(bytes + 8), 0, 0}};
-  uint64_t mac = tag(m);
-  m.w[payload / 64] |= mac << (payload & 63);
-  if (payload == 32)
-    m.w[1] = mac >> 32;
+  Bits m{{load64(bytes) & mask15, 0, 0, 0}};
+  m.w[0] |= tag(m) << kPayloadBits;
   return m;
 }
 } // namespace caracal::xr

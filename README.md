@@ -22,9 +22,9 @@ We timed detection and pose on one CPU core using matched views. In this table C
 | **Caracal GRID** | 2.791 ms | 100.00% | 0.265 mm | 0.006° |
 | **Caracal ARRAY16** | 3.636 ms | 100.00% | **0.014 mm** | **0.005°** |
 | **Caracal SC2** | 2.751 ms | 100.00% | 0.076 mm | 0.017° |
-| AprilTag 3.4.5 (C, `dec=1`) | 18.271 ms | 100.00% | 1.099 mm | 0.038° |
-| AprilTag 3.4.5 (C, `dec=2`) | 3.999 ms | 100.00% | 1.097 mm | 0.042° |
-| OpenCV 4.13.0 ArUco (`6x6_1000`) | **1.517 ms** | 87.50% | 0.652 mm | 0.088° |
+| AprilTag (C, `dec=1`) | 18.271 ms | 100.00% | 1.099 mm | 0.038° |
+| AprilTag (C, `dec=2`) | 3.999 ms | 100.00% | 1.097 mm | 0.042° |
+| OpenCV ArUco (`6x6_1000`) | **1.517 ms** | 87.50% | 0.652 mm | 0.088° |
 | OpenCV ChArUco (5×5) | 2.436 ms | 100.00% | 1.110 mm | 0.082° |
 | OpenCV AprilTag (36h11) | 50.850 ms | 100.00% | 0.908 mm | 0.059° |
 | STag (C++, HD15) | 4.307 ms | 98.44% | 1.371 mm | 0.081° |
@@ -40,7 +40,7 @@ GRID and ARRAY16 can locate the print from its interior when corners disappear. 
 | 70% half-plane occlusion | **ARRAY16** 100.00% at 1.893 mm | 0.00% recall for every baseline in this test |
 | 40 px motion blur | **GRID** with `MOTION_BLUR` 100.00% at 5.625 mm | ArUco 95.31% at 71.235 mm. AprilTag `dec=2` 29.69% at 4.828 mm. AprilTag `dec=1`, ChArUco and STag 0.00% |
 | 50 m → 3 cm descent (1,667×) | **SC2** 100.00% on-axis and 99.78% with a 180 mm wind offset across the descent. **1 µm** at 3 cm in both cases | Both three-level AprilTag pads (center-nested 36h11 and recursive Custom48h12 + 36h11) reached 3.12% at 0.50 m off-axis and 0.00% at 3 cm |
-| Hostile clutter | **0 / 288** frames with false positives and **0 crashes** for every profile | AprilTag and OpenCV matched both results. The STag build crashed on 10 / 288 frames |
+| Hostile clutter | **0 / 288** frames with false positives and **0 crashes** for each of FAR, GRID, ARRAY16 and SC2 | AprilTag and OpenCV matched both results. The STag build crashed on 10 / 288 frames |
 
 [See all 270 results from 21,568 detector evaluations](docs/BENCHMARKS.md#baseline-fiducial-shootout-same-machine-single-core), including full-frame timings, missed reads and the test setup.
 
@@ -56,9 +56,7 @@ Specific [multi-scale landing markers](https://patents.google.com/patent/EP42737
 | **GRID** | You want a framed marker that also works close up | The frame and body colors, or a resolved patch of patterned cells | 0–3663 |
 | **ARRAY16** | You're measuring a work surface or calibrating a lens | Part of a borderless 16 × 16 array with up to 225 interior crossings | 0–4095 |
 | **SC2** | You're approaching a landing pad | A coded frame, rings of dots or a patch of small bullseyes | 0–4095 |
-| **`CARACAL_XR_ANCHOR`** | A hand may cover much of the marker | Internal checkers and coded cells in a borderless 16 × 16 square | 15-bit ID |
-| **`CARACAL_XR_TAG32`** | You want to print an existing 32-bit ID | A 12 × 12 field and portions of at least three frame sides | 32-bit ID |
-| **`CARACAL_XR_UUID128`** | Each object already has a UUID | A 16 × 16 field and portions of at least three frame sides | 128-bit UUID |
+| **`CARACAL_XR_ANCHOR`** | A hand may cover much of the marker | Internal checkers and coded cells in a borderless 16 × 16 square | 0–32767 (15 bits) |
 
 One call searches one profile. `caracal_detect` can return multiple FAR, GRID, ARRAY16 or SC2 markers, including copies of the same ID. [`caracal_xr_detect`](docs/USAGE.md#how-do-i-print-and-track-a-monochrome-xr-marker) returns one verified marker and its pose, or no hit. A crop needs enough visible detail to distinguish the ID and locate the patch.
 
@@ -68,13 +66,24 @@ One call searches one profile. `caracal_detect` can return multiple FAR, GRID, A
 
 ### How does monochrome XR read through an occlusion?
 
-![Real libcaracal renders of CARACAL_XR_ANCHOR, CARACAL_XR_TAG32, and CARACAL_XR_UUID128](docs/images/08_caracal_xr_profiles.png)
+![Clean CARACAL_XR_ANCHOR print on the left. On the right, libcaracal gets a cold lock on ID 42 with 55% occlusion and 4/4 corners hidden.](docs/images/08_caracal_xr_profiles.png)
 
-Cover all four corners of an **Anchor** and the camera can still find its pose from the checkers inside. Anchor recovered **66/66** synthetic camera views both cold and with a pose prior. The tests included fingers and other masks covering up to **55%** of the print, plus a separate glare test.
+With **55% of the print covered**, the opening on the right exposes **72 of 160 coded cells**. The reader finds the grid from the interior checkers, verifies the ID and projects the four hidden corners from the fitted pose. In the [camera tests](docs/BENCHMARKS.md#camera-recall-and-pose), Anchor recovers **66/66** synthetic views both from a cold start and with a pose prior.
 
-Anchor and Tag32 use a [**2D toroidal spread**](codec_details.md#how-does-the-2d-torus-walk-work) to print consecutive coded bits far apart. Put them back in order and one solid occlusion can break into short gaps of **2–3 bits**. The `ZTCC-32` decoder uses evidence on both sides of each gap to follow the message through its trellis. UUID128 uses widely separated pairs and [eBCH with ordered statistics decoding](codec_details.md#why-does-uuid128-use-antipodal-ebch-and-osd).
+Anchor spreads consecutive coded bits across the print with a [2D toroidal walk](codec_details.md#how-does-the-2d-torus-walk-work). In decoder order, a single strip covering the print can leave isolated missing bits and short gaps of **2–3 bits**. The [ZTCC-32 decoder](codec_details.md#how-does-ztcc-32-bridge-a-gap) uses evidence on both sides of a gap to recover the message.
 
-With **56%** of Anchor covered in a separate [timing test](docs/BENCHMARKS.md#monochrome-xr--2d-toroidal-ztcc-32-benchmarks), median decode time including the 40-bit SipHash-2-4 check was **0.66 µs** on native AVX-512BW and **1.05 µs** on V8 WASM SIMD128. The full **640×640** tracking call, including **6-DoF pose**, took **50.3 µs** on AVX-512BW.
+The [timing test](docs/BENCHMARKS.md#single-core-latency) compares a clean `CARACAL_XR_ANCHOR` with a **56% occlusion** covering nine of 16 columns. The table gives medians on one pinned core. **Decode** includes the 40-bit SipHash-2-4 check. **Track** includes decoding and 6-DoF pose refinement on a **640×640** frame with a pose prior.
+
+| Backend | Decode, clean | Decode, 56% | Track, clean | Track, 56% |
+| --- | ---: | ---: | ---: | ---: |
+| AVX-512BW | 0.59 µs (Clang 20)<br>0.67 µs (GCC 13) | **0.60 µs** (Clang 20)<br>0.79 µs (GCC 13) | 65.4 µs | **45.8 µs** |
+| AVX2 | 0.68 µs | 0.69 µs | 65.6 µs | **45.8 µs** |
+| ARMv8.0-A NEON (`gemini2`) | 0.88 µs | 0.91 µs | 90.8 µs | 60.7 µs |
+| V8 WASM SIMD128 | 1.02 µs | **0.90 µs** | 77.2 µs | **54.7 µs** |
+
+Anchor records **0 / 1,214** false accepts on natural clutter. ASan+UBSan+LSan report **0 leaks**.
+
+The [five-way SHA-256 comparison](docs/BENCHMARKS.md#detection-records-and-module-sizes) confirms byte-identical detection records across x86-64 GCC and Clang, ARMv8.0-A GCC and both WASM modules. With Brotli-11, SIMD128 measures **378.0 KiB** and Scalar **371.2 KiB**. Both have **0 host imports**.
 
 ## How do I try it?
 
@@ -114,7 +123,7 @@ ctest --test-dir build --output-on-failure
 build/caracal_gen --sheet a4 --profile GRID --id 42 --side-mm 180 grid-42.svg
 ```
 
-All seven profiles ship in one `libcaracal`. The [C99 header](include/caracal/caracal.h) declares [35 exported functions](src/caracal.map), including eight for monochrome XR.
+All five profiles ship in one `libcaracal`. The [C99 header](include/caracal/caracal.h) declares [35 exported functions](src/caracal.map), including eight for monochrome XR.
 
 Allocate a workspace once per concurrent reader and supply the output storage. The native detector makes no heap allocations during a read.
 

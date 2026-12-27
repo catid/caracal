@@ -8,7 +8,7 @@ export const Status = Object.freeze({
   NO_CONVERGENCE: 6,
 });
 export const Profile = Object.freeze({FAR: 0, GRID: 1, ARRAY16: 2, SC2: 3});
-export const XRProfile = Object.freeze({ANCHOR: 1, TAG32: 2, UUID128: 3});
+export const XRProfile = Object.freeze({ANCHOR: 1});
 export const XRKeyMode = Object.freeze({PUBLIC: 1, SECRET: 2});
 export const Backend = Object.freeze({
   AUTO: 0,
@@ -188,7 +188,7 @@ export async function createCaracal(binary) {
     const v = ensureBytes(userBump);
     e.caracal_xr_config_init(config);
     const m = config + 16;
-    v.setUint32(m + 8, integer(marker.print, 1, 3, 'marker.print'), true);
+    v.setUint32(m + 8, integer(marker.print, 1, 1, 'marker.print'), true);
     v.setUint32(m + 12, integer(marker.tenant ?? 0, 0, 0xffffffff, 'tenant'), true);
     const mode = integer(marker.keyMode ?? XRKeyMode.PUBLIC, 1, 2, 'keyMode');
     v.setUint32(m + 16, mode, true);

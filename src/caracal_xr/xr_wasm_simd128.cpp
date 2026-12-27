@@ -22,17 +22,6 @@ inline V odd(V x, V y) {
 inline int first(V x) { return wasm_i16x8_extract_lane(x, 0); }
 #include "forward128.hpp"
 
-void eliminate(Row *rows, int r, int p) {
-  auto *base = reinterpret_cast<const uint8_t *>(rows + r);
-  for (int i = 0; i < 168; ++i) {
-    auto *dst = reinterpret_cast<uint8_t *>(rows + i);
-    V mask = wasm_i32x4_splat(-int(rows[i].code.bit(p) & unsigned(i != r)));
-    for (int j = 0; j < 64; j += 16)
-      wasm_v128_store(dst + j, wasm_v128_xor(wasm_v128_load(dst + j),
-                         masked(mask, wasm_v128_load(base + j))));
-  }
-}
-
 uint32_t distance(const Bits &v, const Weights &w) {
   V bits = wasm_i64x2_splat(0x8040201008040201ULL);
   V sum = splat(0);
@@ -53,6 +42,6 @@ uint32_t distance(const Bits &v, const Weights &w) {
   return wasm_i32x4_extract_lane(mixed, 0) + wasm_i32x4_extract_lane(mixed, 1);
 }
 } // namespace
-const Kernels wasmSimd128{forward, eliminate, distance};
+const Kernels wasmSimd128{forward, distance};
 } // namespace caracal::xr
 #endif

@@ -11,7 +11,7 @@ struct alignas(64) Fixture {
   Decoder decoder;
   caracal_xr_config_t cfg;
   caracal_xr_detection_t hit;
-  int8_t q[32][240];
+  int8_t q[32][kCodedBits];
   uint8_t id[32][16];
   uint8_t image[width*width];
 };
@@ -22,35 +22,34 @@ extern "C" size_t xr_bench_bytes() {
 }
 
 extern "C" int xr_bench_prepare(void *data, int print, int backend, int covered) {
+  if (print != CARACAL_XR_ANCHOR) return 0;
   auto &s = *new (data) Fixture;
   auto &c = s.cfg;
   caracal_xr_config_init(&c);
   caracal_xr_detection_init(&s.hit);
-  c.marker.print = print;
+  c.marker.print = CARACAL_XR_ANCHOR;
   c.marker.side_m = .14;
   c.marker.tenant = 1033;
   c.backend = backend;
   c.camera.fx = c.camera.fy = 1400;
   c.camera.cx = c.camera.cy = (width-1)*.5;
-  const auto &p = profile(print);
+  const auto &p = profile();
   auto &o = c.pose_options;
   o.has_prior_pose = 1;
   o.prior_rotation[0] = o.prior_rotation[4] = o.prior_rotation[8] = 1;
   o.prior_translation[2] = .14*1400/(pitch*p.measured());
-  int columns = !covered ? 0 : print == 1 ? 9 : 4;
+  int columns = covered ? 9 : 0;
   for (int j = 0; j < 32; ++j) {
     auto *id = s.id[j];
     std::memset(id,0,16);
-    for (int i = 0; i < (p.payload+7)/8; ++i)
-      id[i] = uint8_t(41*i+17*j+42);
-    if (p.payload == 15) id[1] &= 127;
+    id[0] = uint8_t(17*j+42);
+    id[1] = uint8_t((41+17*j+42) & 127);
     uint8_t grid[400];
     int n;
     if (caracal_xr_encode_grid(&c.marker,id,grid,sizeof(grid),&n)) return 0;
     for (int i = 0; i < p.coded; ++i) {
       int x = p.place[i]%p.n, y = p.place[i]/p.n;
-      int pad = 1+p.framed();
-      s.q[j][i] = x < columns ? 0 : grid[(y+pad)*n+x+pad] ? 63 : -63;
+      s.q[j][i] = x < columns ? 0 : grid[(y+1)*n+x+1] ? 63 : -63;
     }
   }
   int side = pitch*p.padded(), margin = (width-side)/2;
@@ -60,15 +59,13 @@ extern "C" int xr_bench_prepare(void *data, int print, int backend, int covered)
     return 0;
   if (covered)
     for (int y = 0; y < width; ++y)
-      std::memset(s.image+width*y,111,margin+pitch*(1+p.framed()+columns));
+      std::memset(s.image+width*y,111,margin+pitch*(1+columns));
   return 1;
 }
 
-// A batch uses one prepared tenant and cycles through 32 distinct
-// messages. Timings include channel preparation, FEC and final checks.
 extern "C" int xr_bench_decode(void *data,int calls) {
   auto &s = *static_cast<Fixture *>(data);
-  auto &p = profile(s.cfg.marker.print);
+  const auto &p = profile();
   Check check(s.cfg.marker);
   const auto &ops = kernels(caracal_active_backend(s.cfg.backend));
   int tests = 0;
@@ -111,26 +108,25 @@ int main() {
   std::puts("backend,print,mask,operation,calls_per_batch,checks_per_call,p10_us,median_us,p95_us");
   for (int backend = 1; backend <= 5; ++backend) {
     if (!caracal_available(backend)) continue;
-    for (int print = 1; print <= 3; ++print)
-      for (int covered = 0; covered <= 1; ++covered) {
-        if (!xr_bench_prepare(data,print,backend,covered)) std::abort();
-        for (auto fn : {xr_bench_decode,xr_bench_track}) {
-          bool track = fn==xr_bench_track;
-          int n = track ? 32 : print==3 ? 64 : 1024;
-          double batch[31];
-          int tests = fn(data,n);
-          if (tests<=0) std::abort();
-          for (double &t : batch) {
-            auto begin = Clock::now();
-            if (fn(data,n)!=tests) std::abort();
-            t = std::chrono::duration<double,std::micro>(Clock::now()-begin).count()/n;
-          }
-          std::sort(batch,batch+31);
-          std::printf("%s,%d,%d,%s,%d,%.3f,%.4f,%.4f,%.4f\n",
-                      caracal_backend_name(backend),print,covered,track?"track":"decode",
-                      n,double(tests)/n,batch[3],batch[15],batch[29]);
+    for (int covered = 0; covered <= 1; ++covered) {
+      if (!xr_bench_prepare(data,CARACAL_XR_ANCHOR,backend,covered)) std::abort();
+      for (auto fn : {xr_bench_decode,xr_bench_track}) {
+        bool track = fn==xr_bench_track;
+        int n = track ? 32 : 1024;
+        double batch[31];
+        int tests = fn(data,n);
+        if (tests<=0) std::abort();
+        for (double &t : batch) {
+          auto begin = Clock::now();
+          if (fn(data,n)!=tests) std::abort();
+          t = std::chrono::duration<double,std::micro>(Clock::now()-begin).count()/n;
         }
+        std::sort(batch,batch+31);
+        std::printf("%s,%d,%d,%s,%d,%.3f,%.4f,%.4f,%.4f\n",
+                    caracal_backend_name(backend),CARACAL_XR_ANCHOR,covered,
+                    track?"track":"decode",n,double(tests)/n,batch[3],batch[15],batch[29]);
       }
+    }
   }
 }
 #endif

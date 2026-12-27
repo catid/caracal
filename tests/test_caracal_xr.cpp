@@ -43,8 +43,7 @@ using Config = caracal_xr_config_t;
 using Bytes = std::array<uint8_t,16>;
 constexpr int width = camera::size;
 constexpr int stride = width+7;
-constexpr int bits[]{0,15,32,128}, coded[]{0,160,128,240};
-constexpr int padded[]{0,18,16,20};
+constexpr int kAnchorBits = 15, kAnchorCoded = 160, kAnchorPadded = 18;
 
 struct Reader {
   Config cfg;
@@ -56,19 +55,18 @@ struct Reader {
   Detection hit;
   int count = 0;
 
-  Reader(int print,int cols = width,int rows = width,int pitch = stride):
+  Reader(int cols = width,int rows = width,int pitch = stride):
     w(cols),h(rows),step(pitch),image(pitch*rows,241),
     scratch(caracal_xr_workspace_size(cols,rows)+2,93),
     ws{scratch.data()+1,scratch.size()-2} {
     caracal_xr_config_init(&cfg);
     caracal_xr_detection_init(&hit);
     auto &m = cfg.marker;
-    m.print = print;
+    m.print = CARACAL_XR_ANCHOR;
     m.tenant = 0x12345678;
     m.side_m = .14;
-    for (int i = 0; i < (bits[print]+7)/8; ++i)
-      id[i] = uint8_t(0x42+53*i);
-    if (print == 1) id[1] &= 127;
+    id[0] = 0x42;
+    id[1] = uint8_t((0x42+53)&127);
     cfg.camera.fx = 1400;
     cfg.camera.fy = 1375;
     cfg.camera.cx = (w-1)*.5;
@@ -79,7 +77,7 @@ struct Reader {
     watching = true;
     auto status = caracal_xr_encode_grid(&cfg.marker,id.data(),grid,sizeof(grid),&side);
     watching = false;
-    REQUIRE(status == CARACAL_OK && side == padded[cfg.marker.print]);
+    REQUIRE(status == CARACAL_OK && side == kAnchorPadded);
   }
   void digital() {
     cfg.camera.fy = cfg.camera.fx;
@@ -105,10 +103,9 @@ struct Reader {
     REQUIRE(count == 0 && !std::memcmp(&hit,&copy,sizeof(copy)));
   }
   void check() const {
-    int p = cfg.marker.print;
     REQUIRE(hit.abi_version == 1 && hit.struct_size == sizeof(hit));
-    REQUIRE(hit.print == unsigned(p) && hit.tenant == cfg.marker.tenant);
-    REQUIRE(hit.payload_bits == unsigned(bits[p]));
+    REQUIRE(hit.print == CARACAL_XR_ANCHOR && hit.tenant == cfg.marker.tenant);
+    REQUIRE(hit.payload_bits == unsigned(kAnchorBits));
     REQUIRE(!std::memcmp(id.data(),hit.payload,16));
     REQUIRE(hit.point_count >= 6 && hit.point_count <= 64);
     REQUIRE(hit.tests >= 1 && hit.tests <= 64 && hit.hard_errors <= 4);
@@ -116,7 +113,7 @@ struct Reader {
     unsigned count = 0;
     for (int i = 0; i < 240; ++i) {
       count += (hit.visible[i/8]>>(i%8))&1;
-      if (i >= coded[p]) REQUIRE(!hit.visible[i/8]);
+      if (i >= kAnchorCoded) REQUIRE(!hit.visible[i/8]);
     }
     REQUIRE(count == hit.visible_cells);
     auto &pose = hit.pose;
@@ -164,7 +161,7 @@ void contract() {
   }
   REQUIRE(caracal_xr_workspace_size(32,32)>0);
   REQUIRE(caracal_xr_workspace_size(16384,16384)>0);
-  Reader t(1);
+  Reader t;
   auto &m = t.cfg.marker;
   REQUIRE(t.cfg.abi_version == 1 && m.abi_version == 1 && m.struct_size == sizeof(m));
   REQUIRE(t.cfg.struct_size == sizeof(Config) && !t.cfg.reserved && !t.cfg.backend);
@@ -180,9 +177,11 @@ void contract() {
     *v = 1; t.reject(invalid); *v = 0;
   }
   for (auto &v : t.hit.reserved) {v = 1; t.reject(invalid); v = 0;}
-  for (auto v : {0u,4u,UINT32_MAX}) {
+  for (auto v : {0u,2u,3u,4u,UINT32_MAX}) {
     m.print = v; t.reject(invalid);
-    m.print = 1;
+    m.print = CARACAL_XR_ANCHOR;
+  }
+  for (auto v : {0u,3u,4u,UINT32_MAX}) {
     m.key_mode = v; t.reject(invalid);
     m.key_mode = CARACAL_XR_PUBLIC;
   }
@@ -223,6 +222,7 @@ void contract() {
   REQUIRE(grid(nullptr)==invalid);
   ++m.struct_size; REQUIRE(grid(&m)==abi); --m.struct_size;
   ++m.reserved; REQUIRE(grid(&m)==invalid); --m.reserved;
+  m.print = 2; REQUIRE(grid(&m)==invalid); m.print = CARACAL_XR_ANCHOR;
   ++m.key[3]; REQUIRE(grid(&m)==invalid); t.reject(invalid); --m.key[3];
   m.key_mode = CARACAL_XR_SECRET;
   REQUIRE(grid(&m)==invalid); t.reject(invalid);
@@ -242,37 +242,31 @@ void contract() {
 }
 
 void knownGrids() {
-  // Packed row-major grids, low bit first. Independent register-order
-  // encoder and SipHash vectors, tenant 0, public zero and secret 42.
-  constexpr const char *expected[][2]{
-    {"4c586a62965560a6b03b1a19ee888547b6e9645a62990649a51aa0d8b41a95085a852aa80000",
-     "c2d06e2a144562d63052c6516a8b8561a570f854265517488600d09416165d1b49a7a0a80000"},
-    {"7ffe58d255ea70127232435e5aae4b5e7b6a4922463e6f3e73727ffe0000",
-     "7ffe515259a272de723e651e6bfe593e4b626aa2573e7aa67f227ffe0000"},
-    {"7fffe587527449e754825ac1a5a982692726888a4e39245d467d23e7d35a7b396759fe5b7c67a33a6fd367fffe00000",
-     "7fffe787b26548e7540e56c1a7b96a6bcf26a49a4eb12454467c29e64b5a7b7967d0fe5b6e6663aa6ed567fffe00000"}};
-  for (int p = 1; p <= 3; ++p)
-    for (int secret = 0; secret <= 1; ++secret) {
-      Reader t(p);
-      t.cfg.marker.tenant = 0;
-      t.id = {};
-      if (secret) {
-        t.id[0] = 42;
-        t.cfg.marker.key_mode = CARACAL_XR_SECRET;
-        for (int i = 0; i < 16; ++i) t.cfg.marker.key[i] = uint8_t(i);
-      }
-      t.encode();
-      auto *s = expected[p-1][secret];
-      int len = int(std::strlen(s));
-      for (int i = 0; i < t.side*t.side; ++i) {
-        int j = len-1-i/4;
-        int v = j<0 ? 0 : s[j]<='9' ? s[j]-'0' : s[j]-'a'+10;
-        REQUIRE(t.grid[i] == ((v>>(i%4))&1));
-      }
+  // Packed row-major 18x18 Anchor grids, low bit first. Independent
+  // register-order encoder and SipHash vectors, tenant 0, public 0 & secret 42.
+  constexpr const char *expected[2]{
+    "4c586a62965560a6b03b1a19ee888547b6e9645a62990649a51aa0d8b41a95085a852aa80000",
+    "c2d06e2a144562d63052c6516a8b8561a570f854265517488600d09416165d1b49a7a0a80000"};
+  for (int secret = 0; secret <= 1; ++secret) {
+    Reader t;
+    t.cfg.marker.tenant = 0;
+    t.id = {};
+    if (secret) {
+      t.id[0] = 42;
+      t.cfg.marker.key_mode = CARACAL_XR_SECRET;
+      for (int i = 0; i < 16; ++i) t.cfg.marker.key[i] = uint8_t(i);
     }
+    t.encode();
+    auto *s = expected[secret];
+    int len = int(std::strlen(s));
+    for (int i = 0; i < t.side*t.side; ++i) {
+      int j = len-1-i/4;
+      int v = j<0 ? 0 : s[j]<='9' ? s[j]-'0' : s[j]-'a'+10;
+      REQUIRE(t.grid[i] == ((v>>(i%4))&1));
+    }
+  }
 }
 
-// Independently rasterize the unit-grid path at cell centers.
 void svg(const Reader &t) {
   auto m = t.cfg.marker;
   auto *id = t.id.data();
@@ -315,9 +309,9 @@ void svg(const Reader &t) {
   REQUIRE(!std::memcmp(t.grid,ink,t.side*t.side));
 }
 
-void printAndRead(int p,int pitch,bool secret) {
-  int w = padded[p]*pitch;
-  Reader t(p,w,w,w+13);
+void printAndRead(int pitch,bool secret) {
+  int w = kAnchorPadded*pitch;
+  Reader t(w,w,w+13);
   auto &m = t.cfg.marker;
   if (secret) {
     m.key_mode = CARACAL_XR_SECRET;
@@ -349,7 +343,7 @@ void printAndRead(int p,int pitch,bool secret) {
       REQUIRE(im[y*t.step+x]==v);
     }
   t.accept(true);
-  REQUIRE(t.hit.visible_cells==unsigned(coded[p]) && t.hit.hard_errors==0);
+  REQUIRE(t.hit.visible_cells==unsigned(kAnchorCoded) && t.hit.hard_errors==0);
   t.prior();
   REQUIRE(std::abs(t.hit.pose.pose.translation[2]-t.cfg.pose_options.prior_translation[2])<.001);
   t.accept(true);
@@ -360,7 +354,6 @@ void printAndRead(int p,int pitch,bool secret) {
   }
   ++m.tenant; t.reject(CARACAL_OK); --m.tenant;
   if (secret) {m.key[3]^=1; t.reject(CARACAL_OK); m.key[3]^=1;}
-  // A camera prior cannot authorize a blank image or a reflection.
   for (int y = 0; y < w; ++y)
     std::reverse(im+y*t.step,im+y*t.step+w);
   t.reject(CARACAL_OK);
@@ -368,18 +361,18 @@ void printAndRead(int p,int pitch,bool secret) {
   t.reject(CARACAL_OK);
 }
 
-void damaged(int type) {
+void damaged() {
   using namespace caracal::xr;
   constexpr int pitch = 16;
-  int w = padded[type]*pitch;
-  Reader t(type,w,w,w);
+  int w = kAnchorPadded*pitch;
+  Reader t(w,w,w);
   t.digital();
   t.prior();
-  const auto &p = profile(type);
+  const auto &p = profile();
   for (int i = 0; i < 5; ++i) {
-    int j = p.place[type==3 ? 239-i : i];
-    int x = (j%p.n+1+p.framed())*pitch;
-    int y = (j/p.n+1+p.framed())*pitch;
+    int j = p.place[i];
+    int x = (j%p.n+1)*pitch;
+    int y = (j/p.n+1)*pitch;
     for (int a = 0; a < pitch; ++a)
       for (int b = 0; b < pitch; ++b)
         t.image[(y+a)*w+x+b] ^= 255;
@@ -389,18 +382,8 @@ void damaged(int type) {
       REQUIRE(t.hit.hard_errors==unsigned(i+1));
     }
   }
-  if (p.framed()) {
-    t.digital();
-    for (int y = 0; y < w; ++y)
-      for (int x = 0; x < w; ++x)
-        if (std::min({x,y,w-1-x,w-1-y}) < 2*pitch)
-          t.image[y*w+x] = 255;
-    t.reject(CARACAL_OK);
-  }
 }
 
-// Exchange public test vectors, including the full C99 output, with V8.
-// These structs have no native pointers. Run on little-endian hosts.
 void parityFile(const char *path) {
   FILE *file = std::fopen(path,"wb");
   REQUIRE(file);
@@ -411,61 +394,53 @@ void parityFile(const char *path) {
     REQUIRE(std::fwrite(t.image.data(),t.w*t.w,1,file)==1);
     REQUIRE(std::fwrite(&t.hit,sizeof(Detection),1,file)==1);
   };
-  for (int type = 1; type <= 3; ++type) {
-    int w = padded[type]*24;
-    Reader t(type,w,w,w);
-    t.digital();
-    for (bool cover : {false,true}) {
-      if (cover) {
-        int end = type==1 ? 24*10 : 24*6;
-        for (int y = 0; y < w; ++y)
-          std::fill_n(t.image.data()+y*w,end,uint8_t(98));
-      }
-      t.cfg.pose_options = {};
-      record(t);
-      t.prior();
-      record(t);
+  int w = kAnchorPadded*24;
+  Reader t(w,w,w);
+  t.digital();
+  for (bool cover : {false,true}) {
+    if (cover) {
+      int end = 24*10;
+      for (int y = 0; y < w; ++y)
+        std::fill_n(t.image.data()+y*w,end,uint8_t(98));
     }
-    Reader noisy(type,width,width,width);
-    camera::Scene scene({55,camera::Plane,.25,2.4},4721+type);
-    scene.render(noisy.cfg,noisy.grid,noisy.side,noisy.image.data(),width);
-    record(noisy);
-    // Use the same estimate at both ends of the wire. The trig library
-    // used to create the synthetic truth can differ across host systems.
-    auto &prior = noisy.cfg.pose_options;
-    prior.has_prior_pose = 1;
-    std::copy_n(noisy.hit.pose.pose.rotation,9,prior.prior_rotation);
-    std::copy_n(noisy.hit.pose.pose.translation,3,prior.prior_translation);
-    prior.prior_translation[0] += .0002;
-    prior.prior_translation[2] += .0003;
-    record(noisy);
+    t.cfg.pose_options = {};
+    record(t);
+    t.prior();
+    record(t);
   }
+  Reader noisy(width,width,width);
+  camera::Scene scene({55,camera::Plane,.25,2.4},4722);
+  scene.render(noisy.cfg,noisy.grid,noisy.side,noisy.image.data(),width);
+  record(noisy);
+  auto &prior = noisy.cfg.pose_options;
+  prior.has_prior_pose = 1;
+  std::copy_n(noisy.hit.pose.pose.rotation,9,prior.prior_rotation);
+  std::copy_n(noisy.hit.pose.pose.translation,3,prior.prior_translation);
+  prior.prior_translation[0] += .0002;
+  prior.prior_translation[2] += .0003;
+  record(noisy);
   REQUIRE(!std::fclose(file));
 }
 
-void wrongChecks(int type) {
+void wrongChecks() {
   using namespace caracal::xr;
   constexpr int pitch = 12;
-  int w = padded[type]*pitch;
-  Reader t(type,w,w,w);
+  int w = kAnchorPadded*pitch;
+  Reader t(w,w,w);
   t.digital();
   t.prior();
-  const auto &p = profile(type);
+  const auto &p = profile();
   auto m = Check(t.cfg.marker).pack(t.id.data());
-  // CTB2 complements the other 39 input bits on a logical typo.
-  // Also test errors introduced after labeling. UUID uses CTB1.
-  int changes = type==3 ? 40 : 80;
-  for (int j = 0; j < changes; ++j) {
+  for (int j = 0; j < 80; ++j) {
     auto wrong = m;
-    if (j < 40 && type!=3)
+    if (j < 40)
       for (int b = p.payload; b < p.k(); ++b) wrong.toggle(b);
     wrong.toggle(p.payload+j%40);
     uint8_t active[256];
     activeGrid(p,encode(p,wrong),active);
-    int pad = pitch*(1+p.framed());
     for (int y = 0; y < p.n*pitch; ++y)
       for (int x = 0; x < p.n*pitch; ++x)
-        t.image[(y+pad)*w+x+pad] = active[y/pitch*p.n+x/pitch] ? 0 : 255;
+        t.image[(y+pitch)*w+x+pitch] = active[y/pitch*p.n+x/pitch] ? 0 : 255;
     t.reject(CARACAL_OK);
   }
 }
@@ -478,9 +453,8 @@ struct Sweep {
     auto &cfg = t.cfg;
     auto &m = cfg.marker;
     cfg.pose_options.has_prior_pose = 0;
-    for (int i = 0; i < (bits[m.print]+7)/8; ++i)
-      t.id[i] = uint8_t(scene.random()*256);
-    if (m.print==1) t.id[1] &= 127;
+    t.id[0] = uint8_t(scene.random()*256);
+    t.id[1] = uint8_t(scene.random()*256) & 127;
     t.encode();
     scene.render(cfg,t.grid,t.side,t.image.data(),t.step);
     for (int i = 0; i < 2; ++i) {
@@ -488,8 +462,8 @@ struct Sweep {
       REQUIRE(t.run()==CARACAL_OK);
       double mm = scene.mm(t.hit.pose.pose), angle = scene.angle(t.hit.pose.pose);
       if (t.count!=1 || mm >= (e.shape==camera::Four ? 1. : 2.) || angle >= 1) {
-        std::fprintf(stderr,"XR print=%u seed=%u tilt=%g shape=%d area=%g gamma=%g blur=%g motion=%d prior=%d count=%d mm=%.4f deg=%.4f\n",
-             m.print,seed,e.tilt,e.shape,e.fraction,e.gamma,e.sigma,e.motion,i,t.count,mm,angle);
+        std::fprintf(stderr,"XR anchor seed=%u tilt=%g shape=%d area=%g gamma=%g blur=%g motion=%d prior=%d count=%d mm=%.4f deg=%.4f\n",
+             seed,e.tilt,e.shape,e.fraction,e.gamma,e.sigma,e.motion,i,t.count,mm,angle);
         continue;
       }
       ++successes[i];
@@ -510,18 +484,18 @@ struct Sweep {
     }
     ++cases;
   }
-  void report(int p) {
-    std::printf("XR %d camera cold %u/%u tracked %u/%u worst %.4f mm %.4f deg\n",
-                p,successes[0],cases,successes[1],cases,maxMm,maxAngle);
+  void report() {
+    std::printf("XR anchor camera cold %u/%u tracked %u/%u worst %.4f mm %.4f deg\n",
+                successes[0],cases,successes[1],cases,maxMm,maxAngle);
     REQUIRE(successes[0] == cases && successes[1] == cases);
   }
 };
 
-void cameras(int p) {
+void cameras() {
   using namespace camera;
-  Reader t(p);
+  Reader t;
   Sweep sweep;
-  uint32_t seed = 92157+933947*p;
+  uint32_t seed = 92157+933947;
   auto test = [&](Exposure e,bool parity = false) {
     seed = seed*1664525u+1013904223u;
     sweep.run(t,e,seed,parity);
@@ -535,8 +509,7 @@ void cameras(int p) {
     test({50,Plane,.25,g});
     if (g != 1) test({50,Plane,.25,1/g});
   }
-  for (double area : {.50,.55,.33,.25}) {
-    if (!(p==1 ? area>=.5 : p==2 ? area==.33 : area==.25)) continue;
+  for (double area : {.50,.55}) {
     for (Shape shape : {Plane,Corner,Disk,Fingers}) {
       test({45,shape,area},true);
       test({50,shape,area,1,.8,0,128});
@@ -546,11 +519,9 @@ void cameras(int p) {
     for (double shade : {30.,190.})
       test({48,Plane,area,1,.8,0,shade});
   }
-  if (p==1) {
-    for (double tilt : {0.,45.,60.,70.})
-      for (double gamma : {1.,2.4,1/2.4}) test({tilt,Four,.38,gamma},gamma==1);
-    test({45,Clear,0,1,.8,0,92,0,true});
-  }
+  for (double tilt : {0.,45.,60.,70.})
+    for (double gamma : {1.,2.4,1/2.4}) test({tilt,Four,.38,gamma},gamma==1);
+  test({45,Clear,0,1,.8,0,92,0,true});
   for (auto model : {CARACAL_BROWN_CONRADY,CARACAL_KANNALA_BRANDT}) {
     t.cfg.camera.model = model;
     t.cfg.camera.k1 = -.22;
@@ -563,11 +534,11 @@ void cameras(int p) {
   o.ang_vel_rad_s[1] = .25;
   o.lin_vel_m_s[0] = .08;
   test({41});
-  sweep.report(p);
+  sweep.report();
 }
 
-void negatives(int p) {
-  Reader t(p);
+void negatives() {
+  Reader t;
   uint32_t rnd = 788655;
   for (int k = 0; k < 14; ++k) {
     for (int y = 0; y < width; ++y)
@@ -587,21 +558,18 @@ void negatives(int p) {
 void corpus(const char *file) {
   FILE *input = std::fopen(file,"rb");
   REQUIRE(input);
-  Reader t(1,width,width,width);
+  Reader t(width,width,width);
   int frames = 0;
   for (;;) {
     size_t n = std::fread(t.image.data(),1,t.image.size(),input);
     if (!n) break;
     REQUIRE(n == t.image.size());
-    for (int p = 1; p <= 3; ++p) {
-      t.cfg.marker.print = p;
-      t.reject(CARACAL_OK);
-    }
+    t.reject(CARACAL_OK);
     ++frames;
   }
   REQUIRE(std::feof(input) && !std::ferror(input) && frames);
   std::fclose(input);
-  std::printf("XR natural clutter 0/%d across three profiles\n",frames*3);
+  std::printf("XR anchor natural clutter 0/%d\n",frames);
 }
 } // namespace
 
@@ -616,15 +584,13 @@ int main(int argc,char **argv) {
   }
   contract();
   knownGrids();
-  for (int p = 1; p <= 3; ++p) {
-    printAndRead(p,12,false);
-    printAndRead(p,23,true);
-    printAndRead(p,48,false);
-    damaged(p);
-    wrongChecks(p);
-    negatives(p);
-    cameras(p);
-  }
+  printAndRead(12,false);
+  printAndRead(23,true);
+  printAndRead(48,false);
+  damaged();
+  wrongChecks();
+  negatives();
+  cameras();
   REQUIRE(allocations == 0);
-  std::puts("XR contracts, prints, 200 check-field negatives, camera sweeps and backend parity passed");
+  std::puts("XR Anchor contracts, prints, 80 check-field negatives, 66/66 camera sweeps and backend parity passed");
 }

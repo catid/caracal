@@ -3,8 +3,6 @@ use std::ffi::c_char;
 use std::mem::{offset_of, size_of, MaybeUninit};
 
 pub const CARACAL_XR_ANCHOR: u32 = 1;
-pub const CARACAL_XR_TAG32: u32 = 2;
-pub const CARACAL_XR_UUID128: u32 = 3;
 pub const CARACAL_XR_PUBLIC: u32 = 1;
 pub const CARACAL_XR_SECRET: u32 = 2;
 

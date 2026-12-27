@@ -38,15 +38,13 @@ try {
 }
 ```
 
-Expect about **0.766 m**. `xrEncodeGrid` returns the padded side and row-major ink bytes (1 for ink). `xrRenderSvg` returns a string. `xrRender` returns a grayscale `Uint8Array`. Use an integer pitch of at least 12 pixels per padded cell. The 18-cell Anchor here uses 16 pixels per cell.
+Use `XRProfile.ANCHOR` with a 16-byte `Uint8Array`. Write the 15-bit ID (0–32767) little-endian in the first two bytes and leave all unused bits zero.
 
-| `marker.print` | Payload in a 16-byte `Uint8Array` | Measured / padded cells per side |
-| --- | --- | ---: |
-| `XRProfile.ANCHOR` | 15-bit little-endian ID | 16 / 18 |
-| `XRProfile.TAG32` | 32-bit little-endian ID | 14 / 16 |
-| `XRProfile.UUID128` | UUID octets in the supplied order | 18 / 20 |
+`xrEncodeGrid` returns the padded side and row-major ink bytes (1 for ink). `xrRenderSvg` returns a string. `xrRender` returns a grayscale `Uint8Array`. Use an integer pitch of at least 12 pixels per cell.
 
-Leave all unused ID bits zero. Measure `side_m` including any black frame and excluding the white margin. By default `keyMode` is `XRKeyMode.PUBLIC` and you omit `key`. For secret mode, import `XRKeyMode`, set `keyMode: XRKeyMode.SECRET` and supply a private, nonzero 16-byte `Uint8Array` as `key`. Use the same `tenant` and key settings for rendering and detection.
+Measure `side_m` across the 16 cells of the borderless Anchor. The one-cell white margin on each edge brings the padded side to 18 cells. At 16 pixels per cell the marker spans 256 pixels and the expected depth is **0.766 m**.
+
+By default `keyMode` is `XRKeyMode.PUBLIC` and you omit `key`. For secret mode, import `XRKeyMode`, set `keyMode: XRKeyMode.SECRET` and supply a private, nonzero 16-byte `Uint8Array` as `key`. Use the same `tenant` and key settings for rendering and detection.
 
 ## How do I read live frames?
 

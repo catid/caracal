@@ -231,7 +231,7 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
                 wasm_simd_tus.add(raw_path)
                 if xr:
                     require_hot([r"i16x8\.add_sat_s", r"i16x8\.min_s", r"i16x8\.sub",
-                                 r"i8x16\.shuffle", r"i8x16\.popcnt", r"v128\.xor"])
+                                 r"i8x16\.shuffle", r"i8x16\.popcnt"])
                 ensure(simd_hits, f"Expected WASM SIMD128 instructions in {member}, found 0")
                 ensure(
                     any(m.startswith("i16x8.") for m in simd_hits),
@@ -254,7 +254,6 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
             if xr and "avx" in member:
                 reg = "%zmm" if "avx512" in member else "%ymm"
                 require_hot([rf"\b{op}\b[^\n]*{reg}" for op in ("vpaddsw", "vpminsw", "vpsadbw")])
-                require_hot([rf"\b(?:vpxor\w*|vpternlog\w+)\b[^\n]*{reg}"])
             if "avx512" not in member:
                 ensure(
                     not re.search(
@@ -312,7 +311,7 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
             if "neon" in member:
                 if xr:
                     require_hot([r"\bsqadd\s+v\d+\.8h", r"\bsmin\s+v\d+\.8h",
-                                 r"\bcnt\s+v\d+\.16b", r"\beor\s+v\d+\.16b"])
+                                 r"\bcnt\s+v\d+\.16b"])
                 ensure(
                     re.search(r"\badd\s+v\d+\.8h\b", asm)
                     and re.search(r"\bsub\s+v\d+\.8h\b", asm),

@@ -4,7 +4,7 @@ import threading
 
 from . import Camera, Point, Pose, PoseOptions, _Workspace, _check, _fields, _fn, D, I, P, S, U
 
-XR_ANCHOR, XR_TAG32, XR_UUID128 = range(1, 4)
+XR_ANCHOR = 1
 XR_PUBLIC, XR_SECRET = range(1, 3)
 _Bytes16 = C.c_ubyte * 16
 
@@ -17,13 +17,13 @@ def _bytes16(value):
 
 
 class XRPrint(C.Structure):
-    """side_m includes any black frame and excludes the quiet zone."""
+    """side_m is the measured 16-cell side, excluding the quiet zone."""
     _fields_ = _fields(U, "abi_version struct_size print tenant key_mode reserved") + [
         ("key", _Bytes16), ("side_m", D)]
 
     def __init__(self, profile=XR_ANCHOR, *, side_m=.1, tenant=0, key_mode=XR_PUBLIC, key=None):
         super().__init__()
-        if not (XR_ANCHOR <= profile <= XR_UUID128 and 0 <= tenant < 2**32 and
+        if not (profile == XR_ANCHOR and 0 <= tenant < 2**32 and
                 key_mode in (XR_PUBLIC, XR_SECRET) and 0 < side_m <= 1e6):
             raise ValueError("invalid XR print parameters")
         if (key is not None) != (key_mode == XR_SECRET):

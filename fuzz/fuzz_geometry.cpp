@@ -112,7 +112,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n) {
     caracal_detect(&cfg, ws, pixels, 64, 64, 64, &d, 1, &count);
     caracal_xr_config_t x;
     caracal_xr_config_init(&x);
-    x.marker.print = 1 + data[1] % 3;
+    x.marker.print = CARACAL_XR_ANCHOR;
     x.camera = c;
     x.pose_options = o;
     caracal_xr_detection_t hit;

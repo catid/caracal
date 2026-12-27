@@ -8,7 +8,7 @@ These measurements use generated images and known camera parameters. They descri
 
 ## How do I run the same workloads?
 
-Run the standalone tests from the repository root on Linux with GCC, CMake and Python. The four-profile measurements use GCC 13.3, a Release shared build and an AMD Ryzen Threadripper PRO 9985WX. Automatic dispatch selected AVX-512BW. The [XR timings](#monochrome-xr--2d-toroidal-ztcc-32-benchmarks) and [baseline comparison](#reproducing-the-shootout) use separate runners.
+Run the standalone tests from the repository root on Linux with GCC, CMake and Python. The `caracal_detect` measurements for FAR, GRID, ARRAY16 and SC2 use GCC 13.3, a Release shared build and an AMD Ryzen Threadripper PRO 9985WX. Automatic dispatch selects AVX-512BW. The [XR Anchor timings](#single-core-latency) and [baseline comparison](#reproducing-the-shootout) use separate runners.
 
 Pick logical CPUs allowed on your machine.
 
@@ -62,49 +62,38 @@ For just the codebook search, see the [separate scorer timing](../simd_details.m
 
 ### Camera recall and pose
 
-The [camera test](../tests/test_caracal_xr.cpp) reads each synthetic **640×640** image twice, first cold and then with a nearby pose prior. The last two columns give the largest errors across both reads against the [known camera pose](../tests/xr_camera.hpp).
+The [camera test](../tests/test_caracal_xr.cpp) reads each synthetic **640×640** view of `CARACAL_XR_ANCHOR` twice, first from a cold start and then with a nearby pose prior. Anchor recovers **66/66** views cold and **66/66** tracked. Across both reads, the largest errors against the [known camera pose](../tests/xr_camera.hpp) are **0.2990 mm** in position and **0.0731°** in rotation.
 
-| Print | Maximum cover | Cold | Tracked | Worst position | Worst rotation |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `CARACAL_XR_ANCHOR` | 55% | 66/66 (100%) | 66/66 (100%) | 0.299 mm | 0.073° |
-| `CARACAL_XR_TAG32` | 33% | 37/37 (100%) | 37/37 (100%) | 0.421 mm | 0.054° |
-| `CARACAL_XR_UUID128` | 25% | 37/37 (100%) | 37/37 (100%) | 0.161 mm | 0.046° |
+The sweep spans tilts from **0° to 75°** and gamma values from **1/2.4 to 2.4**. Half-plane, corner, disk and finger masks cover up to **55%** of the print. Other cases hide all four corners, add specular glare, apply Brown–Conrady or Kannala–Brandt distortion, or simulate rolling shutter. Two masks of equal area can hide different checkers and coded cells, so the recall applies to these specific views.
 
-The sweep spanned tilts from **0° to 75°** and included gamma values **1/2.4, 1, 2, 2.2 and 2.4**. It tested half-plane, corner, disk and finger masks, Brown–Conrady and Kannala–Brandt lenses, and rolling shutter. Separate Anchor cases hid **all four corners** or added specular glare. Equal areas can hide different evidence, so the measured recall applies to these cases.
-
-The reader accepted **0 / 3,642** natural-clutter inputs across the three profiles and **0 / 200 (0.00%)** one-bit check-field near-matches with `kMaxErrors = 4`.
+The reader records **0 / 1,214** false accepts on natural clutter and rejects **80/80** prints with an incorrect check field. The latter test changes each of the 40 bits in turn, both before and after [check-bit labeling](../codec_details.md#what-does-the-40-bit-check-verify).
 
 ### Single-core latency
 
-Each run was pinned to CPU 0 on its host. The x86-64 runs used Zen 5 and Clang 20, NEON used ARMv8.0-A on `gemini2`, and WebAssembly ran on Node V8. The [native](../tests/bench_xr.cpp) and [V8](../tests/bench_xr.mjs) runners report percentiles of 31 batch means.
+The [native](../tests/bench_xr.cpp) and [Node V8](../tests/bench_xr.mjs) runners each use one pinned core. Each entry is the median of **31 batch means** for `CARACAL_XR_ANCHOR`. The **56% occlusion** in this timing test covers the leftmost nine of 16 columns. The [55% example](../README.md#how-does-monochrome-xr-read-through-an-occlusion) shows a different mask.
 
-**Decode** starts with cell evidence for 32 payloads and includes error correction and the 40-bit check. **Track** times `caracal_xr_detect` on a full 640×640 frame with a pose prior, including decoding and pose refinement. Both timings exclude cold acquisition.
+- **Decode** starts with cell evidence for 32 IDs and includes ZTCC-32 error correction and the 40-bit SipHash-2-4 check. Each batch contains 1,024 calls.
+- **Track** times 32 calls per batch to `caracal_xr_detect` on a **640×640** frame with a pose prior. Each call includes sampling, decoding and 6-DoF pose refinement. Both timings exclude cold acquisition.
 
-**Anchor decode, p50 / p95 in µs.** The covered timing case hides nine of 16 active columns (56%). V8 Scalar took part in the byte comparison only. A dash means no timing was reported.
+| Backend | Decode, clean | Decode, 56% | Track, clean | Track, 56% |
+| --- | ---: | ---: | ---: | ---: |
+| AVX-512BW | 0.59 µs (Clang 20)<br>0.67 µs (GCC 13) | **0.60 µs** (Clang 20)<br>0.79 µs (GCC 13) | 65.4 µs | **45.8 µs** |
+| AVX2 | 0.68 µs | 0.69 µs | 65.6 µs | **45.8 µs** |
+| ARMv8.0-A NEON (`gemini2`) | 0.88 µs | 0.91 µs | 90.8 µs | 60.7 µs |
+| V8 WASM SIMD128 | 1.02 µs | **0.90 µs** | 77.2 µs | **54.7 µs** |
 
-| Input | AVX-512BW | AVX2 | ARM64 NEON | V8 WASM SIMD128 | V8 WASM Scalar |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Clean | 0.67 / 0.67 | 0.76 / 0.77 | 0.87 / 0.87 | 1.23 / 1.28 | — |
-| 56% covered | **0.66 / 0.67** | 0.80 / 0.81 | 0.81 / 0.81 | **1.05 / 1.11** | — |
+These medians describe fixed inputs. Individual frame times can vary with the mask and the pose prior.
 
-**Median latency (p50), clean / covered in µs.** The Tag32 and UUID128 masks each hide four active columns.
+### Detection records and module sizes
 
-| Print | Cover | Operation | AVX-512BW | ARM64 NEON | V8 WASM SIMD128 |
-| --- | ---: | --- | ---: | ---: | ---: |
-| Anchor | 56% | Track | 72.2 / **50.3** | 92.3 / 62.3 | 90.9 / 64.0 |
-| Tag32 | 33% | Decode | 0.73 / 0.67 | 0.96 / 0.92 | 1.29 / 1.12 |
-| Tag32 | 33% | Track | 46.1 / 37.7 | 57.3 / 46.1 | 54.1 / 44.7 |
-| UUID128 | 25% | Decode | 0.54 / 22.5 | 0.59 / 59.0 | 1.19 / 70.8 |
-| UUID128 | 25% | Track | 69.1 / 84.6 | 87.0 / 134.3 | 82.9 / 144.7 |
+The **five-way SHA-256 comparison** confirms byte-identical results across x86-64 GCC, x86-64 Clang, ARMv8.0-A GCC on `gemini2`, V8 WASM SIMD128 and V8 WASM Scalar. The [parity fixture](../bindings/wasm/test_xr.mjs) checks six 2,616-byte detection records, covering clean, occluded and noisy tilted views, each with and without a pose prior.
 
-**Six-way determinism.** SHA-256 comparisons confirmed byte-identical output for all 18 detection records (2,616 bytes each) across x86-64 GCC 13.3 and Clang 20.1.8, ARMv8.0-A GCC 13.3 (`gemini2`) and Clang 18.1.3, and V8 WASM SIMD128 and Scalar.
-
-The audit found **0** bytes of `.bss`, **0** hot-path allocations and a maximum XR stack frame of **3,712 B**. Both freestanding WASM modules had **0** imports. The SIMD128 module measured **377.5 KiB** with Brotli-11.
+ASan+UBSan+LSan report **0 leaks**. The allocation hooks count **0** heap allocations during detection. The freestanding WASM modules have **0 host imports** and measure **378.0 KiB** for SIMD128 and **371.2 KiB** for Scalar with Brotli-11.
 
 <details>
 <summary>Run the XR camera, codec and timing fixtures</summary>
 
-Use a Release test build and choose an available CPU. The WebAssembly command also builds a separate benchmark module.
+Use a Release test build and choose an available CPU. The WebAssembly command also builds a separate benchmark module. The parity command writes native records for both WASM modules to replay.
 
 ```sh
 build/test_caracal_xr
@@ -112,7 +101,11 @@ build/xr_codec
 taskset -c 0 build/bench_xr
 CARACAL_WASM_BENCH=1 scripts/build_wasm.sh
 taskset -c 0 node tests/bench_xr.mjs
+build/test_caracal_xr --parity build/xr-vectors.bin
+CARACAL_XR_PARITY=build/xr-vectors.bin node bindings/wasm/test_node.mjs
 ```
+
+To test natural clutter, run `build/test_caracal_xr --corpus clutter.raw`. Supply consecutive 640×640 grayscale frames in `clutter.raw`, one byte per pixel with no headers or row padding.
 
 </details>
 
@@ -181,7 +174,7 @@ Fixed seeds make a run repeatable on one toolchain. These are finite samples, wi
 
 The nominal width before tilt and distortion is 220 px. The focal length is 600 px for pinhole and Brown–Conrady, 180 px for Kannala–Brandt.
 
-Each row gives the **maximum in each column** over the four profiles. The three maxima can occur on different images.
+Each row gives the **maximum in each column** over FAR, GRID, ARRAY16 and SC2. The three maxima can occur on different images.
 
 | Lens | Translation error | Rotation error | Reported reprojection RMS |
 | --- | ---: | ---: | ---: |
@@ -276,11 +269,13 @@ These are discrete front-facing examples. The [500 mm printable sheet](printable
 
 ## Which difficult images were checked?
 
+These fixtures exercise `caracal_detect` on FAR, GRID, ARRAY16 and SC2. The [Anchor camera sweep](#camera-recall-and-pose) exercises `caracal_xr_detect`.
+
 | Fixture | What passed |
 | --- | --- |
-| [Integration](../tests/integration.cpp) | All four profiles read ID 195 on nine images each, including blur, noise with a gradient, a saturated spot, a covered patch, two cutouts and 33° and 65° tilts |
+| [Integration](../tests/integration.cpp) | Each profile reads ID 195 on nine images, including blur, noise with a gradient, a saturated spot, a covered patch, two cutouts and 33° and 65° tilts |
 | [Multiple markers](../tests/integration.cpp) | Each profile returned four distinct IDs in order and retained two separated copies of ID 42 |
-| [Exposure and tilt](../tests/track1_upgrades.cpp) | A shadow with a gain of 0.12 on all four profiles, three tone curves on GRID, a 77° tilt on FAR and GRID, and a 68° tilt with 45° in-plane rotation on ARRAY16 |
+| [Exposure and tilt](../tests/track1_upgrades.cpp) | A shadow with a gain of 0.12 on each profile, three tone curves on GRID, a 77° tilt on FAR and GRID, and a 68° tilt with 45° in-plane rotation on ARRAY16 |
 | [Window tests](../tests/caracal_tests.cpp) | Given the patch location and scale, `scoreWindow` identified 59/64 noisy 4 × 4 GRID patches with glare over the center 2 × 2 cells. At 4 px per cell it missed five and returned no wrong IDs |
 | [Printable sheets](../tests/printables.py) | All 12 files matched fresh SVG output and gave ID 195 with a valid pose after rasterization |
 
@@ -290,11 +285,12 @@ These tests use particular images. Passing one 77° tilt doesn't guarantee detec
 
 | Test | Profiles | Detections / calls per profile |
 | --- | --- | ---: |
-| [Small negative images in eight families](../tests/integration.cpp) | All four | 0/64 |
-| [Structured clutter and noise](../tests/caracal_tests.cpp) | All four | 0/288 |
-| [Additional generated backgrounds](../tests/track1_upgrades.cpp) | All four | 0/48 |
+| [Small negative images in eight families](../tests/integration.cpp) | FAR, GRID, ARRAY16, SC2 | 0/64 |
+| [Structured clutter and noise](../tests/caracal_tests.cpp) | FAR, GRID, ARRAY16, SC2 | 0/288 |
+| [Additional generated backgrounds](../tests/track1_upgrades.cpp) | FAR, GRID, ARRAY16, SC2 | 0/48 |
 | [Blurred checkerboards, binary patterns and sinusoidal textures](../tests/motion_blur.cpp) | GRID, ARRAY16 | 0/120 |
 | [Surfaces, spots, checkerboards and randomized dot lattices](../tests/test_caracal_sc2.cpp) | SC2 | 0/650 |
+| [Natural clutter](../tests/test_caracal_xr.cpp) | `CARACAL_XR_ANCHOR` | 0/1,214 |
 
 The 288-image set uses eight families of 32 images plus 32 additional saddle patterns. It enables both mirrored and inverted reads.
 
@@ -307,7 +303,7 @@ Zero detections in a finite set leaves uncertainty about less common backgrounds
 
 The ordinary Linux test build links allocation hooks around selected native calls. [`integration`](../tests/integration.cpp) reported zero calls to the wrapped allocators during its watched rendering and detection sections. Input images and scratch were allocated separately.
 
-The [binary audit](../tests/audit_caracal.py) verified the 27 `CARACAL_1.0` exports, zero BSS in the core objects and a largest reported function frame of 9,008 bytes in this four-profile GCC build. The unified library also exports eight XR functions under `CARACAL_1.1`. The limit is 12,288 bytes **per function**. See the [SIMD guide](../simd_details.md) for instruction checks and the [usage guide](USAGE.md) for workspace sizing.
+The [binary audit](../tests/audit_caracal.py) verifies all 35 exports, including the 27 functions in `CARACAL_1.0` and the eight XR functions in `CARACAL_1.1`. Both x86-64 builds have zero BSS in the core objects. The largest reported stack frame is 8,992 bytes with GCC and 10,344 bytes with Clang. The limit is 12,288 bytes **per function**. See the [SIMD guide](../simd_details.md) for instruction checks and the [usage guide](USAGE.md) for workspace sizing.
 
 </details>
 

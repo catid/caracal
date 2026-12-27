@@ -5,28 +5,23 @@
 
 namespace caracal::xr {
 namespace {
-// Index the punctures into one extra, zero-valued observation.
-template <int K, int N> struct Schedule {
-  uint8_t index[K + 5][3]{};
+// Index the punctures into one extra, zero-valued observation at kCodedBits.
+struct Schedule {
+  uint8_t index[kTrellisClocks][3]{};
   int count = 0;
   constexpr Schedule() {
-    for (int t = 0; t < K + 5; ++t)
+    for (int t = 0; t < kTrellisClocks; ++t)
       for (int j = 0; j < 3; ++j)
-        index[t][j] = uint8_t(transmitted(K, t, j) ? count++ : N);
+        index[t][j] = uint8_t(transmitted(t, j) ? count++ : kCodedBits);
   }
 };
-constexpr Schedule<55, 160> anchorSteps{};
-constexpr Schedule<72, 128> tagSteps{};
-static_assert(anchorSteps.count == 160 && tagSteps.count == 128);
+constexpr Schedule anchorSteps{};
+static_assert(anchorSteps.count == kCodedBits);
 
-// State immediately after discarding bit i. Two packed words include
-// the zero guards needed even at the last TAG32 information bit.
+// State immediately after discarding bit i. Bits 55..59 remain zero inside
+// the 64-bit path word, supplying the five zero flush guards at i = 54.
 unsigned after(const Path &p, int i) {
-  int pos = i + 1;
-  uint64_t x = p.word[pos >> 6] >> (pos & 63);
-  if (pos > 59 && pos < 64)
-    x |= p.word[1] << (64 - pos);
-  return unsigned(x) & 31;
+  return unsigned(p.word >> (i + 1)) & 31;
 }
 
 uint32_t point(const Gaps &gaps, const Path &p, int i) {
@@ -96,14 +91,13 @@ Interval pop(Trellis &s, int cost) {
 
 int patch(const Gaps &gaps, const Path &p, Path &child, int split) {
   child = p;
-  child.word[split >> 6] ^= uint64_t(1) << (split & 63);
+  child.word ^= uint64_t(1) << split;
   int first = split;
   unsigned state = after(child, split - 1);
   for (int i = split - 1; i >= 0 && state != after(p, i); --i) {
     unsigned b = gaps.row[i][state] < 0;
-    uint64_t bit = uint64_t(1) << (i & 63);
-    auto &word = child.word[i >> 6];
-    word = (word & ~bit) | (uint64_t(b) << (i & 63));
+    uint64_t bit = uint64_t(1) << i;
+    child.word = (child.word & ~bit) | (uint64_t(b) << i);
     first = i;
     state = (2 * state + b) & 31;
   }
@@ -123,22 +117,21 @@ bool checkMargin(const Profile &p, const Channel &c, const Bits &errors) {
 
 // A single logical check change must remain farther than twice the
 // hard limit, even after erasures. This both separates the radius-four
-// balls and implies a strict positive discrepancy margin. The first two
-// bounds can prove this for all 40 changes without testing individual rows.
-bool separated(const Profile &p,const Bits &visible,int count) {
-  constexpr int limit = 2*kMaxErrors;
-  if (p.minCheckWeight - (p.coded-count)>limit ||
-      (p.labelMix & visible).count() - p.maxRowWeight>limit)
+// balls and implies a strict positive discrepancy margin.
+bool separated(const Profile &p, const Bits &visible, int count) {
+  constexpr int bound = 2 * kMaxErrors;
+  if (p.minCheckWeight - (p.coded - count) > bound ||
+      (p.labelMix & visible).count() - p.maxRowWeight > bound)
     return true;
   for (int j = p.payload; j < p.k(); ++j)
-    if ((p.checkChange(j) & visible).count()<=limit)
+    if ((p.checkChange(j) & visible).count() <= bound)
       return false;
   return true;
 }
 
 bool verify(const Profile &p, const Check &check, const Kernels &ops,
             const Channel &c, const Path &path, Budget &budget, Result &out) {
-  Bits message{{path.word[0], path.word[1], 0, 0}};
+  Bits message{{path.word, 0, 0, 0}};
   ++budget.used;
   if (!check.matches(message))
     return false;
@@ -159,14 +152,14 @@ bool search(const Profile &p, const Check &check, const Kernels &ops,
     return false;
   int k = p.k();
   Path &root = s.paths[0];
-  root.word[0] = root.word[1] = 0;
+  root.word = 0;
   unsigned state = 0;
   bool tied = false;
   for (int i = k - 1; i >= 0; --i) {
     int d = s.gaps.row[i][state];
     unsigned b = d < 0;
     tied |= d == 0;
-    root.word[i >> 6] |= uint64_t(b) << (i & 63);
+    root.word |= uint64_t(b) << i;
     state = (2 * state + b) & 31;
   }
   bool found = verify(p, check, ops, c, root, budget, out);
@@ -177,7 +170,7 @@ bool search(const Profile &p, const Check &check, const Kernels &ops,
   s.used = 0;
   for (auto &mask : s.occupied)
     mask = 0;
-  std::fill_n(root.minima, 9, UINT32_MAX);
+  std::fill_n(root.minima, 7, UINT32_MAX);
   repair(s.gaps, root, 0, k);
   offer(s, 0, cost, 0, k);
   for (int i = 1;; ++i) {
@@ -217,8 +210,8 @@ bool decode(const Profile &p, const Check &check, const Kernels &ops,
     bright += input[i] < -20;
     dark += input[i] > 20;
   }
-  // Bright glare can turn black ink white. Apply the asymmetric cap in
-  // the physical print domain, before coset reversal or pivot selection.
+  // Bright cover or glare can turn black ink white. Apply the asymmetric cap
+  // in the physical print domain, before coset reversal.
   int floor = bright > dark + std::max(28, p.coded / 5) ? -10 : -kMaxWeight;
   Channel &c = ws.channel;
   c = {};
@@ -235,10 +228,8 @@ bool decode(const Profile &p, const Check &check, const Kernels &ops,
     neg += int(b) * weight;
   }
   int visible = c.visible.count();
-  if (!separated(p,c.visible,visible))
+  if (!separated(p, c.visible, visible))
     return false;
-  if (p.payload == 128)
-    return decodeUuid(p, check, ops, c, *new (&ws.osd) Osd, budget, out);
   // Each missing independent coordinate at least doubles the number
   // of paths tied for the minimum. Never accept a partial tie group or
   // an observation hiding all differences of a single check-bit change.
@@ -251,10 +242,9 @@ bool decode(const Profile &p, const Check &check, const Kernels &ops,
         return false;
     }
   auto &s = *new (&ws.trellis) Trellis;
-  const auto *ix = p.payload == 15 ? anchorSteps.index : tagSteps.index;
-  for (int t = 0; t < p.k() + 5; ++t) {
+  for (int t = 0; t < kTrellisClocks; ++t) {
     for (int j = 0; j < 3; ++j) {
-      int i = ix[t][j];
+      int i = anchorSteps.index[t][j];
       int v = c.weights.value[i];
       s.steps[t].q[j] = int16_t(c.observed.bit(i) ? -v : v);
     }

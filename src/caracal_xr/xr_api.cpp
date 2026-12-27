@@ -93,7 +93,7 @@ caracal_status_t caracal_xr_detect(const caracal_xr_config_t *cfg,
 
   auto *base = geo::aligned(work);
   auto &ws = *new (base) Workspace;
-  const auto &p = profile(cfg->marker.print);
+  const auto &p = profile();
   Check check(cfg->marker);
   Frame frame{p, check, kernels(active), cfg->camera, opt, {gray,w,h,stride},
               cfg->marker.side_m / p.measured(), ws};

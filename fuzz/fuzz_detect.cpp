@@ -21,7 +21,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n) {
   caracal_xr_config_t x;
   caracal_xr_config_init(&x);
   x.camera = c.camera;
-  x.marker.print = 1 + data[0] % 3;
+  x.marker.print = CARACAL_XR_ANCHOR;
   if (data[3] & 128) {
     // Mutate the interior of valid markers to reach the list decoders,
     // subpixel fit, and tracking fallback as well as the cold front end.

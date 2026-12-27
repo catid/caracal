@@ -113,8 +113,8 @@ int locate(Cold &s,int n,const Profile &p,Image im,Camera cam,
                    s.light[y+e][x+k+1]+s.light[y+k+1][x+d];
         return score;
       };
-      int q = 1+p.framed();
-      double fixed = p.framed() ? ring(1)-ring(0) : -.55*ring(0);
+      constexpr int q = 1;
+      double fixed = -.55*ring(0);
       // A fixed site's orbit is entirely fixed for all three prints.
       // Reflections are tested later on the full-resolution samples.
       double best = -geo::bad;

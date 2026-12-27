@@ -22,7 +22,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n) {
     caracal_render_svg(&o, (char *)buf, data[0], &need);
   caracal_xr_print_t m;
   caracal_xr_print_init(&m);
-  m.print = 1 + data[0] % 3;
+  m.print = data[0] & 3;
   uint8_t id[16]{};
   memcpy(id, data + 2, std::min(n - 2, sizeof(id)));
   if (data[0] & 4)

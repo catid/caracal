@@ -61,7 +61,7 @@ struct alignas(64) Workspace {
   Edge edges[2 * 16 * 15];
   Line lines[2][16][16];
   uint8_t active[256];
-  int8_t evidence[256], coded[240];
+  int8_t evidence[256], coded[kCodedBits];
 };
 
 struct Frame {

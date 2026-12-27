@@ -22,7 +22,7 @@ These are the explicit vector paths in [detect.cpp](src/caracal/detect.cpp), [me
 | Find saddle candidates | SSE2 | NEON | Eight positions per mask |
 | Project and interpolate a cell's 16 samples | Common C++ loop | Common C++ loop | Two positions per `f64x2` vector |
 | Walsh transforms and masked codeword scores | Scalar, AVX2 or AVX-512BW | Scalar or NEON | Scalar or SIMD128 |
-| XR Viterbi states, row elimination and distance sums | Scalar, AVX2 or AVX-512BW | Scalar or NEON | Scalar or SIMD128 |
+| XR Anchor Viterbi states and distance sums | Scalar, AVX2 or AVX-512BW | Scalar or NEON | Scalar or SIMD128 |
 
 The frame and lattice searches use different subsets of this work. FAR and GRID can start from a quadrilateral.
 
@@ -208,7 +208,7 @@ The SIMD build enables vector instructions only for [the Walsh scorer](src/carac
 
 ### How does SIMD decode monochrome XR?
 
-Each instruction set has its own translation unit. [XR dispatch](src/caracal_xr/xr_scalar.cpp) selects three functions together. Anchor and Tag32 use `forward` for the [ZTCC-32 trellis](codec_details.md#how-does-ztcc-32-bridge-a-gap). UUID128 uses `eliminate` to build a reliable basis for ordered statistics decoding (OSD). Both paths use `distance` to score disagreements.
+For `CARACAL_XR_ANCHOR`, [XR dispatch](src/caracal_xr/xr_scalar.cpp) selects two functions from the same backend. `forward` advances the 32 states of the [ZTCC-32 trellis](codec_details.md#how-does-ztcc-32-bridge-a-gap). `distance` counts and weights disagreements between a candidate and the visible coded cells.
 
 #### Radix-2 Viterbi
 
@@ -227,13 +227,13 @@ The first five clocks force the discarded bit to zero. Each subsequent clock add
 
 The magnitude of any path cost or difference is at most `160 × 63 = 10,080`, so signed 16-bit lanes suffice. The sign of each saved difference picks the predecessor, with zero favoring the even one. Its magnitude gives the extra cost of the other choice. The [serial list search](src/caracal_xr/decode.cpp) can then try a different path without rerunning the SIMD pass.
 
-#### Bit-parallel OSD
+#### Scoring visible disagreements
 
-Each [UUID128 basis row](src/caracal_xr/osd.cpp) holds a codeword and its message, each padded to 256 bits. When a pivot bit is set in another row, the kernel XORs the pivot into **both halves**. A mask selects the rows that change. AVX-512BW handles the whole 64-byte row at once, AVX2 uses two vectors, and NEON and SIMD128 use four. The message stays paired with the codeword throughout elimination.
+When a candidate passes the [40-bit check](codec_details.md#what-does-the-40-bit-check-verify), the decoder re-encodes its 55 message bits. It XORs the 160 coded bits with the observations and masks out erased cells. Each remaining set bit marks a disagreement.
 
-For each trial the residual has one bit per disagreement. AVX-512BW uses those bits directly as byte masks. AVX2 expands them with byte shuffles. Both sum selected weights and counts with byte sums of absolute differences against zero. NEON and SIMD128 use byte population counts and widening pairwise sums. The result packs the disagreement count into the high 16 bits and the weighted sum into the low 16 bits.
+AVX-512BW uses those bits directly as byte masks. AVX2 expands them with byte shuffles. Both sum selected weights and counts with byte sums of absolute differences against zero. NEON and SIMD128 use byte population counts and widening pairwise sums. The result packs the disagreement count into the high 16 bits and the weighted sum into the low 16 bits.
 
-The common code chooses pivots, orders candidates and performs the exact 40-bit checks. The [XR benchmark](docs/BENCHMARKS.md#monochrome-xr--2d-toroidal-ztcc-32-benchmarks) separates these decoder costs from tracking a full frame.
+The [decoder](src/caracal_xr/decode.cpp) reads the high 16 bits to reject candidates with more than four visible disagreements. The [XR benchmark](docs/BENCHMARKS.md#single-core-latency) measures decoding alone and tracking on a full frame.
 
 ## 5. What speedup can I measure?
 
@@ -305,7 +305,7 @@ taskset -c 16 ./score
 
 ### How do I check the compiled kernels?
 
-From the repository root with a Linux shared build, run the [scorer comparisons](tests/caracal_tests.cpp) and the binary audit. The [XR codec tests](tests/xr_codec.cpp) compare every stored Viterbi difference against an independent 32-bit implementation, check the packed distances and compare elimination with scalar rows. The [camera tests](tests/test_caracal_xr.cpp) compare complete detection records across available backends.
+From the repository root with a Linux shared build, run the [scorer comparisons](tests/caracal_tests.cpp) and the binary audit. The [XR codec tests](tests/xr_codec.cpp) compare every stored Viterbi difference against an independent 32-bit implementation and check both halves of the packed distance. The [camera tests](tests/test_caracal_xr.cpp) compare complete detection records across available backends.
 
 ```sh
 ctest --test-dir build -R 'caracal_tests|xr_codec|test_caracal_xr' --output-on-failure

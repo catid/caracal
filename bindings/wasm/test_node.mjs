@@ -90,8 +90,6 @@ assert.equal(apiScalar.available(Backend.WASM_SIMD128), false);
   });
   assert.deepEqual(parseEnum('caracal_xr_profile_t'), {
     CARACAL_XR_ANCHOR: XRProfile.ANCHOR,
-    CARACAL_XR_TAG32: XRProfile.TAG32,
-    CARACAL_XR_UUID128: XRProfile.UUID128,
   });
   assert.deepEqual(parseEnum('caracal_xr_key_mode_t'), {
     CARACAL_XR_PUBLIC: XRKeyMode.PUBLIC, CARACAL_XR_SECRET: XRKeyMode.SECRET,
@@ -146,7 +144,7 @@ if (process.env.CARACAL_XR_PARITY) {
   const vectors = await readFile(process.env.CARACAL_XR_PARITY);
   await testNativeXR(simdBinary, vectors);
   await testNativeXR(scalarBinary, vectors);
-  console.log('PASS 18 native XR detections byte-for-byte in both WASM modules');
+  console.log('PASS 6 native XR Anchor detections byte-for-byte in both WASM modules');
 }
 
 // 3. Bit-exact SIMD128 == Scalar parity across all 4 profiles + meshXy exposure
@@ -398,4 +396,4 @@ for (const profile of [Profile.FAR, Profile.GRID]) {
     globalThis.fetch = origFetch;
   }
 }
-console.log('PASS 4 legacy and 3 XR profiles bit-exact SIMD128 == Scalar, 9-view geometry, and WASM contract suite');
+console.log('PASS 4 legacy and XR Anchor profiles bit-exact SIMD128 == Scalar, 9-view geometry, and WASM contract suite');

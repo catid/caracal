@@ -38,15 +38,6 @@ int forward(const Branch *steps, int k, Gaps &gaps) {
   return metrics[(k+5)&1][0];
 }
 
-void eliminate(Row *rows, int r, int p) {
-  for (int i = 0; i < 168; ++i) {
-    if (i != r && rows[i].code.bit(p)) {
-      rows[i].code = rows[i].code ^ rows[r].code;
-      rows[i].message = rows[i].message ^ rows[r].message;
-    }
-  }
-}
-
 uint32_t distance(const Bits &v, const Weights &w) {
   uint32_t score = 0;
   for (int i = 0; i < 4; ++i)
@@ -56,7 +47,7 @@ uint32_t distance(const Bits &v, const Weights &w) {
 }
 } // namespace
 
-const Kernels scalar{forward, eliminate, distance};
+const Kernels scalar{forward, distance};
 
 const Kernels &kernels(caracal_backend_t active) {
   switch (active) {

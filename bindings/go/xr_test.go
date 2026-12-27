@@ -9,7 +9,7 @@ func TestXR(t *testing.T) {
 	for _, p := range []struct {
 		profile    uint32
 		side, bits int
-	}{{XRAnchor, 18, 15}, {XRTag32, 16, 32}, {XRUUID128, 20, 128}} {
+	}{{XRAnchor, 18, 15}} {
 		w := p.side * 18
 		r, err := NewXR(w, w)
 		if err != nil {

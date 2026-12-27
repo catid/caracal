@@ -4,7 +4,7 @@ A `Detector` owns the scratch space for one image size. Give it a borrowed grays
 
 It returns the number of detections written. You can reuse both the detector and the slice on the next frame.
 
-For Anchor, Tag32 or UUID128, use [`xr::Detector`](#how-do-i-print-and-track-a-monochrome-xr-marker).
+For a borderless Anchor, use [`xr::Detector`](#how-do-i-print-and-track-a-monochrome-xr-marker).
 
 ## How do I read a real marker?
 
@@ -95,7 +95,7 @@ Check `pose_valid` before reading pose and `covariance_valid` before using `pose
 
 ## How do I print and track a monochrome XR marker?
 
-Pass `xr::Profile::Anchor`, `xr::Profile::Tag32` or `xr::Profile::Uuid128` to `xr::marker`. The payload is always `[u8; 16]`. Write a 15-bit or 32-bit ID little-endian with all unused bits zero, or supply the UUID octets unchanged.
+Pass `xr::Profile::Anchor` and the measured side in meters to `xr::marker`. Pack the 15-bit ID (0–32767) little-endian in a `[u8; 16]` with all unused bits zero.
 
 ```rust
 use purrfec_caracal::{xr, Error};
@@ -128,7 +128,9 @@ fn main() -> Result<(), Error> {
 }
 ```
 
-`encode_grid` returns the padded side and row-major ink bytes (1 for ink). `render_svg` returns a `String` and `render` returns packed grayscale pixels. Choose an integer pitch of at least 12 px per cell. The measured side in meters includes any frame and excludes the white margin. This 18-cell Anchor at 16 px per cell gives a depth of about **0.766 m**.
+`encode_grid` returns the padded side and row-major ink bytes (1 for ink). `render_svg` returns a `String` and `render` returns packed grayscale pixels. Choose an integer pitch of at least 12 px per cell.
+
+Measure the 16-cell side of the borderless Anchor. The one-cell white margin on each edge brings the padded side to 18 cells. At 16 px per cell the image is 288 px wide, the marker spans 256 px and the expected depth is **0.766 m**.
 
 `xr::marker` creates an `xr::Print` in `xr::KeyMode::Public` with a zero key. For secret mode, make the print mutable. Set `marker.tenant`, assign `marker.key_mode = xr::KeyMode::Secret as u32` and put a private, nonzero 16-byte key in `marker.key` before rendering. Pass the same print to the detector, which takes ownership of it.
 

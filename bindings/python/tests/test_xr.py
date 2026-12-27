@@ -6,8 +6,7 @@ import caracal as c
 
 class TestXR(unittest.TestCase):
     def test_roundtrip(self):
-        for profile, cells, bits in [(c.XR_ANCHOR, 18, 15), (c.XR_TAG32, 16, 32),
-                                     (c.XR_UUID128, 20, 128)]:
+        for profile, cells, bits in [(c.XR_ANCHOR, 18, 15)]:
             for secret in (False, True):
                 mode = {"key_mode": c.XR_SECRET, "key": bytes(range(16))} if secret else {}
                 m = c.XRPrint(profile, tenant=0xfedcba98, side_m=.14, **mode)

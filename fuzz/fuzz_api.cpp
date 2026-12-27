@@ -58,7 +58,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n) {
   caracal_xr_config_init(&x);
   caracal_xr_detection_t hit;
   caracal_xr_detection_init(&hit);
-  x.marker.print = 1 + data[0] % 3;
+  x.marker.print = CARACAL_XR_ANCHOR;
   x.camera.fx = x.camera.fy = 80;
   x.camera.cx = x.camera.cy = 31.5;
   auto mutate = [&](auto &value) {

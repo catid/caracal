@@ -119,7 +119,7 @@ struct Scene {
   void render(const caracal_xr_config_t &cfg,const uint8_t *grid,int side,
               uint8_t *out,int stride) {
     constexpr int samples = 3;
-    int gap = cfg.marker.print == CARACAL_XR_ANCHOR ? 1 : 2;
+    constexpr int gap = 1;
     int n = side-2*gap;
     double active = cfg.marker.side_m*n/(side-2);
     std::vector<double> first(size*size),second(size*size);

@@ -7,15 +7,20 @@ namespace caracal::xr {
 constexpr int kMaxChecks = 64;
 constexpr int kMaxErrors = 4;
 constexpr int kMaxWeight = 63;
+constexpr int kPayloadBits = 15;
+constexpr int kCheckBits = 40;
+constexpr int kMessageBits = kPayloadBits + kCheckBits; // 55
+constexpr int kFlushClocks = 5;
+constexpr int kTrellisClocks = kMessageBits + kFlushClocks; // 60
+constexpr int kGridCells = 16;
+constexpr int kPaddedCells = 18;
+constexpr int kCodedBits = 160;
 
-// Five real zero flush clocks follow the information. TAG32 uses
-// streams 1 and 2, alternately puncturing one at 26 evenly spaced times.
+// Five real zero flush clocks follow the 55 information bits. Stream 0 is
+// punctured every third clock (60 * 3 - 20 = 160 coded bits).
 constexpr int kTaps[] = {047, 053, 075};
-constexpr bool transmitted(int k, int t, int stream) {
-  if (k == 55)
-    return stream != 0 || t % 3 != 0;
-  int j = (26 * t + 38) / 77;
-  return stream != 0 && (t != (13 + 77 * j) / 26 || stream != 1 + j % 2);
+constexpr bool transmitted(int t, int stream) {
+  return stream != 0 || t % 3 != 0;
 }
 
 // Words are indexed by bit number, independently of host byte order.
@@ -42,20 +47,19 @@ struct Profile {
   int n, payload, coded;
   char letter;
   int8_t paint[256]; // +1 dark, -1 light, 0 data
-  uint8_t place[240];
+  uint8_t place[kCodedBits];
   Bits coset;
   const Bits *rows;
-  // Every odd-parity check difference is complemented on the two Z
-  // prints. One logical check-bit change selects all other check rows.
+  // Every odd-parity check difference is complemented. One logical
+  // check-bit change selects all other 39 check rows.
   Bits labelMix;
   int minCheckWeight, maxRowWeight;
   constexpr Bits checkChange(int j) const { return rows[j] ^ labelMix; }
-  bool framed() const { return n * n - coded == 16; }
-  int measured() const { return n + 2 * framed(); }
-  int padded() const { return measured() + 2; }
-  int k() const { return payload + 40; }
+  constexpr int measured() const { return n; }
+  constexpr int padded() const { return n + 2; }
+  constexpr int k() const { return payload + kCheckBits; }
 };
-const Profile &profile(unsigned print);
+const Profile &profile();
 Bits encode(const Profile &, const Bits &message);
 void activeGrid(const Profile &, const Bits &word, uint8_t *active);
 caracal_status_t validate(const caracal_xr_print_t &);
@@ -63,7 +67,6 @@ caracal_status_t validate(const caracal_xr_print_t &);
 struct Check {
   uint64_t a, b, c, d;
   uint32_t tenantHi;
-  int payload;
   explicit Check(const caracal_xr_print_t &);
   ~Check();
   Check(const Check &) = delete;
@@ -79,17 +82,13 @@ struct Branch {
   int16_t q[3];
 };
 struct alignas(64) Gaps {
-  int16_t row[72][32];
-};
-struct Row {
-  Bits code, message;
+  int16_t row[kMessageBits][32];
 };
 struct Weights {
   uint8_t value[256];
 };
 struct Kernels {
   int (*forward)(const Branch *, int k, Gaps &);
-  void (*eliminate)(Row *, int pivotRow, int column);
   // High 16 bits are Hamming distance, low 16 bits weighted distance.
   uint32_t (*distance)(const Bits &, const Weights &);
 };
@@ -97,15 +96,15 @@ extern const Kernels scalar, avx2, avx512, neon, wasmSimd128;
 const Kernels &kernels(caracal_backend_t active);
 
 struct Path {
-  uint64_t word[2];
-  uint32_t minima[9];
+  uint64_t word;
+  uint32_t minima[7];
 };
 struct Interval {
   uint8_t parent, start, end, split, next;
 };
 struct Trellis {
   Gaps gaps;
-  Branch steps[77];
+  Branch steps[kTrellisClocks];
   Path paths[kMaxChecks];
   // One root interval, at most three offers per pop.
   Interval pending[1 + 3 * (kMaxChecks - 1)];
@@ -113,20 +112,13 @@ struct Trellis {
   uint8_t head[256];
   int used;
 };
-struct Osd {
-  Row basis[168];
-  int head[64], next[240], pivot[168];
-};
 struct Channel {
   Bits observed, visible;
   Weights weights;
 };
 struct Decoder {
   Channel channel;
-  union {
-    Trellis trellis;
-    Osd osd;
-  };
+  Trellis trellis;
 };
 struct Result {
   Bits message, code;
@@ -141,6 +133,4 @@ struct Budget {
 // Positive print evidence favors dark. Zero is a true erasure.
 bool decode(const Profile &, const Check &, const Kernels &, const int8_t *,
             Decoder &, Budget &, Result &);
-bool decodeUuid(const Profile &, const Check &, const Kernels &, const Channel &,
-                Osd &, Budget &, Result &);
 } // namespace caracal::xr

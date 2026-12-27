@@ -116,7 +116,7 @@ set(xr_vision ${xr}/xr_api.cpp ${xr}/edges.cpp ${xr}/lattice.cpp
 set(base src/caracal_sc2.cpp ${core}/position.cpp ${core}/calibrate.cpp ${core}/api.cpp ${core}/render.cpp ${core}/code.cpp ${core}/detect.cpp ${core}/blur.cpp
     ${core}/mesh.cpp ${core}/pose.cpp ${core}/fwht_scalar.cpp
     ${xr_vision} ${xr}/layout.cpp ${xr}/check.cpp ${xr}/print.cpp
-    ${xr}/decode.cpp ${xr}/osd.cpp ${xr}/xr_scalar.cpp)
+    ${xr}/decode.cpp ${xr}/xr_scalar.cpp)
 add_library(caracal_obj OBJECT ${base})
 set_target_properties(caracal_obj PROPERTIES POSITION_INDEPENDENT_CODE ON
     CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON INTERPROCEDURAL_OPTIMIZATION OFF)

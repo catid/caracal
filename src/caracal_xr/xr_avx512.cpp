@@ -39,16 +39,6 @@ int forward(const Branch *steps, int k, Gaps &gaps) {
   return int16_t(_mm_cvtsi128_si32(_mm512_castsi512_si128(m)));
 }
 
-void eliminate(Row *rows, int r, int p) {
-  V pivot = _mm512_loadu_si512(rows + r);
-  for (int i = 0; i < 168; ++i) {
-    uint64_t mask = 0 - uint64_t(rows[i].code.bit(p) & unsigned(i != r));
-    V row = _mm512_loadu_si512(rows + i);
-    _mm512_storeu_si512(rows + i, _mm512_xor_si512(
-        row, _mm512_and_si512(pivot, _mm512_set1_epi64(mask))));
-  }
-}
-
 uint32_t distance(const Bits &v, const Weights &w) {
   V sum = _mm512_setzero_si512(), count = _mm512_setzero_si512();
   for (int i = 0; i < 4; ++i) {
@@ -62,7 +52,7 @@ uint32_t distance(const Bits &v, const Weights &w) {
   return uint32_t(_mm512_reduce_add_epi32(mixed));
 }
 } // namespace
-const Kernels avx512{forward, eliminate, distance};
+const Kernels avx512{forward, distance};
 } // namespace caracal::xr
 #if defined(CARACAL_POP_XR_AVX512_CLANG)
 #pragma clang attribute pop

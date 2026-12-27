@@ -1,5 +1,4 @@
-//! Monochrome XR markers. Payloads are little-endian zero-padded IDs or
-//! 16 UUID octets in their supplied order.
+//! Monochrome XR Anchor markers. Payloads are 15-bit little-endian zero-padded IDs.
 use super::{ffi, Error, Status};
 pub use ffi::{XrConfig as Config, XrDetection as Detection, XrPrint as Print};
 
@@ -7,8 +6,6 @@ pub use ffi::{XrConfig as Config, XrDetection as Detection, XrPrint as Print};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Profile {
     Anchor = ffi::CARACAL_XR_ANCHOR,
-    Tag32 = ffi::CARACAL_XR_TAG32,
-    Uuid128 = ffi::CARACAL_XR_UUID128,
 }
 
 #[repr(u32)]
@@ -27,7 +24,7 @@ fn check(rc: i32) -> Result<(), Error> {
 }
 
 /// Return a public print. For a private tenant set both key_mode and key.
-/// The side includes any frame and excludes the quiet zone.
+/// The side measures the 16-cell active square, excluding the quiet zone.
 pub fn marker(profile: Profile, side_m: f64) -> Print {
     let mut m = Print::default();
     m.print = profile as u32;
@@ -148,11 +145,7 @@ impl Detector {
 
 #[test]
 fn roundtrip() {
-    for (profile, side, bits) in [
-        (Profile::Anchor, 18, 15),
-        (Profile::Tag32, 16, 32),
-        (Profile::Uuid128, 20, 128),
-    ] {
+    for (profile, side, bits) in [(Profile::Anchor, 18, 15)] {
         let w = side * 16;
         let mut id = [0u8; 16];
         for j in 0..bits {

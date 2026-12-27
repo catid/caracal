@@ -130,14 +130,13 @@ void solidCover(const Sample *s, const Profile &p, const Surface *levels, int8_t
   if (best < max(24,n*n/9)) return;
   // A flat cover cannot explain an intact saddle. Its four central
   // measurements already establish contrast in both directions.
-  if (!p.framed())
-    for (int y = 1; y < n; y += 4)
-      for (int x = 1; x < n; x += 4) {
-        int i = n*y+x;
-        if (q[i]*q[i+1] < 0 && q[i]*q[i+16] < 0 && q[i]*q[i+17] > 0)
-          for (int j : {i,i+1,i+16,i+17})
-            if (mask.bit(j)) mask.toggle(j);
-      }
+  for (int y = 1; y < n; y += 4)
+    for (int x = 1; x < n; x += 4) {
+      int i = n*y+x;
+      if (q[i]*q[i+1] < 0 && q[i]*q[i+16] < 0 && q[i]*q[i+17] > 0)
+        for (int j : {i,i+1,i+16,i+17})
+          if (mask.bit(j)) mask.toggle(j);
+    }
   for (int i = 0; i < n*n; ++i) {
     if (mask.bit(i)) q[i] = 0;
     else if (q[i]*sign > 0 && !solid[i]) q[i] = int8_t(-9*sign);
@@ -290,32 +289,8 @@ bool basis(unsigned centers) {
   return false;
 }
 
-bool support(const Frame &f, T pose, const int8_t *q) {
+bool support(const Frame &f, const int8_t *q) {
   const auto &p = f.p;
-  int n = p.n;
-  if (p.framed()) {
-    // A run of data along an edge cannot by itself establish a frame.
-    // Also sample the ink band and the quiet zone. The band includes
-    // both corner cells, even when a diagonal cover cuts into its side.
-    int sides = 0;
-    for (int g = 0; g < 4; ++g) {
-      int run = 0;
-      Vec a = pose.r.a*f.pitch, b = pose.r.b*f.pitch;
-      for (int i = -1; i <= n; ++i) {
-        Vec x = pose.t + a*(i+.5-.5*n) - b*(1+.5*n);
-        double ink = f.image(f.project(x+b*.5));
-        double paper = f.image(f.project(x-b*.5));
-        bool inside = i < 0 || i == n || q[d4(i,n,g)];
-        run = inside && ink >= 0 && paper-ink >= 18 ? run+1 : 0;
-        if (run == n/4) {
-          ++sides;
-          break;
-        }
-      }
-      turn(pose,1);
-    }
-    return sides >= 3;
-  }
   unsigned centers = 0;
   for (int i = 0; i < 16; ++i) {
     int j = 17 + 4*(i%4) + 64*(i/4);
@@ -399,7 +374,7 @@ bool Frame::read(T &pose, Result &result) {
   for (int i = 0; i < n*n; ++i)
     ws.evidence[i] = q[d4(i,n,g)];
   turn(pose,g);
-  if (!support(*this,pose,ws.evidence))
+  if (!support(*this,ws.evidence))
     return false;
   for (int i = 0; i < p.coded; ++i)
     ws.coded[i] = ws.evidence[p.place[i]];

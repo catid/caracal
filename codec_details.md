@@ -71,6 +71,7 @@ A dark guard surrounds them. A light rim separates the guard from the desk.
 | GRID | A similar square or crossings inside its 8 × 8 patterned cells | 0–3663 |
 | ARRAY16 | Crossings in a borderless 16 × 16 sheet | 0–4095 |
 | SC2 | A coded frame, a ring of dots or a patch of bullseyes | 0–4095 |
+| [`CARACAL_XR_ANCHOR`](#7-how-does-monochrome-xr-read-a-covered-marker) | Interior checkers in a borderless 16 × 16 square | 0–32767 |
 
 For FAR and GRID, one search groups neighboring 4 × 4 **image pixels** with strong local contrast. Another follows dark runs along scanlines. A run can be much thinner than a tile, which helps when you're looking almost along the paper.
 
@@ -383,19 +384,15 @@ A useful check is to transform the board poses into the frame where the board sh
 
 ## 7. How does monochrome XR read a covered marker?
 
-Lay a finger across the left side of an Anchor. It hides some of the checkers that locate the print and some of the cells that carry the message. The reader finds the grid from surviving edges, then reads the coded cells in an order that spreads the missing bits out.
+![Clean CARACAL_XR_ANCHOR print on the left. On the right, libcaracal gets a cold lock on ID 42 with 55% occlusion and 4/4 corners hidden.](docs/images/08_caracal_xr_profiles.png)
 
-| Print | Active square | Fixed cells for alignment | Coded cells | Message before error correction |
-| --- | --- | ---: | ---: | --- |
-| `CARACAL_XR_ANCHOR` | 16 × 16, borderless | 96 | 160 | 15-bit ID + 40-bit check |
-| `CARACAL_XR_TAG32` | 12 × 12, framed | 16 | 128 | 32-bit ID + 40-bit check |
-| `CARACAL_XR_UUID128` | 16 × 16, framed | 16 | 240 | 128-bit UUID + 40-bit check |
+The borderless **16 × 16** square of `CARACAL_XR_ANCHOR` contains **96 fixed cells** for alignment and **160 coded cells** for a 15-bit ID and a 40-bit check. In the right panel, only 72 coded cells are visible through the opening. The reader finds the grid from surviving edges and reads the cells in an order that spreads the missing bits out.
 
 ### What stays visible when the corners disappear?
 
 On a cold start, [edge segments](src/caracal_xr/edges.cpp) reveal two families of parallel lines on the paper. In a rectified view the [lattice search](src/caracal_xr/lattice.cpp) looks for a spacing common to both directions. The [reader](src/caracal_xr/acquire.cpp) slides the known pattern of fixed cells over that grid to find the origin and orientation. A supplied pose lets it try the predicted grid first.
 
-Anchor has a 4 × 4 array of checker crossings. Each crossing uses four fixed cells and has two more fixed cells on a diagonal. Four intact crossings with no three in a line can establish a patch. The fixed cells must also distinguish that patch from shifted, rotated and reflected alternatives. Tag32 and UUID128 need runs of black frame against white margin on at least three sides.
+Anchor has a 4 × 4 array of checker crossings. Each crossing uses four fixed cells and has two more fixed cells on a diagonal. Four intact crossings with no three in a line can establish a patch. The fixed cells must also distinguish that patch from shifted, rotated and reflected alternatives.
 
 ### How does the reader handle gamma and glare?
 
@@ -405,16 +402,13 @@ In XR, positive evidence favors ink, negative favors paper and zero means **eras
 
 ### How does the 2D torus walk work?
 
-![Real libcaracal renders of CARACAL_XR_ANCHOR, CARACAL_XR_TAG32, and CARACAL_XR_UUID128](docs/images/08_caracal_xr_profiles.png)
-
-Imagine that the right edge joins the left and the bottom joins the top. Walk through the input coordinates `(u, v)` in row order, with `u` changing fastest. The [layout](src/caracal_xr/layout.cpp) visits the following position on the active square.
+Imagine that the right edge joins the left and the bottom joins the top. Walk through the input coordinates `(u, v)` from 0 to 15 in row order, with `u` changing fastest. The [layout](src/caracal_xr/layout.cpp) maps each pair to a cell on the square.
 
 ```text
-(x, y) = (5u + 2v, 3u + 7v) mod n
-n = 16 for Anchor, 12 for Tag32
+(x, y) = (5u + 2v, 3u + 7v) mod 16
 ```
 
-One step along a row moves five columns right and three rows down, wrapping at the edges. The next row starts two columns right and seven rows down from the previous row's start. The determinant is `5 × 7 − 2 × 3 = 29`, coprime to both 16 and 12, so the walk visits every cell exactly once. **Skip fixed cells after mapping.** On Anchor, (0, 0) is fixed, (5, 3) gets bit 0, (10, 6) is fixed and (15, 9) gets bit 1.
+One step along a row moves five columns right and three rows down, wrapping at the edges. The next row starts two columns right and seven rows down from the previous row's start. The determinant is `5 × 7 − 2 × 3 = 29`, coprime to 16, so the walk visits every cell exactly once. **Skip fixed cells after mapping.** The first four visits show how this works. (0, 0) is fixed, (5, 3) gets bit 0, (10, 6) is fixed and (15, 9) gets bit 1.
 
 Cover columns 0 through 8 of Anchor. Here are twelve consecutive coded bits in decoder order. A dash means the cell is hidden.
 
@@ -430,12 +424,9 @@ The same strip hides **three bits** at 116–118, **two** at 124–125 and two i
 
 The encoder remembers the last five input bits, giving **32 states**. Each new bit combines with selected bits of that memory to make parity bits. A bit can therefore leave evidence in several later cells. The encoder starts at zero and clocks in **five zeros** after the message to return to zero. This is a zero-terminated convolutional code.
 
-| Print | Generator taps in octal | Input bits + flush | Which parity bits reach the paper? |
-| --- | --- | --- | --- |
-| Anchor | `(47,53,75)₈` | 55 + 5 | Omit the first stream at clocks 0, 3, 6, …, leaving 160 bits |
-| Tag32 | `(53,75)₈` | 72 + 5 | Alternate which stream loses a bit at 26 evenly spaced clocks, leaving 128 bits |
+The 55 message bits and five zeros take **60 clocks**. At each clock the three [generator taps](src/caracal_xr/codec.hpp) `(47,53,75)₈` produce three parity bits. The encoder omits the first output at clocks 0, 3, 6, …, 57. This **puncturing** leaves `60 × 3 − 20 = 160` bits, one for each coded cell.
 
-The [puncture schedule](src/caracal_xr/codec.hpp) tells the decoder which outputs were deliberately omitted. Those and any erased cells contribute zero cost. A visible disagreement costs the strength of its vote.
+The decoder assigns zero cost to punctured outputs and erased cells. A visible disagreement costs the strength of its vote.
 
 Draw the 32 states in a column for each clock. Connect each state to the two possible next states, one for an input of 0 and one for 1. This diagram is the **trellis**. Every possible message traces a path from zero back to zero.
 
@@ -443,21 +434,13 @@ The Viterbi pass keeps the cheaper of two ways into each state. It also saves th
 
 What if that message fails the check? The **differential serial list Viterbi algorithm (SLVA)** uses the saved differences to try alternatives in order of cost. It changes one choice and traces back only until the path rejoins its parent. If a winning path has ties, the reader must resolve the entire equal-cost group. Two admissible winners or an unfinished tie group give no read.
 
-### Why does UUID128 use antipodal eBCH and OSD?
-
-The UUID and its check take **168 bits**, more than the entire 160-bit coded area of Anchor. UUID128 uses a shortened, extended BCH block code, **eBCH [240,168,20]**, with 240 coded bits, 168 information bits and minimum distance 20. Within each consecutive pair, the layout places the two bits at least √128 cell pitches apart. The first two land at (15, 0) and (7, 8). A small patch over one can leave its partner visible.
-
-On a clean print the reader can take the message straight from positions 68–235 and check the re-encoded word. With larger gaps, [ordered statistics decoding (OSD)](src/caracal_xr/osd.cpp) builds a set of 168 independent observations, taking the most reliable first. Without enough independent evidence the read fails.
-
-The decoder forms a complete codeword from those choices. It tries changing one choice anywhere, pairs among the weakest 40 choices and triples among the weakest 10. It ranks whole words by disagreement count and weighted cost, then checks up to eight distinct finalists. This extra work explains the [difference between clean and covered UUID timings](docs/BENCHMARKS.md#monochrome-xr--2d-toroidal-ztcc-32-benchmarks).
-
 ### What does the 40-bit check verify?
 
 [SipHash-2-4](src/caracal_xr/check.cpp) binds the print type, payload length, tenant and payload. In `CARACAL_XR_PUBLIC` mode the library uses a fixed public key so anyone can reproduce the check. In `CARACAL_XR_SECRET` mode the printer and reader share a private 16-byte key. The check authenticates the message under that key. A copy of the same printed pattern carries the same check.
 
-Anchor and Tag32 complement all 40 check bits when their parity is odd. That reversible labeling spreads a one-bit change in the logical check across 39 encoder inputs. UUID128 uses the check directly.
+Anchor complements all 40 check bits when their parity is odd. That reversible labeling spreads a one-bit change in the logical check across 39 encoder inputs.
 
-All three require an **exact** check match and allow at most **four** disagreements with visible coded cells. Erasures don't count as disagreements. Before decoding, the reader requires each single logical check-bit change to affect at least nine visible coded bits. If two words differ in nine places, no observation can be within four errors of both. The [decoder limits](src/caracal_xr/codec.hpp) are `kMaxErrors = 4` per candidate and `kMaxChecks = 64` exact checks for the entire detection call.
+The reader requires an **exact** check match and allows at most **four** disagreements with visible coded cells. Erasures don't count as disagreements. Before decoding, the reader requires each single logical check-bit change to affect at least nine visible coded bits. If two words differ in nine places, no observation can be within four errors of both. The [decoder limits](src/caracal_xr/codec.hpp) are `kMaxErrors = 4` per candidate and `kMaxChecks = 64` exact checks for the entire detection call.
 
 ### How does the post-MAC pose fit work?
 

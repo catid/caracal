@@ -2,7 +2,7 @@
 
 Render a GRID marker, read its ID and estimate its distance using the crossings inside the print. The Python package is `purrfec-caracal`. The module you import is `caracal`.
 
-For Anchor, Tag32 or UUID128, start with the [monochrome XR example](#how-do-i-print-and-track-a-monochrome-xr-marker).
+For a borderless Anchor, start with the [monochrome XR example](#how-do-i-print-and-track-a-monochrome-xr-marker).
 
 ```sh
 python3 -m pip install purrfec-caracal
@@ -86,7 +86,7 @@ The default flags enable `POSE`, `REFINE` and `UNDISTORT`. Add an option with `r
 
 ## How do I print and track a monochrome XR marker?
 
-Use `XRPrint` and `XRDetector` for `XR_ANCHOR`, `XR_TAG32` or `XR_UUID128`. The module exposes these names when the loaded library exports `caracal_xr_detect`. Pass a 16-byte payload. Pack 15-bit Anchor and 32-bit Tag32 IDs little-endian with unused bits zero, or pass the `.bytes` attribute of a Python UUID.
+Use `XRPrint` and `XRDetector` with `caracal.XR_ANCHOR`. For a 15-bit ID (0–32767), `marker_id.to_bytes(16, "little")` produces the required 16-byte payload with all unused bits zero.
 
 ```python
 import caracal
@@ -116,7 +116,9 @@ if tracked is not None:
     print(f"ID {marker_id} at {tracked.pose.pose.translation[2]:.3f} m depth")
 ```
 
-`xr_encode_grid` returns the padded side and row-major ink bytes (1 for ink). `xr_render_svg` returns a string. `xr_render` returns a grayscale `bytearray`. Use at least 12 whole pixels per cell. The 18-cell Anchor here uses 16 px per cell and reads at about **0.766 m**. Measure `side_m` including any frame and excluding the white margin.
+`xr_encode_grid` returns the padded side and row-major ink bytes (1 for ink). `xr_render_svg` returns a string. `xr_render` returns a grayscale `bytearray`. Use at least 12 whole pixels per cell.
+
+Measure `side_m` across the 16 cells of the borderless Anchor. The white margin adds one cell on each edge for a padded side of 18 cells. At 16 px per cell the image is 288 px wide, the marker spans 256 px and the expected depth is **0.766 m**.
 
 The default is `XR_PUBLIC` with no key argument. For `XR_SECRET`, pass `tenant=tenant_id, key_mode=caracal.XR_SECRET, key=tenant_key` to `XRPrint`. Use the same tenant and private, nonzero 16-byte key for printing and detection. The detector copies the marker into its `XRConfig`.
 

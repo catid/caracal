@@ -245,12 +245,10 @@ CARACAL_API int caracal_ink(int profile, int id, double width, double u,
 CARACAL_API int caracal_score(const int8_t samples[64], int backend,
                               caracal_score_t *);
 
-/* Monochrome XR. These print types have their own identifier and geometry
-   contract. Select one explicitly for both printing and detection. */
+/* Monochrome XR Anchor. Borderless 16x16 internal-checker fiducial with
+   2D Toroidal ZTCC-32 soft decoding and 40-bit SipHash-2-4 verification. */
 typedef enum {
-  CARACAL_XR_ANCHOR = 1, /* 15 bits, 16 cells across the measured side */
-  CARACAL_XR_TAG32,      /* 32 bits, 12 cells plus a black frame */
-  CARACAL_XR_UUID128     /* 16 octets, 16 cells plus a black frame */
+  CARACAL_XR_ANCHOR = 1 /* 15 bits, 16 cells across the measured side */
 } caracal_xr_profile_t;
 typedef enum {
   CARACAL_XR_PUBLIC = 1, /* leave key zero for the reproducible check */
@@ -259,7 +257,7 @@ typedef enum {
 typedef struct {
   uint32_t abi_version, struct_size, print, tenant, key_mode, reserved;
   uint8_t key[16];
-  double side_m; /* includes the frame, excludes the white quiet zone */
+  double side_m; /* measured 16-cell side, excludes the white quiet zone */
 } caracal_xr_print_t;
 typedef struct {
   uint32_t abi_version, struct_size, backend, reserved;
@@ -282,10 +280,10 @@ CARACAL_API void caracal_xr_print_init(caracal_xr_print_t *);
 CARACAL_API void caracal_xr_config_init(caracal_xr_config_t *);
 CARACAL_API void caracal_xr_detection_init(caracal_xr_detection_t *);
 CARACAL_API size_t caracal_xr_workspace_size(int width, int height);
-/* Payloads are always 16 bytes. Use little-endian IDs with all unused bits
-   zero, or UUID octets in the supplied order. Each print includes a one-cell
-   white margin. Grid bytes are row-major, 1 for ink and 0 for paper. Pass
-   NULL and zero bytes to query the padded side (18, 16 or 20 cells). */
+/* Payloads are 16 bytes: little-endian 15-bit ID with all unused bits zero.
+   Each print includes a one-cell white margin. Grid bytes are row-major,
+   1 for ink and 0 for paper. Pass NULL and zero bytes to query the padded
+   side (18 cells). */
 CARACAL_API caracal_status_t caracal_xr_encode_grid(
     const caracal_xr_print_t *, const uint8_t payload[16], uint8_t *ink,
     size_t bytes, int *cells);

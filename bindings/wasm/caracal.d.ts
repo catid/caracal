@@ -8,7 +8,7 @@ export const Status: Readonly<{
   NO_CONVERGENCE: 6;
 }>;
 export const Profile: Readonly<{FAR: 0; GRID: 1; ARRAY16: 2; SC2: 3}>;
-export const XRProfile: Readonly<{ANCHOR: 1; TAG32: 2; UUID128: 3}>;
+export const XRProfile: Readonly<{ANCHOR: 1}>;
 export const XRKeyMode: Readonly<{PUBLIC: 1; SECRET: 2}>;
 export const Backend: Readonly<{
   AUTO: 0;

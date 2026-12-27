@@ -40,13 +40,7 @@ int controls(const Frame &f, bool full) {
       if (x < 2*n-1 && f.ws.evidence[i+1] && ink[i] != ink[i+1]) edge(x+1,y,s,0);
       if (y < 2*n-1 && f.ws.evidence[i+n] && ink[i] != ink[i+n]) edge(x,y+1,0,s);
     }
-  } else if (f.p.framed()) {
-    for (int i = 1; i < 2*n; i += 2) {
-      edge(-2,i,-1,0);
-      edge(2*n+2,i,1,0);
-      edge(i,-2,0,-1);
-      edge(i,2*n+2,0,1);
-    }
+
   } else {
     for (int y = 2; y < n; y += 4)
       for (int x = 2; x < n; x += 4) {

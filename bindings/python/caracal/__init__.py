@@ -364,6 +364,6 @@ class Geometry:
 
 # Older ABI-1 shared libraries provide only the original profiles.
 if hasattr(_lib, "caracal_xr_detect"):
-    from .xr import (XR_ANCHOR, XR_TAG32, XR_UUID128, XR_PUBLIC, XR_SECRET,
+    from .xr import (XR_ANCHOR, XR_PUBLIC, XR_SECRET,
                      XRPrint, XRConfig, XRDetection, XRDetector,
                      xr_encode_grid, xr_render, xr_render_svg)

@@ -45,21 +45,6 @@ int forward(const Branch *steps, int k, Gaps &gaps) {
   return int16_t(_mm256_extract_epi16(lo, 0));
 }
 
-inline V load(const Bits &a) {
-  return _mm256_loadu_si256(reinterpret_cast<const V *>(&a));
-}
-
-void eliminate(Row *rows, int r, int p) {
-  V code = load(rows[r].code), msg = load(rows[r].message);
-  for (int i = 0; i < 168; ++i) {
-    V mask = _mm256_set1_epi32(-int(rows[i].code.bit(p) & unsigned(i != r)));
-    _mm256_storeu_si256(reinterpret_cast<V *>(&rows[i].code),
-        _mm256_xor_si256(load(rows[i].code), _mm256_and_si256(mask, code)));
-    _mm256_storeu_si256(reinterpret_cast<V *>(&rows[i].message),
-        _mm256_xor_si256(load(rows[i].message), _mm256_and_si256(mask, msg)));
-  }
-}
-
 uint32_t distance(const Bits &v, const Weights &w) {
   const V spread = _mm256_setr_epi64x(0, 0x0101010101010101LL,
                                     0x0202020202020202LL,0x0303030303030303LL);
@@ -87,7 +72,7 @@ uint32_t distance(const Bits &v, const Weights &w) {
   return uint32_t(_mm_cvtsi128_si32(_mm_add_epi32(pair, _mm_srli_si128(pair, 8))));
 }
 } // namespace
-const Kernels avx2{forward, eliminate, distance};
+const Kernels avx2{forward, distance};
 } // namespace caracal::xr
 #if defined(CARACAL_POP_XR_AVX2_CLANG)
 #pragma clang attribute pop

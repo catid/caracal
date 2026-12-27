@@ -17,7 +17,7 @@ go run ../../xr.go
 
 ## How do I print and track a monochrome XR marker?
 
-Set `Profile`, `SideM` and `KeyMode` explicitly. For `XRAnchor` and `XRTag32`, pack a 15-bit or 32-bit ID little-endian in a `[16]byte`, with unused bits zero. For `XRUUID128`, pass the 16 UUID bytes in their original order.
+Set `Profile` to `caracal.XRAnchor` and supply `SideM` and `KeyMode`. Pack the 15-bit ID (0–32767) little-endian in the first two bytes of a `[16]byte`. Leave all unused bits zero.
 
 ```go
 package main
@@ -66,7 +66,7 @@ func main() {
 }
 ```
 
-Expect about **0.766 m**. `SideM` includes the black frame on Tag32 and UUID128 and excludes the white margin on every print. This borderless Anchor has 16 measured cells and 18 padded cells per side.
+Expect about **0.766 m**. Measure `SideM` across the 16 cells of the borderless Anchor. The one-cell white margin on each edge brings the padded side to 18 cells.
 
 | Method on `XRPrint` | Result before `error` |
 | --- | --- |

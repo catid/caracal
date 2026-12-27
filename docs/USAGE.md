@@ -108,7 +108,7 @@ target_link_libraries(my_reader PRIVATE caracal::caracal)
 
 The install also supplies `caracal.pc`. Add the prefix's `lib/pkgconfig` or `lib64/pkgconfig` directory to `PKG_CONFIG_PATH` and run `pkg-config --cflags --libs caracal`. Make the shared library visible to the runtime loader.
 
-The default top-level build is static unless `BUILD_SHARED_LIBS` is enabled. All seven profiles use one library. The [consumer test](../tests/consumer.sh) checks the installed interface.
+The default top-level build is static unless `BUILD_SHARED_LIBS` is enabled. All five profiles ship in one `libcaracal`. The [consumer test](../tests/consumer.sh) checks the installed interface.
 
 ```sh
 tests/consumer.sh build
@@ -120,7 +120,7 @@ tests/consumer.sh build
 
 Replace the generated `gray` buffer with **one byte per pixel**, rows from top to bottom. Set the profile you printed, the measured side in meters and the intrinsics for that exact frame.
 
-For `caracal_detect` the defaults are FAR, 0.100 m and a pinhole camera with unit focal lengths. Supply real focal lengths for pose. For Anchor, Tag32 and UUID128 use the [XR interface](#how-do-i-print-and-track-a-monochrome-xr-marker).
+For `caracal_detect` the defaults are FAR, 0.100 m and a pinhole camera with unit focal lengths. Supply real focal lengths for pose. For `CARACAL_XR_ANCHOR`, use [`caracal_xr_detect`](#how-do-i-print-and-track-a-monochrome-xr-marker).
 
 | Input to `caracal_detect` | Requirement |
 | --- | --- |
@@ -335,17 +335,13 @@ A winning word alone doesn't establish a detection. [Try four votes by hand](../
 
 ### How do I print and track a monochrome XR marker?
 
-Use `caracal_xr_profile_t` with the `caracal_xr_*` functions. Its values overlap those of `caracal_profile_t`, so passing an XR value to `caracal_detect` selects a different print. Choose one XR profile and tenant per call.
+Use `CARACAL_XR_ANCHOR` with the `caracal_xr_*` functions. It is the only value of `caracal_xr_profile_t`. Its numeric value also means `CARACAL_GRID` in `caracal_profile_t`, so passing it to `caracal_detect` selects GRID.
 
 Try the same example in [Python](../bindings/python/README.md#how-do-i-print-and-track-a-monochrome-xr-marker), [Rust](../bindings/rust/README.md#how-do-i-print-and-track-a-monochrome-xr-marker), [Go](../bindings/go/README.md#how-do-i-print-and-track-a-monochrome-xr-marker) or [JavaScript](../bindings/wasm/README.md#how-do-i-print-and-track-a-monochrome-xr-marker).
 
-| `marker.print` | Payload in 16 bytes | Active field | Measured side in cells | Padded side in cells |
-| --- | --- | ---: | ---: | ---: |
-| `CARACAL_XR_ANCHOR` | 15-bit ID, little-endian | 16 × 16 | 16 | 18 |
-| `CARACAL_XR_TAG32` | 32-bit ID, little-endian | 12 × 12 | 14 | 16 |
-| `CARACAL_XR_UUID128` | 16 UUID octets in the supplied order | 16 × 16 | 18 | 20 |
+Store the **15-bit ID** (0–32767) little-endian in the first two bytes of `payload[16]`. Leave the high bit of byte 1 and bytes 2–15 zero.
 
-Zero every unused ID bit, including the high bit of byte 1 for Anchor. **Measure `side_m` across the marker, including any black frame and excluding the one-cell white margin on each edge.** Tag32 and UUID128 have a one-cell frame. Anchor has internal checkers and no frame.
+**Measure `side_m` across the 16 × 16 borderless square.** The one-cell white margin on each edge brings the printed grid to 18 × 18 cells. Exclude that margin from `side_m`.
 
 #### Choose a tenant and key
 
@@ -435,9 +431,9 @@ Use one `caracal_xr_detection_t` initialized by `caracal_xr_detection_init` and 
 
 | Field | Meaning |
 | --- | --- |
-| `print`, `tenant`, `payload_bits`, `payload[16]` | Selected print and tenant, number of meaningful payload bits and recovered bytes |
-| `visible[30]`, `visible_cells` | Bit `j` of the mask, low bit first, flags nonzero evidence for coded bit `j` in encoder order. The count excludes fixed cells, frame and margin. |
-| `hard_errors`, `tests` | Disagreements on visible coded cells and exact 40-bit checks attempted across the call. The [fixed decoder limits](../src/caracal_xr/codec.hpp) are `max_hard_dist = 4` (`kMaxErrors`) and `kMaxChecks = 64`. Neither is a config field. |
+| `print`, `tenant`, `payload_bits`, `payload[16]` | `CARACAL_XR_ANCHOR`, the selected tenant, 15 payload bits and the recovered little-endian ID |
+| `visible[30]`, `visible_cells` | Bits 0–159 of the mask, low bit first, flag coded cells with nonzero evidence in encoder order. The count excludes the 96 fixed cells and the margin. |
+| `hard_errors`, `tests` | Disagreements on visible coded cells and exact 40-bit checks attempted across the call. The [fixed decoder limits](../src/caracal_xr/codec.hpp) are `kMaxErrors = 4` per candidate and `kMaxChecks = 64` per call. |
 | `pose` | A `caracal_pose_t`. Read the marker-to-camera transform from `pose.pose`, the reprojection RMS from `pose.reproj_err_px` and the 6 × 6 covariance from `pose.pose_cov` when `pose.covariance_valid` is set. |
 | `points[64]`, `point_count` | The first `point_count` entries pair marker meters with raw sensor pixels. The XR reader supplies 6–64 observations directly. |
 | `corners[8]`, `extrapolated_mask` | Projected top-left, top-right, bottom-right and bottom-left corners of the measured square. Bit `i` marks a projected corner. All four bits are set, even for a clear print. |

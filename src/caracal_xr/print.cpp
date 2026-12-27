@@ -12,27 +12,23 @@ caracal_status_t validatePrint(const caracal_xr_print_t *m,
   auto status = validate(*m);
   if (status != CARACAL_OK)
     return status;
-  int bits = profile(m->print).payload;
-  for (int i = bits / 8; i < 16; ++i)
-    if (payload[i] >> (i == bits / 8 ? bits % 8 : 0))
+  if (payload[1] >> 7)
+    return CARACAL_INVALID_ARGUMENT;
+  for (int i = 2; i < 16; ++i)
+    if (payload[i])
       return CARACAL_INVALID_ARGUMENT;
   return CARACAL_OK;
 }
 
 void draw(const caracal_xr_print_t &m, const uint8_t *payload,
           uint8_t *grid) {
-  const auto &p = profile(m.print);
-  int side = p.padded(), q = 1 + p.framed();
+  const auto &p = profile();
+  constexpr int side = kPaddedCells;
   std::memset(grid, 0, side * side);
-  if (p.framed())
-    for (int i = 1; i < side - 1; ++i) {
-      grid[side + i] = grid[side * (side - 2) + i] = 1;
-      grid[side * i + 1] = grid[side * i + side - 2] = 1;
-    }
   uint8_t active[256];
   activeGrid(p, encode(p, Check(m).pack(payload)), active);
   for (int y = 0; y < p.n; ++y)
-    std::memcpy(grid + (q + y) * side + q, active + y * p.n, p.n);
+    std::memcpy(grid + (1 + y) * side + 1, active + y * p.n, p.n);
 }
 
 size_t svg(const uint8_t *grid, int side, double mm, char *buf, size_t cap) {
@@ -89,10 +85,10 @@ caracal_status_t caracal_xr_encode_grid(const caracal_xr_print_t *m,
   auto status = validatePrint(m, payload);
   if (status != CARACAL_OK)
     return status;
-  *cells = profile(m->print).padded();
+  *cells = kPaddedCells;
   if (!ink)
     return CARACAL_OK;
-  if (bytes < size_t(*cells * *cells))
+  if (bytes < size_t(kPaddedCells * kPaddedCells))
     return CARACAL_BUFFER_TOO_SMALL;
   draw(*m, payload, ink);
   return CARACAL_OK;
@@ -104,13 +100,13 @@ caracal_status_t caracal_xr_render_gray(const caracal_xr_print_t *m,
   auto status = validatePrint(m, payload);
   if (status != CARACAL_OK)
     return status;
-  int side = profile(m->print).padded();
+  constexpr int side = kPaddedCells;
   if (!gray || pixels < 12 * side || pixels > 16384 || pixels % side ||
       stride < pixels || uint64_t(pixels) * stride > INT32_MAX)
     return CARACAL_INVALID_ARGUMENT;
   if (uint64_t(pixels - 1) * stride + pixels > bytes)
     return CARACAL_BUFFER_TOO_SMALL;
-  uint8_t grid[400];
+  uint8_t grid[side * side];
   draw(*m, payload, grid);
   int pitch = pixels / side;
   for (int y = 0; y < pixels; ++y) {
@@ -129,11 +125,11 @@ caracal_status_t caracal_xr_render_svg(const caracal_xr_print_t *m,
   auto status = validatePrint(m, payload);
   if (status != CARACAL_OK)
     return status;
-  int side = profile(m->print).padded();
+  constexpr int side = kPaddedCells;
   double mm = m->side_m * 1000 * side / (side - 2);
   if (mm < .0000005)
     return CARACAL_INVALID_ARGUMENT;
-  uint8_t grid[400];
+  uint8_t grid[side * side];
   draw(*m, payload, grid);
   *required = svg(grid, side, mm, nullptr, 0);
   if (buf && bytes < *required)

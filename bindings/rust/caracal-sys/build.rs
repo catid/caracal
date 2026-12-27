@@ -20,7 +20,6 @@ const BASE_TUS: &[&str] = &[
     "src/caracal_xr/check.cpp",
     "src/caracal_xr/print.cpp",
     "src/caracal_xr/decode.cpp",
-    "src/caracal_xr/osd.cpp",
     "src/caracal_xr/xr_scalar.cpp",
     "src/caracal_xr/photometry.cpp",
     "src/caracal_xr/edges.cpp",
