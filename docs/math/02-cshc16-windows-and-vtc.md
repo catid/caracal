@@ -14,6 +14,12 @@ Every contiguous 4 × 4 crop admits a collision between **different IDs** when o
 
 [The window test](../../tests/caracal_windows.cpp) minimizes Hamming distance over legal appearances of different IDs at each fixed placement. Keeping a patch and covering that same patch are different experiments.
 
+To reproduce the table, build with tests enabled and OpenMP available to the C++ compiler. From the repository root, run
+
+```sh
+OMP_NUM_THREADS=4 ctest --test-dir build -R '^caracal_windows$' -V
+```
+
 | Visible body cells | Placements | Minimum distance by placement |
 | --- | ---: | ---: |
 | Only a 4 × 4 patch | 25 | 0 everywhere |

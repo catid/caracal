@@ -36,6 +36,12 @@ fn main() {
 
 Initialize every detection in an output array. A zeroed record lacks the ABI header.
 
+For `CARACAL_INVALID_ARGUMENT` (1), check these limits on `Config`.
+
+- In `camera`, use finite `fx` and `fy` from 0.001 through 10⁸ px, and finite `cx` and `cy` with absolute values at most 10⁸ px. Each of `k1` through `k4`, `p1` and `p2` must be finite with absolute value at most 100, even if unused.
+- Keep the absolute values of `offset_x_px` and `offset_y_px` strictly below 10⁷ px.
+- In `pose_options`, use `0 <= sigma_px < 10000` and `0 <= readout_time_s <= 1`. With positive readout, the lengths of `ang_vel_rad_s` and `lin_vel_m_s` must be strictly below 10⁴ rad/s and 10⁵ m/s, respectively. Detection and point extraction take the height from the frame.
+
 ## Which parts of the C interface are declared?
 
 | Task | Functions or records |
@@ -64,7 +70,7 @@ The frame has one byte per pixel. Supply a stride at least as large as the width
 
 Use a separate writable workspace and output array for each concurrent call. A `Workspace` carries a pointer and length. Its backing allocation must stay live and stationary during use.
 
-Pass `caracal_extract_points` the original frame and a matching detection. With sufficient scratch but too few point records, it returns `CARACAL_BUFFER_TOO_SMALL` and reports the required point count. The header's `CARACAL_MAX_POINTS` is 7,573.
+Pass `caracal_extract_points` the original frame and a matching detection. A null output pointer or zero capacity returns `CARACAL_INVALID_ARGUMENT` (1). With sufficient scratch, a nonempty but undersized point slice gives `CARACAL_BUFFER_TOO_SMALL` (3) and the required count in `*count`. No partial list is copied. The header's `CARACAL_MAX_POINTS` is 7,573.
 
 </details>
 

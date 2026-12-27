@@ -1,14 +1,23 @@
 """Regenerate with --write or verify byte identity and geometric round trips."""
 import argparse
+import filecmp
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 SHEETS = ROOT / "docs/printables"
+TARGETS = ROOT / "targets"
+TARGET_MIRRORS = (
+    "caracal_sc2_us_letter.svg",
+    "caracal_sc2_a4.svg",
+    "caracal_sc2_a3.svg",
+    "caracal_sc2_landing_pad_500mm.svg",
+)
 PAGES = {
     "us_letter": ("letter", 215.9, 279.4, 180),
     "a4": ("a4", 210, 297, 180),
@@ -197,3 +206,11 @@ if __name__ == "__main__":
             assert path.read_bytes() == output.read_bytes()
             verify(path,profile,w,h,side)
     assert set(SHEETS.glob("*.svg")) == paths
+    if args.write:
+        TARGETS.mkdir(exist_ok=True)
+        for name in TARGET_MIRRORS:
+            shutil.copyfile(SHEETS / name, TARGETS / name)
+    expected_targets = {TARGETS / name for name in TARGET_MIRRORS}
+    assert set(TARGETS.glob("*.svg")) == expected_targets
+    for name in TARGET_MIRRORS:
+        assert filecmp.cmp(SHEETS / name, TARGETS / name, shallow=False), f"targets/{name} out of sync with docs/printables/{name}"

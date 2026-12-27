@@ -14,7 +14,7 @@ This is **single instruction, multiple data** (SIMD). Caracal also uses vectors 
 
 These are the explicit vector paths in [detect.cpp](src/caracal/detect.cpp), [mesh.cpp](src/caracal/mesh.cpp) and the [WebAssembly kernels](src/caracal/fwht_wasm_simd128.cpp). The compiler can also vectorize ordinary C++ loops.
 
-| Work | x86-64 | AArch64 | WebAssembly SIMD128 |
+| Work | x86-64 (GCC or Clang) | AArch64 | WebAssembly SIMD128 |
 | --- | --- | --- | --- |
 | Tile extrema, clipping counts and row thresholds | SSE2 | NEON | 16-byte comparisons and reductions |
 | Collect candidate edges | SSE2 rejects empty patches | NEON rejects empty patches | 16-pixel edge mask |
@@ -191,7 +191,7 @@ The reader populates the rows when a nonzero mask changes under rotation or refl
 
 [The CMake build](CMakeLists.txt) probes the compiler target. In the usual GCC or Clang x86-64 build, common files use the SSE2 baseline with AVX disabled.
 
-Only the AVX source files get the higher instruction sets. The 32-bit x86 build omits the AVX-512 file.
+On x86, GCC and Clang builds using the GNU-style flags compile the AVX2 scorer separately and add the AVX-512BW scorer only for 64-bit targets. The MSVC build omits both AVX files and uses the scalar scorer. The [Python source build](bindings/python/setup.py) also omits both under MSVC and probes the compiler flags for each eligible scorer under GCC or Clang.
 
 [The dispatcher](src/caracal/code.cpp) caches x86 capabilities. AVX-512BW selection requires **AVX2, AVX-512F, BW and VL**.
 

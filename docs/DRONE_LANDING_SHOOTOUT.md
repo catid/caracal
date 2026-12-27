@@ -12,12 +12,12 @@ They measure the detector with known camera parameters. They don't establish a f
 
 Both GCC and Clang Release runs gave these counts on x86-64. Each success required one returned detection with the correct ID, a valid pose and the error checks described below.
 
-| View | Depth | Prior pose | Successes |
-| --- | --- | --- | ---: |
-| Near the center, clean | 12 depths from 50 m to 3 cm | None | 96/96 |
-| Offset 180 mm, clean | 6 depths from 50 cm to 3 cm | None | 96/96 |
-| Offset 180 mm, simulated dirt | First view at 15 cm | None | 32/32 |
-| Same sequences | Last view at 3 cm | Propagated when available | **30/32** |
+| View | Depth | Prior pose | Observed successes | Test requirement |
+| --- | --- | --- | ---: | --- |
+| Near the center, clean | 12 depths from 50 m to 3 cm | None | 96/96 | 96/96 and Z RMS error ≤ 3.5 µm at 3 cm |
+| Offset 180 mm, clean | 6 depths from 50 cm to 3 cm | None | 96/96 | ≥ 94/96 overall and 16/16 at 3 cm |
+| Offset 180 mm, simulated dirt | First view at 15 cm | None | 32/32 | ≥ 30/32 starts |
+| Same sequences | Last view at 3 cm | Propagated when available | **30/32** | ≥ 29/32 tracked endpoints |
 
 The clean sets use independent images. The last two rows come from 32 five-frame sequences.
 
@@ -104,6 +104,10 @@ The [showcase](../tools/blender_showcase/README.md#how-many-frames-had-a-usable-
 The first frame missed. At 18 cm it read the ID and measured 108 points with all four outer corners out of view.
 
 In that render the detector returned the correct ID with a valid pose in **73 of 84** independent calls, with 11 misses and no wrong IDs. The showcase counts IDs and pose flags. It doesn't apply the depth and lateral error checks above.
+
+To [render the descent](../tools/blender_showcase/README.md#how-do-i-render-the-descent) on Linux, point `CARACAL_LIBRARY` at the shared build's `libcaracal.so`. Use Blender with Cycles, Python with Pillow and the DejaVu fonts. The full video also needs FFmpeg with `libx264`. Start with an empty `CARACAL_TEXTURES_DIR` to regenerate the ID 93 texture. The scene reuses an existing `caracal_sc2_id93.png`.
+
+The [contact sheet](../tools/blender_showcase/README.md#how-do-i-assemble-the-contact-sheet) also needs the full sequence metrics, all 84 detection files, two keyframes, Nimbus Sans and the seven finished stills in `docs/images/`. Recreating those stills from scratch requires additional textures and a local scene layout that the repository doesn't include.
 
 ## How do I reproduce these checks?
 

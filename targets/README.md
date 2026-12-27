@@ -47,4 +47,19 @@ Use `--quiet 0` for artwork exactly 4 m wide. You can choose IDs from 0 through 
 
 For a centered, front-facing view, multiply the marker side by focal length in pixels and divide by depth in the same length units. At 50 m with an 800 px lens, a 4 m marker spans 64 px. Close in, check whether the visible patch still contains enough bullseyes to identify the pad.
 
+## How do I check or regenerate the sheets?
+
+The [printable test](../tests/printables.py) needs `build/caracal_gen`, `build/libcaracal.so` and Python with assertions enabled. From the repository root on Linux, run
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DCARACAL_BUILD_TOOLS=ON
+cmake --build build --parallel
+unset PYTHONOPTIMIZE
+python3 -B tests/printables.py build
+```
+
+This checks all 12 sheets in `docs/printables/` and verifies that the four SVGs here match their namesakes byte for byte. To refresh the artwork, run `python3 -B tests/printables.py build --write`, then repeat the check. The Tabloid sheet stays in `docs/printables/`.
+
+The [Blender showcase](../tools/blender_showcase/README.md#how-do-i-render-the-descent) uses a separate grayscale texture for ID 93. To regenerate it, point `CARACAL_LIBRARY` at the shared library and give Blender an empty `CARACAL_TEXTURES_DIR`.
+
 [See the synthetic descent tests](../docs/DRONE_LANDING_SHOOTOUT.md) · [How SC2 reads a crop](../docs/math/05-scale-continuous-sc2.md) · [Configure a detector](../docs/USAGE.md)

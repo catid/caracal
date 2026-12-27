@@ -10,6 +10,8 @@ Use Python 3.9 or later. The wrapper uses `ctypes` from the standard library.
 
 A binary wheel includes the native library. Building from source requires a C++20 compiler.
 
+On x86, Python builds with GCC or Clang check for compiler support before including the AVX2 scorer. On x86-64 they also check for AVX-512BW. The dispatcher checks the CPU at runtime. Windows builds with MSVC use the scalar scorer.
+
 ## How do I read my first marker?
 
 ```python
@@ -38,7 +40,7 @@ fit = geometry.estimate_pose(camera, points)
 print(f"{fit.inliers} inliers, depth {fit.pose.translation[2]:.3f} m")
 ```
 
-The rendered square has 275 pixels per side including the light margin. With the default `quiet=0.125` on each side, the marker spans 275 / 1.25 = **220 px**.
+The rendered square has 275 pixels per side including the light margin. With the default `quiet=0.125` on each side, the marker spans 275 / 1.25 = **220 px**. If you omit `pixels`, Python and JavaScript use 512 px. The C initializer and CLI use 1,024 px.
 
 The expected depth is 600 × 0.180 / 220 ≈ **0.491 m**. This clean image gives 49 measured crossings.
 
@@ -61,7 +63,7 @@ A strided slice of a larger array can fail `memoryview.cast("B")`. Make it conti
 
 `detect` returns a list. An empty list is a normal miss. `capacity` defaults to 64 and accepts 1–65,536.
 
-`max_detections` is an alias. Use `capacity=1` if you only want one result. A full list can mean more markers were present.
+`max_detections` is an alias. Use `capacity=1` for a single result. With `capacity > 1`, ARRAY16 can mask detected regions and search again while space remains. Hits are sorted by ID, then by the first printed corner's x and y. Taking `hits[0]` from a longer list can give a different result. A full list can mean more markers were present.
 
 The detector reuses native scratch space. The wrapper allocates output records for each call, even with borrowed pixels.
 
@@ -83,6 +85,8 @@ The default flags enable `POSE`, `REFINE` and `UNDISTORT`. Add an option with `r
 ## Should I use the corners or the points?
 
 `hit.corners` contains the four projected corners of the whole print. Some may be outside the image.
+
+In an extreme SC2 close-up with lens correction and no angular rolling-shutter prewarp, all four corners stay in pinhole coordinates if any x differs from `camera.cx` or any y from `camera.cy` by more than `6 × max(fx, fy)` pixels. [Chapter 3 explains the coordinate systems](../../docs/math/03-distortion-pose-and-rig.md#which-coordinates-belong-together).
 
 `reader.points(image, hit)` looks for visible features on the **original** frame. Keep the same config and stride. Each `Point` pairs `obj_x, obj_y` in meters with `img_x, img_y` in sensor pixels.
 

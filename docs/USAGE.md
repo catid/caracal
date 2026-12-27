@@ -170,6 +170,18 @@ The center of a 640 × 480 image is (319.5, 239.5). A calibrated principal point
 | `CARACAL_BROWN_CONRADY` | Radial `k1, k2, k3` and tangential `p1, p2` |
 | `CARACAL_KANNALA_BRANDT` | Angle polynomial `k1, k2, k3, k4` with the angle in radians |
 
+Detection and point extraction return `CARACAL_INVALID_ARGUMENT` for inputs outside these limits. Use finite values, including for unused lens coefficients.
+
+| Input | Accepted range |
+| --- | --- |
+| `fx`, `fy` | 0.001 to 10⁸ px inclusive |
+| `cx`, `cy` | Absolute value at most 10⁸ px |
+| `k1` through `k4`, `p1`, `p2` | Absolute value at most 100 each |
+| `offset_x_px`, `offset_y_px` | Absolute value strictly below 10⁷ px |
+| `pose_options.sigma_px` | `0 <= sigma_px < 10000`. Zero selects 0.25 px. |
+| `pose_options.readout_time_s` | 0 to 1 s inclusive |
+| Velocities when readout is positive | Vector lengths strictly below 10⁴ rad/s for `ang_vel_rad_s` and 10⁵ m/s for `lin_vel_m_s` |
+
 For an image cropped at (x₀, y₀), subtract that offset from the principal point. If you resize with aligned pixel boundaries, multiply each focal length by its axis scale and use `c_new = (c_old + 0.5) * scale - 0.5`. Match the actual resampler's center convention.
 
 With `CARACAL_FLAG_UNDISTORT` enabled, the detector can search a rectified pinhole image. Clearing the flag makes it treat the input as pinhole. If you've already rectified your image, provide the pinhole intrinsics of that image.
@@ -211,7 +223,7 @@ A specific unavailable backend makes detection return `CARACAL_UNSUPPORTED_BACKE
 
 Pass an array of initialized `caracal_detection_t` records. A successful call with `count == 0` is a normal miss. Only the first `count` entries are results.
 
-The detector keeps up to the requested number of discoveries, then sorts by ID, first printed corner x and first printed corner y. The first result needn't have the highest score.
+Use `capacity = 1` for a single result. With `capacity > 1`, ARRAY16 can mask regions it has already found and search again while space remains. The detector sorts retained results by ID, then by the first printed corner's x and y. The first result can differ from a single-result search and needn't have the highest score.
 
 Two separated copies of the same ID can both appear. If the array fills, rerun with a larger capacity when you need more.
 
@@ -224,6 +236,8 @@ Two separated copies of the same ID can both appear. If the array fills, rerun w
 | `board_h[8]` | Decoded warp from centered print coordinates in side units. See [coordinate limits](math/03-distortion-pose-and-rig.md#which-coordinates-belong-together). |
 | `pose_valid` | Check before using `rotation`, `translation`, `reproj_err_px` or `pose_ambiguity` |
 | `covariance_valid` | Check separately before using `pose_cov` |
+
+**SC2 extreme close-ups.** With lens correction enabled and no angular rolling-shutter prewarp, the detector checks the projected pinhole corners. If any x differs from `cx` or any y differs from `cy` by more than `6 × max(fx, fy)` pixels, all four `corners` stay in pinhole coordinates. The mesh still maps to the sensor. Use `caracal_extract_points` for visible sensor measurements. [Which coordinates belong together?](math/03-distortion-pose-and-rig.md#which-coordinates-belong-together)
 
 A correct ID can survive an unsuccessful pose fit. Clearing the pose flag also leaves the metric pose unavailable. Keep ID and image geometry if they're useful to your application.
 
@@ -256,14 +270,14 @@ build/caracal_gen --profile SC2 --id 27 --side-mm 4000 --quiet 0.02 large.svg
 | --- | --- |
 | `--side-mm` or `side_mm` | Whole marker including its built-in rim, 0.001–100,000 mm. Default 100 mm. |
 | `--quiet` or `quiet` | Additional light margin per edge as a fraction of the side, 0–1. Default 0.125. |
-| `--pixels` or `pixels` | Raster width **including** the extra margin, 16–16,384. Default 1,024. |
+| `--pixels` or `pixels` | Raster width **including** the extra margin, 16–16,384. The C initializer and CLI default to 1,024 px. Python and JavaScript default to 512 px. |
 | `cfg.side_m` | Physical marker side in meters, excluding that extra margin |
 
 A standalone 100 mm print with the default margin makes a **125 mm** SVG. On a sheet, the page supplies the extra space.
 
 `--sheet` accepts `letter`, `a4`, `a3`, `tabloid` and `pad`, requires SVG and rejects an explicit `--quiet`. The marker must fit within the page width minus 10 mm and height minus 44 mm.
 
-For SC2, generate the SVG at the final physical scale. The renderer omits a field whose small address dots would be less than 0.10 mm across.
+For SC2, **generate the SVG at the final print size**. The renderer omits a field whose small address dots would be less than 0.10 mm across. The first whole-millimeter marker sides that include the medium and fine fields are **113 mm** and **1,235 mm**, respectively, excluding the margin. Enlarging a smaller SVG can't restore omitted dots.
 
 The 450 mm marker on the 500 mm pad has the medium field. The 4 m marker has both.
 
@@ -338,7 +352,7 @@ The **corners** of the whole print can lie outside the image. The **measurements
 
 Pass the unchanged config, original grayscale frame, stride and returned detection to `caracal_extract_points` as in the first example. Each `caracal_point_t` has `obj_x, obj_y` in marker meters and `img_x, img_y` in sensor pixels. A read can yield fewer than four points.
 
-Use a nonempty point array. If it's too short, the call returns `CARACAL_BUFFER_TOO_SMALL` with the required count and no partial list.
+Pass a non-null point array with capacity at least one. A null array or zero capacity returns `CARACAL_INVALID_ARGUMENT`. With sufficient workspace, a nonempty array that's too short returns `CARACAL_BUFFER_TOO_SMALL` with the required count and no partial list.
 
 Retry with that capacity. For a large SC2 buffer, reserve memory outside the stack.
 
@@ -389,7 +403,7 @@ The square root of `pose_cov[35]` estimates local depth uncertainty in meters. I
 
 Give `readout_time_s` in seconds, `ang_vel_rad_s` in radians per second and `lin_vel_m_s` in meters per second. Use camera velocities expressed in camera axes.
 
-For standalone pose or rig calls with positive readout, also set `image_height`. Detection takes it from the frame.
+For standalone pose or rig calls with positive readout, set `image_height` to a positive value. Detection and point extraction take it from the frame. Check the [timing and velocity limits](#which-lens-settings-should-i-use).
 
 The time for row `v` is `readout_time_s * (v / image_height - 0.5)`. A 12 ms readout on 480 rows puts row 0 at −6 ms and row 240 at zero. Pose refers to the midpoint.
 
@@ -456,7 +470,6 @@ The 16 entries in `cell_counts` correspond to the 4 × 4 sensor regions from lef
 | --- | --- | --- |
 | `CARACAL_WEAK_COVERAGE` | Fewer than 12 regions have inliers | Put features in the empty regions |
 | `CARACAL_WEAK_TILT` | Tilt span below 15° or tilt standard deviation below 5° | Change tilt and rotation axis |
-| `CARACAL_SINGULAR` | The joint solve failed after initialization and set this flag | Check units and point geometry, then collect more varied views |
 
 `sigma_fx`, `sigma_fy`, `sigma_cx` and `sigma_cy` are in pixels. `sigma_dist` uses the order **k1, k2, p1, p2, k3** for Brown–Conrady and **k1, k2, k3, k4** for Kannala–Brandt. Unused entries are zero.
 
@@ -630,12 +643,14 @@ Use `caracal_status_string(rc)` on calls that return `caracal_status_t`. A succe
 | --- | --- |
 | `CARACAL_OK` and no hits | Confirm the profile, grayscale format, stride and actual pixel size of the features. Try a clear front view. |
 | Correct ID, wrong depth | Check meters versus millimeters, the added margin, crop and focal lengths |
-| `CARACAL_INVALID_ARGUMENT` | Check dimensions, counts, flags, finite inputs, reserved fields and the erasure mask |
+| `CARACAL_INVALID_ARGUMENT` | Check the [camera and timing limits](#which-lens-settings-should-i-use), dimensions, counts, flags, reserved fields and erasure mask |
 | `CARACAL_ABI_MISMATCH` | Match the header to the loaded library and run the initializers on every required record |
 | `CARACAL_BUFFER_TOO_SMALL` | Check workspace bytes, point capacity or the SVG size including its NUL |
 | `CARACAL_UNSUPPORTED_BACKEND` | Use `CARACAL_AUTO` or query `caracal_available` |
 | `CARACAL_DEGENERATE` | Check for collinear points, repeated views or too little rotation |
 | `CARACAL_NO_CONVERGENCE` | Recheck board coordinates, lens model, outliers, transform directions and synchronization |
+
+If `caracal_calibrate` fails, discard the fit and per-view outputs. When the joint solve fails after initialization, the call returns `CARACAL_DEGENERATE` or `CARACAL_NO_CONVERGENCE` and sets `CARACAL_SINGULAR` in the result flags. Check units and point geometry, then collect more varied views.
 
 For a difficult frame, compare a fresh print and a generated image with the same ID. If both read correctly in a clear frontal view, introduce one change at a time.
 

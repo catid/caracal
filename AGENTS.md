@@ -10,7 +10,17 @@ A detection must use only the supplied workspace and output (`0` hot-path heap a
 
 Use marker-centered meters, sensor pixels with integer centers and row-major `SO(3)` rotations (`det(R) = +1`). Maintain raw subpixel observations (`caracal_extract_points`) separately from extrapolated print corners across `CARACAL_PINHOLE`, `CARACAL_BROWN_CONRADY` and `CARACAL_KANNALA_BRANDT`. Cover single-camera calibration (`caracal_calibrate`), stereo calibration (`caracal_calibrate_stereo`, including disjoint synchronized board views), rigid 3D multi-marker rigs (`caracal_localize_rig`), both hand-eye modes (`caracal_calibrate_hand_eye`), IPPE planar ambiguity, temporal branch priors, `6x6` tangent covariance and row-compensated IMU rolling shutter. Keep calibration scratch caller-owned.
 
-Regenerate the `12` metrology SVGs (`FAR`, `GRID`, `ARRAY16` and `SC2` across US Letter, A4, A3, Tabloid and `500 mm` landing pad) with `python3 -B tests/printables.py build --write`. Review physical dimensions and the `100 mm` verification scale, then run `python3 -B tests/printables.py build` to verify byte identity and end-to-end rasterized pose recovery on all `12` sheets. Keep the `17` Zero-Mathlib Lean 4 theorems under `proofs/caracal_bounds/` verified across `lake build -DwarningAsError=true`, `leanchecker` and `con-ron --verified`.
+With the shared library and `caracal_gen` built on Linux, run `python3 -B tests/printables.py build` with Python assertions enabled. It checks byte identity and rasterized pose recovery for the 12 metrology sheets in `docs/printables/`. It also checks that `targets/*.svg` contains exactly the four matching SC2 copies for US Letter, A4, A3 and the 500 mm landing pad. Use `python3 -B tests/printables.py build --write` to refresh both directories, review physical dimensions and the 100 mm verification scale, then repeat the check.
+
+Check the 17 Lean 4 theorems that use no Mathlib dependencies. From the repository root, run
+
+```sh
+cd proofs/caracal_bounds
+lake --wfail build
+lake env lean -DwarningAsError=true AxiomAudit.lean
+```
+
+Follow the [proof checks](proofs/caracal_bounds/README.md#how-do-i-check-the-proofs) for `leanchecker` and `con-ron --verified`.
 
 ## Changes and checks
 
