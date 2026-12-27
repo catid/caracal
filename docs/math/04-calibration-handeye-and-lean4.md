@@ -131,7 +131,7 @@ Read the return status first. The two weakness flags can accompany `CARACAL_OK`.
 
 Only inlier pixels inside the sensor contribute to `cell_counts` and `fov_coverage_mask`. For width $`W`$ and height $`H`$, the bit index is $`\lfloor4u/W\rfloor+4\lfloor4v/H\rfloor`$.
 
-The board normal $`n`$ is the third rotation column. Tilt is $`\operatorname{atan2}(\sqrt{n_x^2+n_y^2},\lvert n_z\rvert)`$ in degrees. The standard deviation uses the population denominator.
+The board normal $`n`$ is the third rotation column. Tilt is $`\mathrm{atan2}(\sqrt{n_x^2+n_y^2},\lvert n_z\rvert)`$ in degrees. The standard deviation uses the population denominator.
 
 Yaw, pitch and roll use Z–Y–X Euler angles. The solver computes a circular mean for each angle and takes the RMS of wrapped deviations from that mean.
 

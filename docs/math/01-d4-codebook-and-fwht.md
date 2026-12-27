@@ -168,8 +168,8 @@ The final correlation is still in [−8192, 8192]. The detector builds the group
 [The framed reader](../../src/caracal/detect.cpp) estimates black and white levels $`l,h`$ and samples a brightness $`z`$ in each cell. The linear path maps the midpoint to zero and, for a range of at least 20, the two levels to ±120.
 
 ```math
-y=\operatorname{clip}\left(
-\operatorname{round}\frac{120(2z-l-h)}{\max(20,h-l)},-127,127
+y=\mathrm{clip}\left(
+\mathrm{round}\,\frac{120(2z-l-h)}{\max(20,h-l)},-127,127
 \right).
 ```
 

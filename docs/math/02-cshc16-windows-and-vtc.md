@@ -257,12 +257,12 @@ Adjacent cells shift the template by four samples. Its overlaps therefore fit in
 Correlate the observation, after removing the predicted fixed features, with each shifted template to get $`g`$. Update all body estimates simultaneously.
 
 ```math
-G_{\Delta}=\langle\Psi,\operatorname{shift}_{4\Delta}\Psi\rangle,\qquad
+G_{\Delta}=\langle\Psi,\mathrm{shift}_{4\Delta}\Psi\rangle,\qquad
 \gamma=\frac{0.75}{\max(10^{-3},\lVert\Psi\rVert^2)}.
 ```
 
 ```math
-b_{\mathrm{new}}=\operatorname{clip}\left(b+\gamma(g-G*b),-1.15,1.15\right).
+b_{\mathrm{new}}=\mathrm{clip}\left(b+\gamma(g-G*b),-1.15,1.15\right).
 ```
 
 Run nine Landweber updates, refit the nonnegative normalized symmetric kernel and run four more. For the pip residual, let $`T_s`$ be the kernel centered on rim position $`s`$ and $`m_s`$ its correlation with that residual. The regularized model for the eight positions is
