@@ -5,6 +5,8 @@ import {
   loadCaracalWasm,
   Status,
   Profile,
+  XRKeyMode,
+  XRProfile,
   Backend,
   Model,
   Flag,
@@ -12,6 +14,7 @@ import {
   Logo,
   HandMode,
 } from './caracal.mjs';
+import {testNativeXR, testXR} from './test_xr.mjs';
 import {testGeometry} from './test_geometry.mjs';
 
 const wasmDir = new URL('../../build/wasm/', import.meta.url);
@@ -47,7 +50,8 @@ assert.equal(apiScalar.available(Backend.WASM_SIMD128), false);
     .trim()
     .split(/\s+/)
     .map(s => s.replace(/^_/, ''));
-  assert.equal(expectedExports.length, 27);
+  assert.equal(expectedExports.length, 35);
+  assert.equal(expectedExports.filter(x => !x.startsWith('caracal_xr_')).length, 27);
   for (const sym of expectedExports) {
     assert.equal(typeof simdInst.exports[sym], 'function', `missing SIMD128 export ${sym}`);
     assert.equal(typeof scalarInst.exports[sym], 'function', `missing Scalar export ${sym}`);
@@ -59,8 +63,8 @@ assert.equal(apiScalar.available(Backend.WASM_SIMD128), false);
     assert.ok(m, `enum ${typeName} not found in caracal.h`);
     const entries = {};
     let nextVal = 0;
-    for (const raw of m[1].split(',')) {
-      const tok = raw.replace(/\/\*[\s\S]*?\*\//g, '').trim();
+    for (const raw of m[1].replace(/\/\*[\s\S]*?\*\//g, '').split(',')) {
+      const tok = raw.trim();
       if (!tok) continue;
       const parts = tok.split('=').map(x => x.trim());
       if (parts.length === 2) nextVal = Number(parts[1]);
@@ -83,6 +87,14 @@ assert.equal(apiScalar.available(Backend.WASM_SIMD128), false);
     CARACAL_GRID: Profile.GRID,
     CARACAL_ARRAY16: Profile.ARRAY16,
     CARACAL_SC2: Profile.SC2,
+  });
+  assert.deepEqual(parseEnum('caracal_xr_profile_t'), {
+    CARACAL_XR_ANCHOR: XRProfile.ANCHOR,
+    CARACAL_XR_TAG32: XRProfile.TAG32,
+    CARACAL_XR_UUID128: XRProfile.UUID128,
+  });
+  assert.deepEqual(parseEnum('caracal_xr_key_mode_t'), {
+    CARACAL_XR_PUBLIC: XRKeyMode.PUBLIC, CARACAL_XR_SECRET: XRKeyMode.SECRET,
   });
   assert.deepEqual(parseEnum('caracal_backend_t'), {
     CARACAL_AUTO: Backend.AUTO,
@@ -118,7 +130,7 @@ assert.equal(apiScalar.available(Backend.WASM_SIMD128), false);
     CARACAL_EYE_TO_HAND: HandMode.EYE_TO_HAND,
   });
 
-  for (const name of ['Status', 'Profile', 'Backend', 'Model', 'Flag', 'Logo', 'HandMode', 'meshXy']) {
+  for (const name of ['Status', 'Profile', 'XRProfile', 'XRKeyMode', 'XRDetection', 'Backend', 'Model', 'Flag', 'Logo', 'HandMode', 'meshXy']) {
     assert.ok(dtsText.includes(name), `caracal.d.ts missing ${name}`);
   }
   for (let s = 0; s <= 6; ++s) {
@@ -127,6 +139,14 @@ assert.equal(apiScalar.available(Backend.WASM_SIMD128), false);
   for (let b = 0; b <= 5; ++b) {
     assert.ok(apiSimd.backendName(b).length > 0 && apiSimd.backendName(b) !== 'unknown');
   }
+}
+
+testXR(apiSimd, apiScalar);
+if (process.env.CARACAL_XR_PARITY) {
+  const vectors = await readFile(process.env.CARACAL_XR_PARITY);
+  await testNativeXR(simdBinary, vectors);
+  await testNativeXR(scalarBinary, vectors);
+  console.log('PASS 18 native XR detections byte-for-byte in both WASM modules');
 }
 
 // 3. Bit-exact SIMD128 == Scalar parity across all 4 profiles + meshXy exposure
@@ -378,4 +398,4 @@ for (const profile of [Profile.FAR, Profile.GRID]) {
     globalThis.fetch = origFetch;
   }
 }
-console.log('PASS 4 profiles bit-exact SIMD128 == Scalar, 9-view geometry, and WASM contract suite');
+console.log('PASS 4 legacy and 3 XR profiles bit-exact SIMD128 == Scalar, 9-view geometry, and WASM contract suite');

@@ -13,6 +13,7 @@
 #endif
 
 namespace caracal::fp02 {
+namespace {
 
 enum class CurveType : int {
   Linear = 0,
@@ -844,4 +845,5 @@ CARACAL_NOINLINE inline bool refine_pose_visible_transitions_fp02(
   return det.pose_valid != 0;
 }
 
+} // namespace
 } // namespace caracal::fp02

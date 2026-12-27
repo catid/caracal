@@ -21,7 +21,25 @@ cat >"$src/main.c" <<'END'
 #include <stdio.h>
 int main(void){
   puts(caracal_version_string());
-  return caracal_abi_version()!=1 || !caracal_workspace_size(640,480);
+  caracal_xr_config_t cfg;
+  caracal_xr_detection_t hit;
+  caracal_xr_config_init(&cfg);
+  caracal_xr_detection_init(&hit);
+  caracal_xr_print_init(&cfg.marker);
+  static uint8_t gray[288*288], scratch[2u<<20];
+  uint8_t id[16] = {42};
+  cfg.camera.fx=cfg.camera.fy=600;
+  cfg.camera.cx=cfg.camera.cy=143.5;
+  int cells=0, count=0;
+  size_t size=0, need=caracal_xr_workspace_size(288,288);
+  caracal_workspace_t workspace={scratch, need};
+  return caracal_abi_version()!=1 || !caracal_workspace_size(640,480) ||
+         !need || need>sizeof(scratch) ||
+         caracal_xr_encode_grid(&cfg.marker,id,NULL,0,&cells) || cells!=18 ||
+         caracal_xr_render_svg(&cfg.marker,id,NULL,0,&size) || !size ||
+         caracal_xr_render_gray(&cfg.marker,id,288,gray,288,sizeof(gray)) ||
+         caracal_xr_detect(&cfg,workspace,gray,288,288,288,&hit,&count) ||
+         count!=1 || hit.payload[0]!=42;
 }
 END
 cat >"$src/main.cpp" <<'END'

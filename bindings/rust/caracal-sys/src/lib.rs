@@ -1,4 +1,6 @@
-//! Low-level C99 FFI bindings for Caracal v1.0 (`CARACAL_1.0`).
+//! Low-level bindings for Caracal C ABI 1.
+mod xr;
+pub use xr::*;
 
 #[repr(C)]
 #[derive(Clone, Copy)]

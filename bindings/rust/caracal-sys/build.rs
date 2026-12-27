@@ -15,22 +15,38 @@ const BASE_TUS: &[&str] = &[
     "src/caracal/mesh.cpp",
     "src/caracal/pose.cpp",
     "src/caracal/fwht_scalar.cpp",
+    "src/caracal_xr/xr_api.cpp",
+    "src/caracal_xr/layout.cpp",
+    "src/caracal_xr/check.cpp",
+    "src/caracal_xr/print.cpp",
+    "src/caracal_xr/decode.cpp",
+    "src/caracal_xr/osd.cpp",
+    "src/caracal_xr/xr_scalar.cpp",
+    "src/caracal_xr/photometry.cpp",
+    "src/caracal_xr/edges.cpp",
+    "src/caracal_xr/lattice.cpp",
+    "src/caracal_xr/acquire.cpp",
+    "src/caracal_xr/refine.cpp",
 ];
 
 const X86_AVX2_TUS: &[&str] = &[
     "src/caracal/fwht_avx2.cpp",
+    "src/caracal_xr/xr_avx2.cpp",
 ];
 
 const X86_AVX512_TUS: &[&str] = &[
     "src/caracal/fwht_avx512.cpp",
+    "src/caracal_xr/xr_avx512.cpp",
 ];
 
 const ARM_NEON_TUS: &[&str] = &[
     "src/caracal/fwht_neon.cpp",
+    "src/caracal_xr/xr_neon.cpp",
 ];
 
 const WASM_SIMD128_TUS: &[&str] = &[
     "src/caracal/fwht_wasm_simd128.cpp",
+    "src/caracal_xr/xr_wasm_simd128.cpp",
 ];
 
 fn emit_rerun_recursive(dir: &Path) {
@@ -270,10 +286,14 @@ fn main() {
         assert!(src.is_file(), "missing Caracal source file {}", src.display());
         let ext = if is_msvc { "obj" } else { "o" };
         let obj_name = format!("{}.{}", rel.replace('/', "_").trim_end_matches(".cpp"), ext);
+        let mut flags = base_flags.clone();
+        if !is_msvc && rel.starts_with("src/caracal_xr/") {
+            flags.push("-ffp-contract=off".to_string());
+        }
         jobs.push(CompileJob {
             src,
             obj: obj_dir.join(obj_name),
-            flags: base_flags.clone(),
+            flags,
         });
     }
 

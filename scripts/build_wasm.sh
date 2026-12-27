@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build freestanding 0-import WebAssembly SIMD128 & Scalar modules for unified CARACAL_1.0.
+# Build freestanding 0-import WebAssembly SIMD128 & Scalar modules for the unified C API.
 # Zero sysroot archives or host imports are linked; cmake/wasm_runtime.c supplies bounded libm/mem primitives.
 set -euo pipefail
 
@@ -62,8 +62,9 @@ fi
 
 compile_variant() {
   local mode="$1" objdir="$2"
-  rm -f "$objdir"/*.o
-  for unit in src/*.cpp src/caracal/*.cpp; do
+  rm -f "$objdir"/*.o "$objdir"/*.su
+  local pids=() pid
+  for unit in src/*.cpp src/caracal/*.cpp src/caracal_xr/*.cpp; do
     [[ "$unit" == *avx* || "$unit" == *neon* ]] && continue
     local opts="-mno-simd128" defs=()
     if [[ "$mode" == "simd128" ]]; then
@@ -75,13 +76,17 @@ compile_variant() {
     local target="${unit#src/caracal/}"
     "$CXX_BIN" --target=wasm32 ${RES_ARGS[@]+"${RES_ARGS[@]}"} -D__wasi__ \
       -isystem "$CXX_INC" -isystem "$SYS_INC" -Iinclude \
-      -std=c++20 -O3 -ffreestanding -fno-exceptions -fno-rtti -fno-lto -fno-math-errno \
+      -std=c++20 -O3 -ffreestanding -fno-exceptions -fno-rtti -fno-lto -fstack-usage -fno-math-errno \
       -fvisibility=hidden -ffunction-sections -fdata-sections \
       ${defs[@]+"${defs[@]}"} "$opts" -mno-relaxed-simd -c "$unit" -o "$objdir/${target//\//_}.o" &
-    while (( $(jobs -r | wc -l) >= 8 )); do wait -n; done
+    pids+=("$!")
+    if (( ${#pids[@]} == 8 )); then
+      wait "${pids[0]}"
+      pids=("${pids[@]:1}")
+    fi
   done
-  wait
-  "$CC_BIN" --target=wasm32 ${RES_ARGS[@]+"${RES_ARGS[@]}"} -ffreestanding -fno-math-errno -fno-lto -O3 \
+  for pid in "${pids[@]}"; do wait "$pid"; done
+  "$CC_BIN" --target=wasm32 ${RES_ARGS[@]+"${RES_ARGS[@]}"} -ffreestanding -fno-math-errno -fno-lto -fstack-usage -O3 \
     -mno-simd128 -c cmake/wasm_runtime.c -o "$objdir/runtime.o"
 }
 
@@ -97,3 +102,15 @@ cp -f "$out/caracal_simd128.wasm" "$out/caracal.wasm"
 
 python3 -B tests/audit_caracal.py --wasm-build-dir "$out/obj_simd128" --wasm-module "$out/caracal_simd128.wasm" --expect-simd128
 python3 -B tests/audit_caracal.py --wasm-build-dir "$out/obj_scalar"  --wasm-module "$out/caracal_scalar.wasm"  --forbid-simd128
+
+# Optional, separate benchmark module. Reuse the audited production objects.
+if [[ "${CARACAL_WASM_BENCH:-0}" == 1 ]]; then
+  "$CXX_BIN" --target=wasm32 ${RES_ARGS[@]+"${RES_ARGS[@]}"} -D__wasi__ \
+    -isystem "$CXX_INC" -isystem "$SYS_INC" -Iinclude -Isrc \
+    -std=c++20 -O3 -ffreestanding -fno-exceptions -fno-rtti -fno-lto \
+    -mno-simd128 -c tests/bench_xr.cpp -o "$out/bench_xr.o"
+  "$LD_BIN" --no-entry --strip-all --gc-sections --stack-first -z stack-size=262144 \
+    --export=__heap_base --export-memory --export=xr_bench_bytes --export=xr_bench_prepare \
+    --export=xr_bench_decode --export=xr_bench_track "$out/bench_xr.o" "$out/obj_simd128"/*.o \
+    -o "$out/bench_xr.wasm"
+fi

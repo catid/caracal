@@ -46,7 +46,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang-20 llvm-20 lld-20 libc++-18-dev-wasm32 wasi-libc
           scripts/build_wasm.sh
-          node bindings/wasm/test_node.mjs
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target test_caracal_xr -j4
+          build/test_caracal_xr --parity build/xr-vectors.bin
+          CARACAL_XR_PARITY=build/xr-vectors.bin node bindings/wasm/test_node.mjs
   sanitize:
     runs-on: ubuntu-24.04
     env:

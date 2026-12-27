@@ -43,6 +43,18 @@ EXPECTED_27_EXPORTS = {
     "caracal_workspace_size",
 }
 
+EXPECTED_XR_EXPORTS = {
+    "caracal_xr_print_init",
+    "caracal_xr_config_init",
+    "caracal_xr_detection_init",
+    "caracal_xr_workspace_size",
+    "caracal_xr_encode_grid",
+    "caracal_xr_render_gray",
+    "caracal_xr_render_svg",
+    "caracal_xr_detect",
+}
+EXPECTED_EXPORTS = EXPECTED_27_EXPORTS | EXPECTED_XR_EXPORTS
+
 BANNED_PUBLIC_SPLIT_TOKENS = [
     "libcaracal_ms",
     "CARACAL_MS_0.1",
@@ -61,11 +73,20 @@ REQUIRED_ANCHOR_PHRASES = [
 ]
 
 
-def parse_map_exports(map_text: str) -> set[str]:
-    m = re.search(r"CARACAL_1\.0\s*\{.*?global:(.*?)local:", map_text, re.S)
-    if not m:
-        return set()
-    return {tok.strip().rstrip(";") for tok in m.group(1).split() if tok.strip().rstrip(";")}
+def parse_map_exports(map_text: str) -> tuple[set[str], set[str]]:
+    match = re.fullmatch(
+        r"\s*CARACAL_1\.0\s*\{\s*global:((?:\s*caracal_\w+\s*;)+)"
+        r"\s*local:\s*\*;\s*\};\s*"
+        r"CARACAL_1\.1\s*\{\s*global:((?:\s*caracal_\w+\s*;)+)"
+        r"\s*\}\s*CARACAL_1\.0;\s*",
+        map_text,
+    )
+    if not match:
+        return set(), set()
+    old, xr = [re.findall(r"caracal_\w+", group) for group in match.groups()]
+    if len(old + xr) != len(set(old + xr)):
+        return set(), set()
+    return set(old), set(xr)
 
 
 def parse_exports_list(txt: str) -> set[str]:
@@ -74,12 +95,15 @@ def parse_exports_list(txt: str) -> set[str]:
         s = line.strip()
         if not s or s.startswith("#"):
             continue
-        out.add(s.lstrip("_"))
+        if not re.fullmatch(r"_caracal_\w+", s) or s[1:] in out:
+            return set()
+        out.add(s[1:])
     return out
 
 
 def parse_header_api_exports(hdr_text: str) -> set[str]:
-    return set(re.findall(r"CARACAL_API\s+[^;(]+?\b(caracal_[a-z0-9_]+)\s*\(", hdr_text, re.S))
+    exports = re.findall(r"CARACAL_API\s+[^;(]+?\b(caracal_[a-z0-9_]+)\s*\(", hdr_text, re.S)
+    return set(exports) if len(exports) == len(set(exports)) else set()
 
 
 def check_source_tree(repo: Path) -> list[str]:
@@ -107,7 +131,7 @@ def check_source_tree(repo: Path) -> list[str]:
         if (repo / retired).exists():
             errs.append(f"Retired legacy split path reintroduced: {retired}")
 
-    # Exact 27-symbol ABI sync across caracal.h, caracal.map, and caracal.exports
+    # Keep the original 27 and the additive XR node independently frozen.
     hdr_path = repo / "include" / "caracal" / "caracal.h"
     map_path = repo / "src" / "caracal.map"
     exp_path = repo / "src" / "caracal.exports"
@@ -116,16 +140,17 @@ def check_source_tree(repo: Path) -> list[str]:
             errs.append(f"Missing ABI manifest/header: {p}")
     if not errs:
         hdr_syms = parse_header_api_exports(hdr_path.read_text(encoding="utf-8"))
-        map_syms = parse_map_exports(map_path.read_text(encoding="utf-8"))
+        base, xr = parse_map_exports(map_path.read_text(encoding="utf-8"))
         exp_syms = parse_exports_list(exp_path.read_text(encoding="utf-8"))
-        for label, syms in [
-            ("include/caracal/caracal.h", hdr_syms),
-            ("src/caracal.map", map_syms),
-            ("src/caracal.exports", exp_syms),
+        for label, syms, expected in [
+            ("include/caracal/caracal.h", hdr_syms, EXPECTED_EXPORTS),
+            ("src/caracal.map CARACAL_1.0", base, EXPECTED_27_EXPORTS),
+            ("src/caracal.map CARACAL_1.1", xr, EXPECTED_XR_EXPORTS),
+            ("src/caracal.exports", exp_syms, EXPECTED_EXPORTS),
         ]:
-            if syms != EXPECTED_27_EXPORTS:
-                missing = sorted(EXPECTED_27_EXPORTS - syms)
-                extra = sorted(syms - EXPECTED_27_EXPORTS)
+            if syms != expected:
+                missing = sorted(expected - syms)
+                extra = sorted(syms - expected)
                 errs.append(f"{label} export mismatch: missing={missing}, extra={extra}")
 
     # Check every expected symbol has a non-test production definition under src/
@@ -137,7 +162,7 @@ def check_source_tree(repo: Path) -> list[str]:
         for tok in BANNED_PUBLIC_SPLIT_TOKENS:
             if tok in txt:
                 errs.append(f"Banned legacy split symbol {tok!r} found in {sp.relative_to(repo)}")
-    for sym in sorted(EXPECTED_27_EXPORTS):
+    for sym in sorted(EXPECTED_EXPORTS):
         if sym not in src_concat:
             errs.append(f"Exported symbol {sym} missing production definition under src/")
 
@@ -196,7 +221,17 @@ def verify_csv_floors(csv_path: Path, max_drop_pct: float = 5.0) -> list[str]:
 def run_self_test() -> None:
     ensure(len(EXPECTED_27_EXPORTS) == 27, f"Expected 27 exports, got {len(EXPECTED_27_EXPORTS)}")
     sample_map = "CARACAL_1.0 { global: " + "; ".join(sorted(EXPECTED_27_EXPORTS)) + "; local: *; };"
-    ensure(parse_map_exports(sample_map) == EXPECTED_27_EXPORTS, "parse_map_exports self-test failed")
+    ensure(len(EXPECTED_XR_EXPORTS) == 8 and len(EXPECTED_EXPORTS) == 35, "XR export count")
+    sample_map += "CARACAL_1.1 { global: " + "; ".join(sorted(EXPECTED_XR_EXPORTS)) + "; } CARACAL_1.0;"
+    expected = EXPECTED_27_EXPORTS, EXPECTED_XR_EXPORTS
+    ensure(parse_map_exports(sample_map) == expected, "parse_map_exports self-test failed")
+    for bad in (
+        sample_map.replace("} CARACAL_1.0;", "};"),
+        sample_map.replace("caracal_xr_detect;", "caracal_xr_detect; caracal_xr_detect;"),
+        sample_map.replace("caracal_xr_detect;", "caracal_detect;"),
+        sample_map + "EXTRA { global: *; };",
+    ):
+        ensure(parse_map_exports(bad) != expected, "unexpected version map accepted")
     with tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False) as tf:
         tf.write("case,throughput,floor\nfar_480p,80.0,100.0\n")
         tmp_csv = Path(tf.name)
@@ -229,7 +264,7 @@ def main() -> int:
         else:
             print(
                 "PASS: verify_perf_gates.py --check-source clean "
-                "(27/27 CARACAL_1.0 exports, 12/12 printables, 17/17 Lean 4 proofs, 0 legacy leaks)"
+                "(27/27 CARACAL_1.0 and 8/8 CARACAL_1.1 exports, 12/12 printables, 17/17 Lean 4 proofs, 0 legacy leaks)"
             )
 
     if args.csv:

@@ -1,4 +1,5 @@
 //! Reusable, exclusively borrowed reader for Caracal ABI 1.
+pub mod xr;
 pub use purrfec_caracal_sys as sys;
 use purrfec_caracal_sys as ffi;
 pub use ffi::{Camera, Config, Detection, Point, PoseOptions};

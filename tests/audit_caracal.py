@@ -1,4 +1,4 @@
-"""Audit static (.a), shared (.so), and WebAssembly (.o / .wasm) Caracal 2.0 (CARACAL_1.0 ABI) artifacts."""
+"""Audit static (.a), shared (.so), and WebAssembly (.o / .wasm) Caracal 2.0 (CARACAL_1.0 + CARACAL_1.1) artifacts."""
 import argparse
 import os
 import re
@@ -14,16 +14,23 @@ def ensure(cond, msg):
 
 
 ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_CARACAL_EXPORTS = set(
-    re.findall(r"\bcaracal_\w+(?=;)", (ROOT / "src/caracal.map").read_text())
+sys.path.insert(0, str(ROOT / "scripts"))
+from verify_perf_gates import (
+    EXPECTED_27_EXPORTS, EXPECTED_XR_EXPORTS, EXPECTED_EXPORTS,
+    parse_exports_list, parse_map_exports,
 )
-ensure(len(EXPECTED_CARACAL_EXPORTS) == 27, f"Expected 27 exports, got {len(EXPECTED_CARACAL_EXPORTS)}")
+
+ensure(len(EXPECTED_27_EXPORTS) == 27 and len(EXPECTED_XR_EXPORTS) == 8, "ABI count mismatch")
 ensure(
-    {"_" + s for s in EXPECTED_CARACAL_EXPORTS}
-    == set((ROOT / "src/caracal.exports").read_text().split()),
+    parse_map_exports((ROOT / "src/caracal.map").read_text())
+    == (EXPECTED_27_EXPORTS, EXPECTED_XR_EXPORTS),
+    "Symbol version nodes do not match the frozen 1.0 and XR 1.1 sets",
+)
+ensure(
+    parse_exports_list((ROOT / "src/caracal.exports").read_text()) == EXPECTED_EXPORTS,
     "src/caracal.map and src/caracal.exports symbol sets differ",
 )
-EXPECTED_WASM_FUNC_EXPORTS = EXPECTED_CARACAL_EXPORTS
+EXPECTED_WASM_FUNC_EXPORTS = EXPECTED_EXPORTS
 
 LINKER_MARKER_SYMS = {
     "_edata",
@@ -168,6 +175,8 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
     )
 
     if "file format wasm" not in hdrs.lower():
+        weak = re.findall(r"(?m)^\s*[0-9a-fA-F]+\s+W\s+(\S+)$", nm_raw)
+        ensure(not weak, f"Weak text definitions in {label}: {weak[:8]}")
         sizes = run_tool([SIZE, *unit_paths])
         print(sizes, end="")
         rows = [r for r in sizes.splitlines()[1:] if r.strip()]
@@ -177,6 +186,19 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
             ensure(int(cols[2]) == 0, f"Non-zero BSS in {label}: {row}")
     else:
         is_wasm = True
+        # wasm-nm reports both constant data and functions as W. Check
+        # symbol kind and binding together so tables can remain shared.
+        readobj, _ = pick_tool(
+            ["llvm-readobj-20", "llvm-readobj-19", "llvm-readobj-18"], "llvm-readobj"
+        )
+        symbols = run_tool([readobj, "--symbols", *unit_paths])
+        functions = [
+            sym for sym in re.findall(r"Symbol \{(.*?)\n  \}", symbols, re.S)
+            if "Type: FUNCTION" in sym
+        ]
+        ensure(functions, f"No WASM function symbols parsed in {label}")
+        weak = [s for s in functions if "BINDING_WEAK" in s]
+        ensure(not weak, f"Weak WASM functions in {label}: {weak[:4]}")
         ensure(not re.search(r"\.bss\.", hdrs), f"Non-zero .bss section in WASM {label}")
 
     dis = objdump_disasm(unit_paths, is_wasm=is_wasm)
@@ -184,17 +206,32 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
     ensure(len(parts) > 1, f"Failed to parse object disassembly headers for {label}")
 
     wasm_simd_tus = set()
+    leaves = set()
     for i in range(1, len(parts), 3):
         raw_path = parts[i].split("(")[-1]
         member = os.path.basename(raw_path)
         fmt = parts[i + 1].lower()
         asm = parts[i + 2]
+        for leaf in ("avx2", "avx512", "neon", "wasm_simd128"):
+            if f"xr_{leaf}." in member:
+                leaves.add(("xr", leaf))
+            if f"fwht_{leaf}." in member:
+                leaves.add(("fwht", leaf))
+        xr = "xr_" in member
+
+        def require_hot(patterns):
+            for pattern in patterns:
+                ensure(re.search(pattern, asm), f"Missing XR instruction {pattern} in {member}")
+
 
         if "wasm" in fmt:
             _check_no_wasm_relaxed_simd(asm, member)
             simd_hits = WASM_SIMD_MNEMONIC_RE.findall(asm)
             if "wasm_simd128" in member:
                 wasm_simd_tus.add(raw_path)
+                if xr:
+                    require_hot([r"i16x8\.add_sat_s", r"i16x8\.min_s", r"i16x8\.sub",
+                                 r"i8x16\.shuffle", r"i8x16\.popcnt", r"v128\.xor"])
                 ensure(simd_hits, f"Expected WASM SIMD128 instructions in {member}, found 0")
                 ensure(
                     any(m.startswith("i16x8.") for m in simd_hits),
@@ -214,6 +251,10 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
             or "elf32-i386" in fmt
         ):
             ensure(not re.search(r"\bvpdp\w+", asm), f"Forbidden VNNI instruction in {member}")
+            if xr and "avx" in member:
+                reg = "%zmm" if "avx512" in member else "%ymm"
+                require_hot([rf"\b{op}\b[^\n]*{reg}" for op in ("vpaddsw", "vpminsw", "vpsadbw")])
+                require_hot([rf"\b(?:vpxor\w*|vpternlog\w+)\b[^\n]*{reg}"])
             if "avx512" not in member:
                 ensure(
                     not re.search(
@@ -222,6 +263,10 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
                     f"AVX-512 leak in {member}",
                 )
             if "avx" not in member:
+                ensure(
+                    not re.search(r"^\s*[0-9a-f]+:\s+c[45]\s+[0-9a-f]{2}\s", asm, re.M),
+                    f"VEX prefix in baseline {member}",
+                )
                 ensure(
                     not re.search(
                         r"%ymm|\bv(?:zeroupper|zeroall)\b|\bv[a-z0-9]+\s+[^\n]*%[xy]mm",
@@ -265,6 +310,9 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
                 f"Non-ARMv8.0-A ISA leak in {member}:\n" + "\n".join(leaks[:5]),
             )
             if "neon" in member:
+                if xr:
+                    require_hot([r"\bsqadd\s+v\d+\.8h", r"\bsmin\s+v\d+\.8h",
+                                 r"\bcnt\s+v\d+\.16b", r"\beor\s+v\d+\.16b"])
                 ensure(
                     re.search(r"\badd\s+v\d+\.8h\b", asm)
                     and re.search(r"\bsub\s+v\d+\.8h\b", asm),
@@ -288,7 +336,15 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
                     f"Missing ARMv7 NEON vadd.i16/vsub.i16 in {member}",
                 )
 
+    if "elf64-x86-64" in dis:
+        ensure({("xr", "avx2"), ("xr", "avx512")} <= leaves, f"Missing x86 XR SIMD leaves in {label}")
+    if "elf64-littleaarch64" in dis or "elf64-aarch64" in dis:
+        ensure(("xr", "neon") in leaves, f"Missing NEON XR leaf in {label}")
+    for family, leaf in leaves:
+        peer = "xr" if family == "fwht" else "fwht"
+        ensure((peer, leaf) in leaves, f"Missing {peer}_{leaf} leaf in {label}")
     if is_wasm and expect_wasm_simd128:
+        ensure(("xr", "wasm_simd128") in leaves, f"Missing XR SIMD128 TU in {label}")
         has_core_simd = any(os.path.basename(p).startswith("fwht_wasm_simd128") for p in wasm_simd_tus)
         ensure(
             has_core_simd,
@@ -297,8 +353,7 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
 
 
 def audit_shared_library(so_path: Path, explicit_objects=None):
-    expected_exports = EXPECTED_CARACAL_EXPORTS
-    expected_ver = "CARACAL_1.0"
+    expected_exports = EXPECTED_EXPORTS
     file_hdr = run_tool([READELF, "-h", "-W", str(so_path)])
     sec_hdr = run_tool([READELF, "-S", "-W", str(so_path)])
     prog_hdr = run_tool([READELF, "-l", "-W", str(so_path)])
@@ -322,7 +377,7 @@ def audit_shared_library(so_path: Path, explicit_objects=None):
     dyn_syms = run_tool([READELF, "--dyn-syms", "-W", str(so_path)])
     exported = set()
     imported = set()
-    saw_version_node = False
+    versions = set()
     for line in dyn_syms.splitlines():
         parts = line.split()
         if len(parts) < 8 or not parts[0].endswith(":"):
@@ -336,16 +391,19 @@ def audit_shared_library(so_path: Path, explicit_objects=None):
         if ndx == "UND":
             imported.add(sym)
         elif ndx == "ABS":
-            if sym == expected_ver:
-                saw_version_node = True
+            if sym.startswith("CARACAL_"):
+                ensure(sym in {"CARACAL_1.0", "CARACAL_1.1"}, f"Unexpected version {sym}")
         elif bind in ("GLOBAL", "WEAK") and sym not in LINKER_MARKER_SYMS:
+            expected_ver = "CARACAL_1.1" if sym in EXPECTED_XR_EXPORTS else "CARACAL_1.0"
+            ensure(sym not in exported and bind == "GLOBAL", f"Duplicate or weak export {sym}")
             ensure(
-                raw_name.endswith("@@" + expected_ver),
+                raw_name == sym + "@@" + expected_ver,
                 f"Exported symbol missing default version @@{expected_ver}: {raw_name}",
             )
+            versions.add(expected_ver)
             exported.add(sym)
 
-    ensure(saw_version_node or exported, f"Missing {expected_ver} symbol version in {so_path}")
+    ensure(versions == {"CARACAL_1.0", "CARACAL_1.1"}, f"Missing symbol version in {so_path}")
     ensure(
         exported == expected_exports,
         f"Exported dynamic symbols mismatch in {so_path}:\n"
@@ -471,6 +529,7 @@ def parse_wasm_imports_exports(wasm_path: Path):
 
 def audit_wasm_build(bdir: Path, wasm_path: Path, expect_simd128: bool):
     objs = sorted(map(str, bdir.rglob("*.o")))
+    audit_stack(wasm_path, objs)
     ensure(objs, f"No WASM object files found under {bdir}/CMakeFiles/")
     for op in objs:
         n_init = _wasm_linking_init_funcs(Path(op).read_bytes())
@@ -537,7 +596,7 @@ def main():
             audit_shared_library(target, args.objects)
         else:
             raise ValueError(f"Unsupported artifact extension: {target}")
-        print("Verified constructor, allocation, BSS, spill, and ISA isolation checks")
+        print("Verified constructor, allocation, BSS, weak text, spill, and ISA isolation checks")
         return
 
     ensure(

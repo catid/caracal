@@ -8,6 +8,8 @@ export const Status = Object.freeze({
   NO_CONVERGENCE: 6,
 });
 export const Profile = Object.freeze({FAR: 0, GRID: 1, ARRAY16: 2, SC2: 3});
+export const XRProfile = Object.freeze({ANCHOR: 1, TAG32: 2, UUID128: 3});
+export const XRKeyMode = Object.freeze({PUBLIC: 1, SECRET: 2});
 export const Backend = Object.freeze({
   AUTO: 0,
   SCALAR: 1,
@@ -80,7 +82,7 @@ export async function createCaracal(binary) {
   let destroyed = false;
   const heapBase = ((Number(e.__heap_base.value) >>> 0) + 63) & ~63;
   const config = heapBase >>> 0;
-  const ws = (config + 320) >>> 0;
+  const ws = (config + 328) >>> 0;
   const countPtr = (ws + 8) >>> 0;
   const auxPtr = (countPtr + 8) >>> 0;
   const arenaStart = (heapBase + 448) >>> 0;
@@ -145,6 +147,66 @@ export async function createCaracal(binary) {
         v.setFloat64((base + 16 + i * 8) >>> 0, finite(val, `camera.${keys[i]}`), true);
       }
     }
+  }
+
+  function writePoseOptions(v, base, options) {
+    const setOpt = (off, val, name) => {
+      v.setFloat64((base + off) >>> 0, val === undefined ? 0 : finite(val, name), true);
+    };
+    if (options.prior) {
+      if (
+        !Array.isArray(options.prior.rotation) ||
+        options.prior.rotation.length !== 9 ||
+        !Array.isArray(options.prior.translation) ||
+        options.prior.translation.length !== 3
+      ) {
+        throw new RangeError('prior requires rotation[9] and translation[3]');
+      }
+      v.setInt32(base, 1, true);
+      for (let j = 0; j < 9; ++j) setOpt(8 + 8 * j, options.prior.rotation[j], 'prior.rotation');
+      for (let j = 0; j < 3; ++j) setOpt(80 + 8 * j, options.prior.translation[j], 'prior.translation');
+    }
+    setOpt(104, options.readout_time_s, 'readout_time_s');
+    for (let j = 0; j < 3; ++j) {
+      setOpt(112 + 8 * j, options.ang_vel_rad_s?.[j], 'ang_vel_rad_s');
+      setOpt(136 + 8 * j, options.lin_vel_m_s?.[j], 'lin_vel_m_s');
+    }
+    setOpt(160, options.sigma_px, 'sigma_px');
+  }
+
+  function bytes16(value, name) {
+    if (!(value instanceof Uint8Array) || value.length !== 16) {
+      throw new TypeError(name + ' must be a 16-byte Uint8Array');
+    }
+    return value;
+  }
+
+  // The scratch config is shared across calls. Restore its key field
+  // even when the native entrypoint or a JS range check rejects input.
+  function withXR(marker, payload, call) {
+    ensureAlive();
+    const v = ensureBytes(userBump);
+    e.caracal_xr_config_init(config);
+    const m = config + 16;
+    v.setUint32(m + 8, integer(marker.print, 1, 3, 'marker.print'), true);
+    v.setUint32(m + 12, integer(marker.tenant ?? 0, 0, 0xffffffff, 'tenant'), true);
+    const mode = integer(marker.keyMode ?? XRKeyMode.PUBLIC, 1, 2, 'keyMode');
+    v.setUint32(m + 16, mode, true);
+    v.setFloat64(m + 40, finite(marker.side_m ?? 0.1, 'side_m'), true);
+    if (payload !== null) new Uint8Array(v.buffer, auxPtr, 16).set(payload);
+    try {
+      if (marker.key !== undefined) {
+        new Uint8Array(v.buffer, m + 24, 16).set(bytes16(marker.key, 'key'));
+      }
+      return call(m, userBump);
+    } finally {
+      new Uint8Array(e.memory.buffer, m + 24, 16).fill(0);
+    }
+  }
+
+  function xrBytes(end) {
+    if (end > MAX_WASM_ALLOC) throw new RangeError('XR arena overflow');
+    return ensureBytes(end);
   }
 
   const activeAllocations = new Set();
@@ -307,6 +369,78 @@ export async function createCaracal(binary) {
       activeAllocations.add(handle);
       return handle;
     },
+    xrEncodeGrid(marker, payload) {
+      return withXR(marker, bytes16(payload, 'payload'), (m, dst) => {
+        const v = xrBytes(dst + 400);
+        check(e.caracal_xr_encode_grid(m, auxPtr, dst, 400, countPtr));
+        const cells = v.getInt32(countPtr, true);
+        return {cells, ink: new Uint8Array(v.buffer, dst, cells * cells).slice()};
+      });
+    },
+    xrRender(marker, payload, pixels) {
+      integer(pixels, 1, 16384, 'pixels');
+      return withXR(marker, bytes16(payload, 'payload'), (m, dst) => {
+        const n = pixels * pixels;
+        const v = xrBytes(dst + n);
+        check(e.caracal_xr_render_gray(m, auxPtr, pixels, dst, pixels, n));
+        return new Uint8Array(v.buffer, dst, n).slice();
+      });
+    },
+    xrRenderSvg(marker, payload) {
+      return withXR(marker, bytes16(payload, 'payload'), (m, dst) => {
+        check(e.caracal_xr_render_svg(m, auxPtr, 0, 0, countPtr));
+        const n = new DataView(e.memory.buffer).getUint32(countPtr, true);
+        const v = xrBytes(dst + n);
+        check(e.caracal_xr_render_svg(m, auxPtr, dst, n, countPtr));
+        return new TextDecoder().decode(new Uint8Array(v.buffer, dst, n - 1));
+      });
+    },
+    xrDetect(gray, width, height, options) {
+      return withXR(options.marker, null, (_, out) => {
+        integer(width, 32, 16384, 'width');
+        integer(height, 32, 16384, 'height');
+        const stride = integer(options.stride ?? width, width, MAX_WASM_ALLOC, 'stride');
+        const length = (height - 1) * stride + width;
+        if (!(gray instanceof Uint8Array) || gray.length < length ||
+            gray.length > height * stride || height * stride > MAX_WASM_ALLOC) {
+          throw new RangeError('invalid XR grayscale frame or stride');
+        }
+        const src = out + 2616;
+        const scratch = Math.ceil((src + length) / 64) * 64;
+        const size = e.caracal_xr_workspace_size(width, height) >>> 0;
+        const inWasm = gray.buffer === e.memory.buffer;
+        const offset = gray.byteOffset;
+        const v = xrBytes(scratch + size);
+        const input = inWasm ? new Uint8Array(v.buffer, offset, length) : gray.subarray(0, length);
+        new Uint8Array(v.buffer, src, length).set(input);
+        v.setUint32(config + 8, integer(options.backend ?? 0, 0, 5, 'backend'), true);
+        writeCamera(v, config + 64, options.camera);
+        writePoseOptions(v, config + 160, options);
+        v.setUint32(ws, scratch, true);
+        v.setUint32(ws + 4, size, true);
+        e.caracal_xr_detection_init(out);
+        check(e.caracal_xr_detect(config, ws, src, width, height, stride, out, countPtr));
+        if (v.getInt32(countPtr, true) === 0) return null;
+        const field = i => v.getUint32(out + i, true);
+        const number = i => v.getFloat64(out + i, true);
+        const values = (pos, n) => Array.from({length: n}, (_, j) => number(pos + 8 * j));
+        return {
+          print: field(8), tenant: field(12), payload_bits: field(16),
+          extrapolated_mask: field(20), tests: field(28),
+          payload: new Uint8Array(v.buffer, out + 32, 16).slice(),
+          visible: new Uint8Array(v.buffer, out + 48, 30).slice(),
+          corners: values(80, 8), rotation: values(144, 9), translation: values(216, 3),
+          reproj_err_px: number(240), pose_ambiguity: number(248), pose_cov: values(256, 36),
+          covariance_valid: field(544) !== 0, matched_markers: field(548),
+          inliers: field(552), iterations: field(556),
+          points: Array.from({length: field(24)}, (_, j) => {
+            const [obj_x, obj_y, img_x, img_y] = values(560 + j * 32, 4);
+            return {obj_x, obj_y, img_x, img_y};
+          }),
+          visible_cells: field(2608), hard_errors: field(2612),
+        };
+      });
+    },
     render(profile, id, pixels = 512, quiet = 0.125) {
       ensureAlive();
       integer(pixels, 16, 16384, 'pixels');
@@ -433,30 +567,9 @@ export async function createCaracal(binary) {
       }
       writeCamera(v, (config + 40) >>> 0, camera);
 
-      const setOpt = (off, val, name) => {
-        v.setFloat64((config + off) >>> 0, val === undefined ? 0 : finite(val, name), true);
-      };
-      if (options.prior) {
-        if (
-          !Array.isArray(options.prior.rotation) ||
-          options.prior.rotation.length !== 9 ||
-          !Array.isArray(options.prior.translation) ||
-          options.prior.translation.length !== 3
-        ) {
-          throw new RangeError('prior requires rotation[9] and translation[3]');
-        }
-        v.setInt32(config + 136, 1, true);
-        for (let j = 0; j < 9; ++j) setOpt(144 + 8 * j, options.prior.rotation[j], 'prior.rotation');
-        for (let j = 0; j < 3; ++j) setOpt(216 + 8 * j, options.prior.translation[j], 'prior.translation');
-      }
-      setOpt(240, options.readout_time_s, 'readout_time_s');
-      for (let j = 0; j < 3; ++j) {
-        setOpt(248 + 8 * j, options.ang_vel_rad_s?.[j], 'ang_vel_rad_s');
-        setOpt(272 + 8 * j, options.lin_vel_m_s?.[j], 'lin_vel_m_s');
-      }
-      setOpt(296, options.sigma_px, 'sigma_px');
-      setOpt(304, options.offset_x_px, 'offset_x_px');
-      setOpt(312, options.offset_y_px, 'offset_y_px');
+      writePoseOptions(v, config + 136, options);
+      v.setFloat64(config + 304, finite(options.offset_x_px ?? 0, 'offset_x_px'), true);
+      v.setFloat64(config + 312, finite(options.offset_y_px ?? 0, 'offset_y_px'), true);
 
       for (let i = 0; i < capacity; ++i) {
         e.caracal_detection_init((out + i * RESULT_SIZE) >>> 0);

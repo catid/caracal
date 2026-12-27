@@ -8,6 +8,8 @@ export const Status: Readonly<{
   NO_CONVERGENCE: 6;
 }>;
 export const Profile: Readonly<{FAR: 0; GRID: 1; ARRAY16: 2; SC2: 3}>;
+export const XRProfile: Readonly<{ANCHOR: 1; TAG32: 2; UUID128: 3}>;
+export const XRKeyMode: Readonly<{PUBLIC: 1; SECRET: 2}>;
 export const Backend: Readonly<{
   AUTO: 0;
   SCALAR: 1;
@@ -102,6 +104,35 @@ export interface Detection {
   reproj_err_px: number;
   confidence: number;
 }
+export interface XRPrint {
+  print: number;
+  side_m?: number;
+  tenant?: number;
+  keyMode?: number;
+  key?: Uint8Array;
+}
+export interface XROptions extends Pick<Options,
+  'prior' | 'readout_time_s' | 'ang_vel_rad_s' | 'lin_vel_m_s' | 'sigma_px' | 'backend' | 'stride'> {
+  marker: XRPrint;
+  camera: Camera;
+}
+export interface XRDetection extends Pick<Detection,
+  'rotation' | 'translation' | 'corners' | 'reproj_err_px' | 'pose_ambiguity' |
+  'pose_cov' | 'covariance_valid'> {
+  print: number;
+  tenant: number;
+  payload_bits: number;
+  payload: Uint8Array;
+  visible: Uint8Array;
+  visible_cells: number;
+  hard_errors: number;
+  tests: number;
+  extrapolated_mask: number;
+  matched_markers: number;
+  iterations: number;
+  inliers: number;
+  points: Point[];
+}
 export interface AlignedAllocation {
   readonly ptr: number;
   readonly bytes: number;
@@ -125,6 +156,10 @@ export interface Caracal {
   render(profile: number, id: number, pixels?: number, quiet?: number): Uint8Array;
   renderSvg(profile: number, id: number, side_mm?: number, quiet?: number): string;
   detect(gray: Uint8Array, width: number, height: number, options?: Options): Detection[];
+  xrEncodeGrid(marker: XRPrint, payload: Uint8Array): {cells: number; ink: Uint8Array};
+  xrRender(marker: XRPrint, payload: Uint8Array, pixels: number): Uint8Array;
+  xrRenderSvg(marker: XRPrint, payload: Uint8Array): string;
+  xrDetect(gray: Uint8Array, width: number, height: number, options: XROptions): XRDetection | null;
   allocAligned(bytes: number, align?: number): AlignedAllocation;
   destroy(): void;
   free(): void;

@@ -29,3 +29,14 @@ CARACAL_1.0 {
     caracal_workspace_size;
   local: *;
 };
+CARACAL_1.1 {
+  global:
+    caracal_xr_config_init;
+    caracal_xr_detect;
+    caracal_xr_detection_init;
+    caracal_xr_encode_grid;
+    caracal_xr_print_init;
+    caracal_xr_render_gray;
+    caracal_xr_render_svg;
+    caracal_xr_workspace_size;
+} CARACAL_1.0;

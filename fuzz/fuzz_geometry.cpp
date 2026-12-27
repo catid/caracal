@@ -110,6 +110,17 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n) {
     for (size_t i = 0; i < sizeof pixels; i++)
       pixels[i] = data[i % n];
     caracal_detect(&cfg, ws, pixels, 64, 64, 64, &d, 1, &count);
+    caracal_xr_config_t x;
+    caracal_xr_config_init(&x);
+    x.marker.print = 1 + data[1] % 3;
+    x.camera = c;
+    x.pose_options = o;
+    caracal_xr_detection_t hit;
+    caracal_xr_detection_init(&hit);
+    caracal_xr_detect(&x, ws, pixels, 64, 64, 64, &hit, &count);
+    if (count && (hit.hard_errors > 4 || hit.tests > 64 ||
+                  !std::isfinite(hit.pose.reproj_err_px)))
+      __builtin_trap();
     d.id = 0;
     d.profile = cfg.profile;
     mutate(d.board_h);

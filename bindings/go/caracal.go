@@ -89,27 +89,53 @@ type Options struct {
 	Points                                 bool
 }
 type Detection struct {
-	Ambiguity                float64
-	Covariance               [36]float64
-	CovarianceValid          bool
-	Points                   []Point
-	ID, Tier, MeshCount      int
-	Profile                  int
-	Mirrored, Inverted       bool
-	MeshXY                   []float64
-	PoseValid                bool
-	Corners                  [8]float64
-	BoardH                   [8]float64
-	Rotation                 [9]float64
-	Translation              [3]float64
-	RMSE, Confidence         float64
-	VtcBits, Margin          float64
+	Ambiguity           float64
+	Covariance          [36]float64
+	CovarianceValid     bool
+	Points              []Point
+	ID, Tier, MeshCount int
+	Profile             int
+	Mirrored, Inverted  bool
+	MeshXY              []float64
+	PoseValid           bool
+	Corners             [8]float64
+	BoardH              [8]float64
+	Rotation            [9]float64
+	Translation         [3]float64
+	RMSE, Confidence    float64
+	VtcBits, Margin     float64
 }
 type Detector struct {
 	w, h    int
 	profile uint32
 	scratch []byte
 	mu      sync.Mutex
+}
+
+func (camera Camera) write(c *C.caracal_camera_t) {
+	c.model = C.uint32_t(camera.Model)
+	c.fx, c.fy, c.cx, c.cy = C.double(camera.Fx), C.double(camera.Fy), C.double(camera.Cx), C.double(camera.Cy)
+	c.k1, c.k2, c.k3, c.k4 = C.double(camera.K[0]), C.double(camera.K[1]), C.double(camera.K[2]), C.double(camera.K[3])
+	c.p1, c.p2 = C.double(camera.P[0]), C.double(camera.P[1])
+}
+
+func writeMotion(o *C.caracal_pose_options_t, readout, sigma float64, angular, linear [3]float64) {
+	o.readout_time_s = C.double(readout)
+	o.sigma_px = C.double(sigma)
+	for i := 0; i < 3; i++ {
+		o.ang_vel_rad_s[i] = C.double(angular[i])
+		o.lin_vel_m_s[i] = C.double(linear[i])
+	}
+}
+
+func writePrior(o *C.caracal_pose_options_t, rotation [9]float64, translation [3]float64) {
+	o.has_prior_pose = 1
+	for i, x := range rotation {
+		o.prior_rotation[i] = C.double(x)
+	}
+	for i, x := range translation {
+		o.prior_translation[i] = C.double(x)
+	}
 }
 
 func New(w, h, profile int) (*Detector, error) {
@@ -145,27 +171,11 @@ func (r *Detector) DetectWithOptions(gray []byte, stride int, camera Camera, sid
 	cfg.erasure_mask = C.uint64_t(options.ErasureMask)
 	cfg.offset_x_px = C.double(options.OffsetX)
 	cfg.offset_y_px = C.double(options.OffsetY)
-	o := &cfg.pose_options
-	o.readout_time_s = C.double(options.ReadoutTime)
-	o.sigma_px = C.double(options.SigmaPx)
-	for i := 0; i < 3; i++ {
-		o.ang_vel_rad_s[i] = C.double(options.Angular[i])
-		o.lin_vel_m_s[i] = C.double(options.Linear[i])
-	}
+	camera.write(&cfg.camera)
+	writeMotion(&cfg.pose_options, options.ReadoutTime, options.SigmaPx, options.Angular, options.Linear)
 	if options.Prior != nil && options.Prior.PoseValid {
-		o.has_prior_pose = 1
-		for i, x := range options.Prior.Rotation {
-			o.prior_rotation[i] = C.double(x)
-		}
-		for i, x := range options.Prior.Translation {
-			o.prior_translation[i] = C.double(x)
-		}
+		writePrior(&cfg.pose_options, options.Prior.Rotation, options.Prior.Translation)
 	}
-	c := &cfg.camera
-	c.model = C.uint32_t(camera.Model)
-	c.fx, c.fy, c.cx, c.cy = C.double(camera.Fx), C.double(camera.Fy), C.double(camera.Cx), C.double(camera.Cy)
-	c.k1, c.k2, c.k3, c.k4 = C.double(camera.K[0]), C.double(camera.K[1]), C.double(camera.K[2]), C.double(camera.K[3])
-	c.p1, c.p2 = C.double(camera.P[0]), C.double(camera.P[1])
 	if options.RawFlags {
 		cfg.detect_flags = C.uint32_t(options.Flags)
 	} else {

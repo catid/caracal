@@ -25,3 +25,11 @@ _caracal_status_string
 _caracal_undistort_point
 _caracal_version_string
 _caracal_workspace_size
+_caracal_xr_config_init
+_caracal_xr_detect
+_caracal_xr_detection_init
+_caracal_xr_encode_grid
+_caracal_xr_print_init
+_caracal_xr_render_gray
+_caracal_xr_render_svg
+_caracal_xr_workspace_size

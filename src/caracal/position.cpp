@@ -2,6 +2,11 @@
 #include "geometry.hpp"
 #include <bit>
 namespace caracal::geo {
+Rot expR(Vec w) {
+  double t = w.len(), a = t < 1e-7 ? 1 : sin(t) / t,
+         b = t < 1e-7 ? .5 : (1 - cos(t)) / (t * t);
+  return rodrigues(w, a, b);
+}
 // Hartley centering and isotropic RMS scaling on both planes, followed
 // by a robust re-fit in the same coordinate system.
 bool homography(View v, const Cam *c, H &h) {
@@ -112,6 +117,7 @@ bool seeds(View v, const Cam &c, T &a, T &b) {
   return a.valid() && b.valid();
 }
 using Marker = caracal_rig_marker_t;
+namespace {
 struct Scene {
   const Marker *m;
   int count;
@@ -416,6 +422,7 @@ struct Scene {
     return out.covariance_valid;
   }
 };
+} // namespace
 static bool estimate(View v, const Cam &c, const Opt &o, Pose &result) {
   T a, b;
   if (!seeds(v, c, a, b))

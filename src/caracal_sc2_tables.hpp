@@ -233,6 +233,7 @@ inline constexpr ChaslesArc5 kArc5[72] = {
   {3, 17, 1.33321959635653498e+00, 1.34118077182284501e+00},
 };
 
+namespace {
 struct Sc2V21Algebra {
   uint8_t gf_exp[16]{};
   uint8_t gf_log[8]{};
@@ -612,4 +613,5 @@ inline constexpr Sc2V21Algebra kAlg = make_sc2_v21_algebra();
 static_assert((kAlg.frame_cw32[0] & 0xFFu) == kFrameSync8);
 static_assert(kAlg.addr_inv_det > 0);
 
+} // namespace
 } // namespace caracal::sc2_v21

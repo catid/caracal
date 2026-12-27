@@ -244,6 +244,66 @@ CARACAL_API int caracal_ink(int profile, int id, double width, double u,
    Lowest ID then state wins ties. Returns 0 on success, -1 on error. */
 CARACAL_API int caracal_score(const int8_t samples[64], int backend,
                               caracal_score_t *);
+
+/* Monochrome XR. These print types have their own identifier and geometry
+   contract. Select one explicitly for both printing and detection. */
+typedef enum {
+  CARACAL_XR_ANCHOR = 1, /* 15 bits, 16 cells across the measured side */
+  CARACAL_XR_TAG32,      /* 32 bits, 12 cells plus a black frame */
+  CARACAL_XR_UUID128     /* 16 octets, 16 cells plus a black frame */
+} caracal_xr_profile_t;
+typedef enum {
+  CARACAL_XR_PUBLIC = 1, /* leave key zero for the reproducible check */
+  CARACAL_XR_SECRET      /* supply a private, nonzero 16-byte tenant key */
+} caracal_xr_key_mode_t;
+typedef struct {
+  uint32_t abi_version, struct_size, print, tenant, key_mode, reserved;
+  uint8_t key[16];
+  double side_m; /* includes the frame, excludes the white quiet zone */
+} caracal_xr_print_t;
+typedef struct {
+  uint32_t abi_version, struct_size, backend, reserved;
+  caracal_xr_print_t marker;
+  caracal_camera_t camera;
+  caracal_pose_options_t pose_options;
+} caracal_xr_config_t;
+typedef struct {
+  uint32_t abi_version, struct_size, print, tenant;
+  uint32_t payload_bits, extrapolated_mask, point_count, tests;
+  uint8_t payload[16], visible[30], reserved[2];
+  /* Canonical measured corners, TL TR BR BL. Bit i is set for a projected
+     corner without a direct measurement. Points are raw observations. */
+  double corners[8];
+  caracal_pose_t pose;
+  caracal_point_t points[64];
+  uint32_t visible_cells, hard_errors; /* coded cells only */
+} caracal_xr_detection_t;
+CARACAL_API void caracal_xr_print_init(caracal_xr_print_t *);
+CARACAL_API void caracal_xr_config_init(caracal_xr_config_t *);
+CARACAL_API void caracal_xr_detection_init(caracal_xr_detection_t *);
+CARACAL_API size_t caracal_xr_workspace_size(int width, int height);
+/* Payloads are always 16 bytes. Use little-endian IDs with all unused bits
+   zero, or UUID octets in the supplied order. Each print includes a one-cell
+   white margin. Grid bytes are row-major, 1 for ink and 0 for paper. Pass
+   NULL and zero bytes to query the padded side (18, 16 or 20 cells). */
+CARACAL_API caracal_status_t caracal_xr_encode_grid(
+    const caracal_xr_print_t *, const uint8_t payload[16], uint8_t *ink,
+    size_t bytes, int *cells);
+/* Use an integral pitch of at least 12 pixels per padded grid cell. */
+CARACAL_API caracal_status_t caracal_xr_render_gray(
+    const caracal_xr_print_t *, const uint8_t payload[16], int pixels,
+    uint8_t *gray, int stride, size_t bytes);
+/* Pass NULL and zero bytes for the required size including the final NUL. */
+CARACAL_API caracal_status_t caracal_xr_render_svg(
+    const caracal_xr_print_t *, const uint8_t payload[16], char *buf,
+    size_t bytes, size_t *required);
+/* One initialized output, disjoint buffers, one unaligned workspace per call.
+   Set has_prior_pose to try tracking before cold acquisition. Only count=1
+   writes the output. Visible bit j is the nonzero evidence for coded bit j,
+   low bit first. Tests counts exact 40-bit checks (at most 64 per call). */
+CARACAL_API caracal_status_t caracal_xr_detect(
+    const caracal_xr_config_t *, caracal_workspace_t, const uint8_t *gray,
+    int width, int height, int stride, caracal_xr_detection_t *, int *count);
 #ifdef __cplusplus
 }
 #endif

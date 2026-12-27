@@ -1,6 +1,13 @@
 #pragma once
 #include "caracal/caracal.h"
 #define CARACAL_EXPORT extern "C" CARACAL_API
+// Shared value types keep external type identity. Force their hot
+// arithmetic into the caller to avoid link-selected weak text bodies.
+#if defined(__GNUC__) || defined(__clang__)
+#define CARACAL_INLINE inline __attribute__((always_inline))
+#else
+#define CARACAL_INLINE inline
+#endif
 struct ReaderConfig {
   caracal_profile_t profile;
   double fx, fy, cx, cy, side_m, print_width;
@@ -42,14 +49,14 @@ using Quad = array<P, 4>;
 struct HInv {
   double m00, m01, m02, m10, m11, m12, m20, m21, m22;
   bool valid() const { return isfinite(m00); }
-  P operator()(double x = 0, double y = 0) const {
+  CARACAL_INLINE P operator()(double x = 0, double y = 0) const {
     double z = 1.0 / (m20 * x + m21 * y + m22);
     return {(m00 * x + m01 * y + m02) * z, (m10 * x + m11 * y + m12) * z};
   }
 };
 struct H {
   double a, b, c, d, e, f, g = 0, h = 0;
-  P operator()(double x = 0, double y = 0) const {
+  CARACAL_INLINE P operator()(double x = 0, double y = 0) const {
     double z = 1 / (1 + g * x + h * y);
     return {(a * x + b * y + c) * z, (d * x + e * y + f) * z};
   }
@@ -58,7 +65,7 @@ struct H {
   H scale(double k) const {
     return {a * k, b * k, c, d * k, e * k, f, g * k, h * k};
   }
-  H shift(double x, double y) const {
+  CARACAL_INLINE H shift(double x, double y) const {
     double z = 1 / (1 + g * x + h * y);
     P p = (*this)(x, y);
     return {a * z, b * z, p.x, d * z, e * z, p.y, g * z, h * z};
@@ -72,11 +79,11 @@ struct H {
       return {NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN};
     return {m00, m01, m02, m10, m11, m12, m20, m21, m22};
   }
-  Quad corners(double r) const {
+  CARACAL_INLINE Quad corners(double r) const {
     return {(*this)(-r, -r), (*this)(r, -r), (*this)(r, r), (*this)(-r, r)};
   }
 };
-inline H fromQuad(Quad q, double r) {
+static inline H fromQuad(Quad q, double r) {
   P b = q[1] - q[2], d = q[3] - q[2], v = q[0] - q[1] + q[2] - q[3];
   double z = 1 / b.cross(d), g = v.cross(d) * z, h = b.cross(v) * z;
   P x = q[1] * (1 + g) - q[0], y = q[3] * (1 + h) - q[0];
@@ -88,14 +95,14 @@ struct Image {
   int w, h, stride;
   bool hflip = false;
   bool invert = false;
-  int at(int x, int y) const {
+  CARACAL_INLINE int at(int x, int y) const {
     if (!hflip && !invert) [[likely]]
       return data[ptrdiff_t(y) * stride + x];
     int rx = hflip ? (w - 1 - x) : x;
     int v = data[ptrdiff_t(y) * stride + rx];
     return invert ? min(245, 255 - v) : v;
   }
-  double operator()(P p) const {
+  CARACAL_INLINE double operator()(P p) const {
     if (!(p.x >= 0 && p.x < w - 1 && p.y >= 0 && p.y < h - 1))
       return -1;
     int x = int(p.x), y = int(p.y);
@@ -166,12 +173,12 @@ inline int cosetPhase(int q, int plane, int i) {
     return sign(kD4Coset[q], i);
   return sign(gridFineCosetWords[plane - 1][q], i);
 }
-inline int phase(bool sheet, int plane, int i) {
+static inline int phase(bool sheet, int plane, int i) {
   if (sheet)
     return sign(offsets[plane][i / 64], i % 64);
   return cosetPhase(0, plane, i);
 }
-inline int symbol(bool sheet, int id, int plane, int i) {
+static inline int symbol(bool sheet, int id, int plane, int i) {
   if (sheet) {
     int s = sign(offsets[plane][i / 64], i % 64);
     return plane < 3 && (popcount(unsigned(id & column(true, plane, i))) & 1)
@@ -215,9 +222,10 @@ struct Hit {
   uint8_t mirrored = 0, inverted = 0;
   bool payload_inverted_only = false;
 };
-inline double logEvidence(double x) {
+static inline double logEvidence(double x) {
   return 1 - log1p(exp(-2 * x)) / numbers::ln2;
 }
+namespace {
 template <int N> struct Normal {
   double a[N][N + 1]{};
   void add(const double (&v)[N], double r, double w = 1) {
@@ -267,6 +275,7 @@ inline bool fitH(Normal<8> &eq, H &h) {
   h = {x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]};
   return true;
 }
+} // namespace
 Hit scoreWindow(Image, H, uint8_t *, uint32_t flags = 0);
 Hit mesh(Image im, Layout l, const caracal_detection_t *known = nullptr,
          int count = 0);

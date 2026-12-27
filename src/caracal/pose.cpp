@@ -447,6 +447,10 @@ struct V {
   V cross(V b) const {
     return {y * b.z - z * b.y, z * b.x - x * b.z, x * b.y - y * b.x};
   }
+#if defined(__GNUC__) && !defined(__clang__)
+  // Keep libstdc++'s three-argument hypot helper TU-local as well.
+  __attribute__((flatten))
+#endif
   double len() const { return hypot(x, y, z); }
   V unit() const { return *this * (1 / max(len(), 1e-12)); }
 };

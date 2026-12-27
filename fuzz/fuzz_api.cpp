@@ -54,5 +54,30 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n) {
   if (s > 64 && s <= INT32_MAX / h)
     w = 0;
   caracal_detect(&c, {mem, sizeof mem}, buf, w, h, s, &d, 1, &count);
+  caracal_xr_config_t x;
+  caracal_xr_config_init(&x);
+  caracal_xr_detection_t hit;
+  caracal_xr_detection_init(&hit);
+  x.marker.print = 1 + data[0] % 3;
+  x.camera.fx = x.camera.fy = 80;
+  x.camera.cx = x.camera.cy = 31.5;
+  auto mutate = [&](auto &value) {
+    memcpy(&value, data + 1, std::min(n - 1, sizeof(value)));
+  };
+  switch ((data[0] >> 2) % 8) {
+  case 0: mutate(x); break;
+  case 1: mutate(x.marker); break;
+  case 2: mutate(x.camera); break;
+  case 3: mutate(x.pose_options); break;
+  case 4: mutate(hit); break;
+  case 5: mutate(x.marker.side_m); break;
+  case 6: mutate(x.camera.fx); break;
+  default: x.backend = data[0] >> 4;
+  }
+  auto before = hit;
+  caracal_workspace_t ws{mem + 1, data[0] & 1 ? sizeof(mem) - 1 : size_t(data[0])};
+  caracal_xr_detect(&x, ws, buf, w, h, s, &hit, &count);
+  if (count != 0 || memcmp(&before, &hit, sizeof(hit)))
+    __builtin_trap();
   return 0;
 }

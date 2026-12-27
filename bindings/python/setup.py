@@ -1,4 +1,4 @@
-"""Self-contained C++20 per-TU ISA-isolated setuptools build for purrfec-caracal (CARACAL_1.0)."""
+"""Self-contained C++20 per-TU ISA-isolated setuptools build for purrfec-caracal (ABI 1)."""
 from __future__ import annotations
 
 import os
@@ -28,18 +28,33 @@ BASE_SOURCES = [
     "src/caracal/mesh.cpp",
     "src/caracal/pose.cpp",
     "src/caracal/fwht_scalar.cpp",
+    "src/caracal_xr/xr_api.cpp",
+    "src/caracal_xr/layout.cpp",
+    "src/caracal_xr/check.cpp",
+    "src/caracal_xr/print.cpp",
+    "src/caracal_xr/decode.cpp",
+    "src/caracal_xr/osd.cpp",
+    "src/caracal_xr/xr_scalar.cpp",
+    "src/caracal_xr/photometry.cpp",
+    "src/caracal_xr/edges.cpp",
+    "src/caracal_xr/lattice.cpp",
+    "src/caracal_xr/acquire.cpp",
+    "src/caracal_xr/refine.cpp",
 ]
 
 AVX2_SOURCES = [
     "src/caracal/fwht_avx2.cpp",
+    "src/caracal_xr/xr_avx2.cpp",
 ]
 
 AVX512_SOURCES = [
     "src/caracal/fwht_avx512.cpp",
+    "src/caracal_xr/xr_avx512.cpp",
 ]
 
 NEON_SOURCES = [
     "src/caracal/fwht_neon.cpp",
+    "src/caracal_xr/xr_neon.cpp",
 ]
 
 
@@ -181,7 +196,8 @@ class CaracalBuildExt(build_ext):
         for rel in BASE_SOURCES:
             src = src_root / rel
             obj = obj_dir / (rel.replace("/", "_") + ".o")
-            compile_jobs.append(([*cxx_cmd, *common_flags, *base_isa_flags, "-c", str(src), "-o", str(obj)], obj))
+            fp = ["-ffp-contract=off"] if rel.startswith("src/caracal_xr/") else []
+            compile_jobs.append(([*cxx_cmd, *common_flags, *base_isa_flags, *fp, "-c", str(src), "-o", str(obj)], obj))
 
         for rel_list, leaf_flags in simd_groups:
             for rel in rel_list:

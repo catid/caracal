@@ -1,4 +1,4 @@
-"""ctypes interface to libcaracal 2.0 (CARACAL_1.0 ABI). Use one Detector per concurrent reader."""
+"""ctypes interface to libcaracal 2.0 (ABI 1). Use one Detector per concurrent reader."""
 import ctypes as C
 import ctypes.util
 import os
@@ -360,3 +360,10 @@ class Geometry:
         with self._lock:
             _check(_hand(mode, g, b, n, self._ws, C.byref(result)))
         return result
+
+
+# Older ABI-1 shared libraries provide only the original profiles.
+if hasattr(_lib, "caracal_xr_detect"):
+    from .xr import (XR_ANCHOR, XR_TAG32, XR_UUID128, XR_PUBLIC, XR_SECRET,
+                     XRPrint, XRConfig, XRDetection, XRDetector,
+                     xr_encode_grid, xr_render, xr_render_svg)
