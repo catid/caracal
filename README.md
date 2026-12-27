@@ -8,6 +8,46 @@ Up close, each cell has a tiny contrasting square in its rim. Those squares can 
 
 [Print a marker](docs/printables/README.md) · [Run a C99 example](docs/USAGE.md) · [How the marker works](codec_details.md) · [How SIMD speeds up decoding](simd_details.md)
 
+## How Caracal Compares
+
+**ARRAY16** estimates pose from crossings throughout the print. On clean, tilted 640×480 synthetic images, its median 3D position error was **0.014 mm (14 µm)**. The four-corner baselines had **47×–98×** as much error.
+
+For tracking one marker, **FAR** took **2.269 ms**. Native AprilTag at full resolution (`dec=1`) took **8.1×** as long and had **3.8×** the position error.
+
+We timed detection and pose on one CPU core using matched views. In this table Caracal stops after one detection (`max_det=1`) and the baselines scan the frame. Errors are medians over successful reads.
+
+| Detector | Median time | Recall | Position error | Rotation error |
+| --- | ---: | ---: | ---: | ---: |
+| **Caracal FAR** | **2.269 ms** | 100.00% | 0.290 mm | 0.015° |
+| **Caracal GRID** | 2.791 ms | 100.00% | 0.265 mm | 0.006° |
+| **Caracal ARRAY16** | 3.636 ms | 100.00% | **0.014 mm** | **0.005°** |
+| **Caracal SC2** | 2.751 ms | 100.00% | 0.076 mm | 0.017° |
+| AprilTag 3.4.5 (C, `dec=1`) | 18.271 ms | 100.00% | 1.099 mm | 0.038° |
+| AprilTag 3.4.5 (C, `dec=2`) | 3.999 ms | 100.00% | 1.097 mm | 0.042° |
+| OpenCV 4.13.0 ArUco (`6x6_1000`) | **1.517 ms** | 87.50% | 0.652 mm | 0.088° |
+| OpenCV ChArUco (5×5) | 2.436 ms | 100.00% | 1.110 mm | 0.082° |
+| OpenCV AprilTag (36h11) | 50.850 ms | 100.00% | 0.908 mm | 0.059° |
+| STag (C++, HD15) | 4.307 ms | 98.44% | 1.371 mm | 0.081° |
+
+ArUco was fastest on these unobstructed views. Both native AprilTag settings and ChArUco matched Caracal's **100% recall**.
+
+GRID and ARRAY16 can locate the print from its interior when corners disappear. SC2 can use a patch away from the landing pad's center. The next table pairs recall with median 3D position error.
+
+| Test | Caracal | Open-source baselines |
+| --- | --- | --- |
+| 80° grazing tilt | **GRID** 100.00% at 0.227 mm, **FAR** 100.00% at 0.319 mm | AprilTag `dec=2` 98.44%, ArUco 84.38%, ChArUco 32.81%, STag 0.00% |
+| All four corners hidden | **ARRAY16** 100.00% at 0.222 mm | ChArUco 100.00% at 1.122 mm. Other tested baselines 0.00% |
+| 70% half-plane occlusion | **ARRAY16** 100.00% at 1.893 mm | 0.00% recall for every baseline in this test |
+| 40 px motion blur | **GRID** with `MOTION_BLUR` 100.00% at 5.625 mm | ArUco 95.31% at 71.235 mm. AprilTag `dec=2` 29.69% at 4.828 mm. AprilTag `dec=1`, ChArUco and STag 0.00% |
+| 50 m → 3 cm descent (1,667×) | **SC2** 100.00% on-axis and 99.78% with a 180 mm wind offset across the descent. **1 µm** at 3 cm in both cases | Both three-level AprilTag pads (center-nested 36h11 and recursive Custom48h12 + 36h11) reached 3.12% at 0.50 m off-axis and 0.00% at 3 cm |
+| Hostile clutter | **0 / 288** frames with false positives and **0 crashes** for every profile | AprilTag and OpenCV matched both results. The STag build crashed on 10 / 288 frames |
+
+[See all 270 results from 21,568 detector evaluations](docs/BENCHMARKS.md#baseline-fiducial-shootout-same-machine-single-core), including full-frame timings, missed reads and the test setup.
+
+### Why aim for a patent-free design?
+
+Specific [multi-scale landing markers](https://patents.google.com/patent/EP4273748B1/en) and [short-block error correction methods](https://patents.google.com/patent/EP3955482B1/en) are patented. Caracal targets state-of-the-art accuracy with classic decoding methods (Walsh–Hadamard transforms, Reed–Solomon and Golay codes) and projective geometry (pole–polar conic debiasing). You can ship it without a proprietary SDK under [BSD-3-Clause](License.md), with a [royalty-free patent pledge](PATENTS.md) covering necessary claims the author controls.
+
 ## Which marker should I use?
 
 | Profile | Start here if… | What the camera needs to see | IDs |
