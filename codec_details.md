@@ -405,6 +405,8 @@ In XR, positive evidence favors ink, negative favors paper and zero means **eras
 
 ### How does the 2D torus walk work?
 
+![Real libcaracal renders of CARACAL_XR_ANCHOR, CARACAL_XR_TAG32, and CARACAL_XR_UUID128](docs/images/08_caracal_xr_profiles.png)
+
 Imagine that the right edge joins the left and the bottom joins the top. Walk through the input coordinates `(u, v)` in row order, with `u` changing fastest. The [layout](src/caracal_xr/layout.cpp) visits the following position on the active square.
 
 ```text

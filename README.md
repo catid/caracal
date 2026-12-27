@@ -68,6 +68,8 @@ One call searches one profile. `caracal_detect` can return multiple FAR, GRID, A
 
 ### How does monochrome XR read through an occlusion?
 
+![Real libcaracal renders of CARACAL_XR_ANCHOR, CARACAL_XR_TAG32, and CARACAL_XR_UUID128](docs/images/08_caracal_xr_profiles.png)
+
 Cover all four corners of an **Anchor** and the camera can still find its pose from the checkers inside. Anchor recovered **66/66** synthetic camera views both cold and with a pose prior. The tests included fingers and other masks covering up to **55%** of the print, plus a separate glare test.
 
 Anchor and Tag32 use a [**2D toroidal spread**](codec_details.md#how-does-the-2d-torus-walk-work) to print consecutive coded bits far apart. Put them back in order and one solid occlusion can break into short gaps of **2–3 bits**. The `ZTCC-32` decoder uses evidence on both sides of each gap to follow the message through its trellis. UUID128 uses widely separated pairs and [eBCH with ordered statistics decoding](codec_details.md#why-does-uuid128-use-antipodal-ebch-and-osd).
