@@ -4,6 +4,8 @@ A `Detector` owns the scratch space for one image size. Give it a borrowed grays
 
 It returns the number of detections written. You can reuse both the detector and the slice on the next frame.
 
+For Anchor, Tag32 or UUID128, use [`xr::Detector`](#how-do-i-print-and-track-a-monochrome-xr-marker).
+
 ## How do I read a real marker?
 
 Add the package to a Rust project with `cargo add purrfec-caracal`. The import name is `purrfec_caracal`. To use a checkout, run `cargo add --path /path/to/caracal/bindings/rust` instead.
@@ -90,6 +92,49 @@ Keep the same frame and configuration for `points`. Each `Point` pairs `obj_x, o
 `hit.corners` refers to the whole print, which may extend beyond the image. In an extreme SC2 close-up with lens correction and no angular rolling-shutter prewarp, all four corners stay in pinhole coordinates if any x differs from `cx` or any y from `cy` by more than `6 × max(fx, fy)` pixels. Use `reader.points` for visible sensor measurements. [Chapter 3 explains the coordinate systems](https://github.com/catid/caracal/blob/main/docs/math/03-distortion-pose-and-rig.md#which-coordinates-belong-together).
 
 Check `pose_valid` before reading pose and `covariance_valid` before using `pose_cov`. The standalone calibration and rig solvers are available through the [C API](https://github.com/catid/caracal/blob/main/docs/USAGE.md).
+
+## How do I print and track a monochrome XR marker?
+
+Pass `xr::Profile::Anchor`, `xr::Profile::Tag32` or `xr::Profile::Uuid128` to `xr::marker`. The payload is always `[u8; 16]`. Write a 15-bit or 32-bit ID little-endian with all unused bits zero, or supply the UUID octets unchanged.
+
+```rust
+use purrfec_caracal::{xr, Error};
+
+fn main() -> Result<(), Error> {
+    let marker = xr::marker(xr::Profile::Anchor, 0.140);
+    let payload = 195_u128.to_le_bytes();
+    let (cells, _ink) = xr::encode_grid(&marker, &payload)?;
+    let _svg = xr::render_svg(&marker, &payload)?;
+    let n = cells as i32 * 16;
+    let gray = xr::render(&marker, &payload, n)?;
+
+    let mut reader = xr::Detector::new(n, n, marker)?;
+    let camera = &mut reader.config.camera;
+    camera.fx = 1400.0;
+    camera.fy = 1400.0;
+    camera.cx = f64::from(n - 1) / 2.0;
+    camera.cy = camera.cx;
+    let hit = reader.detect(&gray, n)?.expect("expected Anchor 195");
+    assert_eq!(hit.payload, payload);
+
+    let prior = &mut reader.config.pose_options;
+    prior.prior_rotation = hit.pose.pose.rotation;
+    prior.prior_translation = hit.pose.pose.translation;
+    prior.has_prior_pose = 1;
+    if let Some(tracked) = reader.detect(&gray, n)? {
+        println!("Depth {:.3} m", tracked.pose.pose.translation[2]);
+    }
+    Ok(())
+}
+```
+
+`encode_grid` returns the padded side and row-major ink bytes (1 for ink). `render_svg` returns a `String` and `render` returns packed grayscale pixels. Choose an integer pitch of at least 12 px per cell. The measured side in meters includes any frame and excludes the white margin. This 18-cell Anchor at 16 px per cell gives a depth of about **0.766 m**.
+
+`xr::marker` creates an `xr::Print` in `xr::KeyMode::Public` with a zero key. For secret mode, make the print mutable. Set `marker.tenant`, assign `marker.key_mode = xr::KeyMode::Secret as u32` and put a private, nonzero 16-byte key in `marker.key` before rendering. Pass the same print to the detector, which takes ownership of it.
+
+`reader.detect(&gray, stride)` reuses scratch and returns `Result<Option<xr::Detection>, Error>`. A miss returns `Ok(None)`. The detector's `xr::Config` holds the camera and pose options. Use calibrated intrinsics on real frames and clear `has_prior_pose` when you lose the association.
+
+Use `&hit.points[..hit.point_count as usize]` for measured points. `hit.extrapolated_mask` flags projected `corners`. Inspect `visible_cells`, `hard_errors` (at most four) and `tests` (at most 64 exact 40-bit checks). See the [XR print and result contract](../../docs/USAGE.md#how-do-i-print-and-track-a-monochrome-xr-marker).
 
 <details>
 <summary>How does Cargo build the native library?</summary>

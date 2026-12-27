@@ -6,13 +6,13 @@ A camera row contains 16 consecutive pixels of value 235. The contour search wan
 
 This is **single instruction, multiple data** (SIMD). Caracal also uses vectors to score thousands of patterns.
 
-**`cfg.backend` selects the scorer.** The target and build flags determine which image loops use vectors.
+**`cfg.backend` selects the scorer or the [monochrome XR decoder kernels](#how-does-simd-decode-monochrome-xr).** The target and build flags determine which image loops use vectors.
 
 [Scalar walkthrough](codec_details.md) · [Math overview](math.md) · [Measurements](docs/BENCHMARKS.md) · [C API](include/caracal/caracal.h)
 
 ## 1. Which parts of a frame use vectors?
 
-These are the explicit vector paths in [detect.cpp](src/caracal/detect.cpp), [mesh.cpp](src/caracal/mesh.cpp) and the [WebAssembly kernels](src/caracal/fwht_wasm_simd128.cpp). The compiler can also vectorize ordinary C++ loops.
+These are the explicit vector paths in [detect.cpp](src/caracal/detect.cpp), [mesh.cpp](src/caracal/mesh.cpp), the [WebAssembly scorer](src/caracal/fwht_wasm_simd128.cpp) and the [XR decoder](src/caracal_xr/). The compiler can also vectorize ordinary C++ loops.
 
 | Work | x86-64 (GCC or Clang) | AArch64 | WebAssembly SIMD128 |
 | --- | --- | --- | --- |
@@ -22,6 +22,7 @@ These are the explicit vector paths in [detect.cpp](src/caracal/detect.cpp), [me
 | Find saddle candidates | SSE2 | NEON | Eight positions per mask |
 | Project and interpolate a cell's 16 samples | Common C++ loop | Common C++ loop | Two positions per `f64x2` vector |
 | Walsh transforms and masked codeword scores | Scalar, AVX2 or AVX-512BW | Scalar or NEON | Scalar or SIMD128 |
+| XR Viterbi states, row elimination and distance sums | Scalar, AVX2 or AVX-512BW | Scalar or NEON | Scalar or SIMD128 |
 
 The frame and lattice searches use different subsets of this work. FAR and GRID can start from a quadrilateral.
 
@@ -184,8 +185,8 @@ The reader populates the rows when a nonzero mask changes under rotation or refl
 | --- | --- |
 | Can I request `b`? | `caracal_available(b)` accepts AUTO and supported kernels. |
 | Which kernels are present? | `caracal_available_backends()` has bit `1u << b` for each available concrete backend. AUTO has no bit. |
-| What if a named kernel is unavailable? | `caracal_active_backend(b)` returns `CARACAL_AUTO` as a sentinel. An explicit request in `caracal_detect` returns `CARACAL_UNSUPPORTED_BACKEND` and `caracal_score` returns −1. |
-| Will `CARACAL_SCALAR` turn off every vector instruction? | It selects the scalar scoring loop. Baseline image loops and compiler optimizations still apply. |
+| What if a named kernel is unavailable? | `caracal_active_backend(b)` returns `CARACAL_AUTO` as a sentinel. An explicit request in `caracal_detect` or `caracal_xr_detect` returns `CARACAL_UNSUPPORTED_BACKEND` and `caracal_score` returns −1. |
+| Will `CARACAL_SCALAR` turn off every vector instruction? | It selects scalar scoring and XR decoding kernels. Baseline image loops and compiler optimizations still apply. |
 
 ### How does the binary stay portable?
 
@@ -203,7 +204,36 @@ AArch64 uses ARMv8-A NEON. The common native core disables exceptions, RTTI and 
 
 Use the scalar file on an engine without SIMD128. The [JS loader](bindings/wasm/caracal.mjs) instantiates the file you supply.
 
-The SIMD build keeps vector instructions in one source file and disables relaxed SIMD. Both modules export the 27 C functions, memory and `__heap_base` and require zero host imports.
+The SIMD build enables vector instructions only for [the Walsh scorer](src/caracal/fwht_wasm_simd128.cpp) and [the XR kernels](src/caracal_xr/xr_wasm_simd128.cpp) and disables relaxed SIMD. Both modules export all 35 C functions, memory and `__heap_base` and require zero host imports.
+
+### How does SIMD decode monochrome XR?
+
+Each instruction set has its own translation unit. [XR dispatch](src/caracal_xr/xr_scalar.cpp) selects three functions together. Anchor and Tag32 use `forward` for the [ZTCC-32 trellis](codec_details.md#how-does-ztcc-32-bridge-a-gap). UUID128 uses `eliminate` to build a reliable basis for ordered statistics decoding (OSD). Both paths use `distance` to score disagreements.
+
+#### Radix-2 Viterbi
+
+The 32 states at one clock can advance together. Each destination has two possible predecessors, one even and one odd. For example, states 0 and 16 both draw from predecessors 0 and 1. They exchange the two parity costs because changing the newest input flips every generator output.
+
+Each clock supplies three signed weights `q0, q1, q2`. A negative weight favors a coded one, a positive weight favors zero and omitted or erased outputs have zero weight. The [parity masks](src/caracal_xr/parity.hpp) select which weights to add for each branch in parallel. If one branch costs `r`, its complement costs `q0 + q1 + q2 − r`.
+
+The first five clocks force the discarded bit to zero. Each subsequent clock adds the branch costs to the predecessor metrics, saves **odd cost minus even cost** and keeps the smaller sum in each lane.
+
+| Translation unit | Where the 32 signed 16-bit metrics live | How predecessors line up |
+| --- | --- | --- |
+| [AVX-512BW](src/caracal_xr/xr_avx512.cpp) | One 512-bit vector | Two word permutations select even and odd lanes |
+| [AVX2](src/caracal_xr/xr_avx2.cpp) | Two 256-bit vectors | Shifts, packing and a lane permutation separate even and odd words |
+| [ARM64 NEON](src/caracal_xr/xr_neon.cpp) | Four 128-bit vectors | `vuzp1q_s16` and `vuzp2q_s16` unzip pairs |
+| [WASM SIMD128](src/caracal_xr/xr_wasm_simd128.cpp) | Four 128-bit vectors | Fixed `i16x8` shuffles implement the same [128-bit loop](src/caracal_xr/forward128.hpp) |
+
+The magnitude of any path cost or difference is at most `160 × 63 = 10,080`, so signed 16-bit lanes suffice. The sign of each saved difference picks the predecessor, with zero favoring the even one. Its magnitude gives the extra cost of the other choice. The [serial list search](src/caracal_xr/decode.cpp) can then try a different path without rerunning the SIMD pass.
+
+#### Bit-parallel OSD
+
+Each [UUID128 basis row](src/caracal_xr/osd.cpp) holds a codeword and its message, each padded to 256 bits. When a pivot bit is set in another row, the kernel XORs the pivot into **both halves**. A mask selects the rows that change. AVX-512BW handles the whole 64-byte row at once, AVX2 uses two vectors, and NEON and SIMD128 use four. The message stays paired with the codeword throughout elimination.
+
+For each trial the residual has one bit per disagreement. AVX-512BW uses those bits directly as byte masks. AVX2 expands them with byte shuffles. Both sum selected weights and counts with byte sums of absolute differences against zero. NEON and SIMD128 use byte population counts and widening pairwise sums. The result packs the disagreement count into the high 16 bits and the weighted sum into the low 16 bits.
+
+The common code chooses pivots, orders candidates and performs the exact 40-bit checks. The [XR benchmark](docs/BENCHMARKS.md#monochrome-xr--2d-toroidal-ztcc-32-benchmarks) separates these decoder costs from tracking a full frame.
 
 ## 5. What speedup can I measure?
 
@@ -275,10 +305,10 @@ taskset -c 16 ./score
 
 ### How do I check the compiled kernels?
 
-From the repository root with a Linux shared build, run the [scorer comparisons](tests/caracal_tests.cpp) and the binary audit. The tests compare against direct sums, including ties and −128 inputs. The audit inspects the object files, stack reports and library exports.
+From the repository root with a Linux shared build, run the [scorer comparisons](tests/caracal_tests.cpp) and the binary audit. The [XR codec tests](tests/xr_codec.cpp) compare every stored Viterbi difference against an independent 32-bit implementation, check the packed distances and compare elimination with scalar rows. The [camera tests](tests/test_caracal_xr.cpp) compare complete detection records across available backends.
 
 ```sh
-ctest --test-dir build -R caracal_tests --output-on-failure
+ctest --test-dir build -R 'caracal_tests|xr_codec|test_caracal_xr' --output-on-failure
 python3 -B -O tests/audit_caracal.py build/libcaracal.so
 ```
 

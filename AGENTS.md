@@ -2,7 +2,9 @@
 
 ### Repo Spec Anchor (Compaction-Proof — Edit Only on Explicit User Instruction)
 
-Ship one unified `libcaracal`, the C99 header `include/caracal/caracal.h` (`CARACAL_ABI_VERSION = 1`), version `2.0.0` and the exact `27`-symbol `CARACAL_1.0` export set (`src/caracal.map`, `src/caracal.exports`). Keep `CARACAL_FAR`, `CARACAL_GRID`, `CARACAL_ARRAY16` and `CARACAL_SC2` in the same build with zero legacy `libcaracal_ms` or `nested` split artifacts or experimental profiles. Preserve printed dictionaries, D4 tie rules, the asymmetric `erasure_mask` scorer, the five lattice acceptance checks, exact two-phase additive upper-bound registration search and the multilevel tilt fit.
+Ship one unified `libcaracal`, version `2.0.0`, with the C99 header `include/caracal/caracal.h` (`CARACAL_ABI_VERSION = 1`). Keep the exact `35`-symbol export set in `src/caracal.map` and `src/caracal.exports`. Preserve the `27` symbols in `CARACAL_1.0` and the `8` `caracal_xr_*` symbols in `CARACAL_1.1`, which inherits `CARACAL_1.0`.
+
+Build `CARACAL_FAR`, `CARACAL_GRID`, `CARACAL_ARRAY16` and `CARACAL_SC2` (`caracal_profile_t`) together with `CARACAL_XR_ANCHOR`, `CARACAL_XR_TAG32` and `CARACAL_XR_UUID128` (`caracal_xr_profile_t`). Exclude legacy `libcaracal_ms` and `nested` split artifacts and experimental profiles. Preserve printed dictionaries, D4 tie rules, the asymmetric `erasure_mask` scorer, the five lattice acceptance checks, exact two-phase additive upper-bound registration search and the multilevel tilt fit.
 
 A detection must use only the supplied workspace and output (`0` hot-path heap allocations, `0` `.bss`). Keep per-function stack frames within `12,288 B` (`12 KiB`) and the core free of exceptions, RTTI and LTO. Preserve baseline ISA boundaries (`x86-64` SSE2 baseline, `AVX2`, `AVX-512BW`, `ARMv8.0-A` NEON, freestanding `WASM SIMD128` + `Scalar` with `0` imports) and verify hot SIMD leaves and zero weak text COMDATs via `tests/audit_caracal.py` (including under `python3 -O`). Treat layout (`abi/layout.c`), symbol lists and Rust/Go/Python/WASM binding offsets as one contract.
 

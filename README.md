@@ -6,7 +6,7 @@ Move a camera toward a GRID print. First you see a square with a dark frame.
 
 Up close, each cell has a tiny contrasting square in its rim. Those squares can tell Caracal **which part of the print you're looking at**, even when all four corners have left the picture.
 
-[Print a marker](docs/printables/README.md) · [Run a C99 example](docs/USAGE.md) · [How the marker works](codec_details.md) · [How SIMD speeds up decoding](simd_details.md)
+[Print a marker](docs/printables/README.md) · [Run a C99 example](docs/USAGE.md) · [Track a covered marker](#how-does-monochrome-xr-read-through-an-occlusion) · [How the marker works](codec_details.md) · [How SIMD speeds up decoding](simd_details.md)
 
 ## How Caracal Compares
 
@@ -56,12 +56,23 @@ Specific [multi-scale landing markers](https://patents.google.com/patent/EP42737
 | **GRID** | You want a framed marker that also works close up | The frame and body colors, or a resolved patch of patterned cells | 0–3663 |
 | **ARRAY16** | You're measuring a work surface or calibrating a lens | Part of a borderless 16 × 16 array with up to 225 interior crossings | 0–4095 |
 | **SC2** | You're approaching a landing pad | A coded frame, rings of dots or a patch of small bullseyes | 0–4095 |
+| **`CARACAL_XR_ANCHOR`** | A hand may cover much of the marker | Internal checkers and coded cells in a borderless 16 × 16 square | 15-bit ID |
+| **`CARACAL_XR_TAG32`** | You want to print an existing 32-bit ID | A 12 × 12 field and portions of at least three frame sides | 32-bit ID |
+| **`CARACAL_XR_UUID128`** | Each object already has a UUID | A 16 × 16 field and portions of at least three frame sides | 128-bit UUID |
 
-One detection call searches one profile. It can return multiple markers, including separate copies of the same ID. A crop needs enough visible detail to distinguish the ID and locate the patch.
+One call searches one profile. `caracal_detect` can return multiple FAR, GRID, ARRAY16 or SC2 markers, including copies of the same ID. [`caracal_xr_detect`](docs/USAGE.md#how-do-i-print-and-track-a-monochrome-xr-marker) returns one verified marker and its pose, or no hit. A crop needs enough visible detail to distinguish the ID and locate the patch.
 
 ![Examples of Caracal prints and camera views](docs/images/00_caracal_showcase_contact_sheet.png)
 
 *Illustrative [Blender scenes](tools/blender_showcase/README.md). Use the table above for supported profiles and the [benchmark results](docs/BENCHMARKS.md) for measurements. The captions embedded in the artwork can differ from both.*
+
+### How does monochrome XR read through an occlusion?
+
+Cover all four corners of an **Anchor** and the camera can still find its pose from the checkers inside. Anchor recovered **66/66** synthetic camera views both cold and with a pose prior. The tests included fingers and other masks covering up to **55%** of the print, plus a separate glare test.
+
+Anchor and Tag32 use a [**2D toroidal spread**](codec_details.md#how-does-the-2d-torus-walk-work) to print consecutive coded bits far apart. Put them back in order and one solid occlusion can break into short gaps of **2–3 bits**. The `ZTCC-32` decoder uses evidence on both sides of each gap to follow the message through its trellis. UUID128 uses widely separated pairs and [eBCH with ordered statistics decoding](codec_details.md#why-does-uuid128-use-antipodal-ebch-and-osd).
+
+With **56%** of Anchor covered in a separate [timing test](docs/BENCHMARKS.md#monochrome-xr--2d-toroidal-ztcc-32-benchmarks), median decode time including the 40-bit SipHash-2-4 check was **0.66 µs** on native AVX-512BW and **1.05 µs** on V8 WASM SIMD128. The full **640×640** tracking call, including **6-DoF pose**, took **50.3 µs** on AVX-512BW.
 
 ## How do I try it?
 
@@ -101,7 +112,7 @@ ctest --test-dir build --output-on-failure
 build/caracal_gen --sheet a4 --profile GRID --id 42 --side-mm 180 grid-42.svg
 ```
 
-All four profiles are in `libcaracal`. The [C99 header](include/caracal/caracal.h) defines ABI 1 with 27 functions. Shared builds for Linux and Android export them under [`CARACAL_1.0`](src/caracal.map).
+All seven profiles ship in one `libcaracal`. The [C99 header](include/caracal/caracal.h) declares [35 exported functions](src/caracal.map), including eight for monochrome XR.
 
 Allocate a workspace once per concurrent reader and supply the output storage. The native detector makes no heap allocations during a read.
 
@@ -110,8 +121,8 @@ Allocate a workspace once per concurrent reader and supply the output storage. T
 | [C99 and C++20](docs/USAGE.md) | Build and link, set the camera, read a frame and measure points |
 | [Python](bindings/python/README.md) | Render, detect and run the geometry and calibration solvers |
 | [Rust](bindings/rust/README.md) | Borrow frame and result slices in a reusable detector |
-| [Go](bindings/go) | Use the cgo wrapper with a native library |
-| [WebAssembly](bindings/wasm) | Load the SIMD128 or scalar module in Node or a browser |
+| [Go](bindings/go/README.md) | Use the cgo wrapper with a native library |
+| [WebAssembly](bindings/wasm/README.md) | Load the SIMD128 or scalar module in Node or a browser |
 | [Swift](Package.swift) | Import the `Caracal` package product for the C interface |
 
 ## What can I measure?

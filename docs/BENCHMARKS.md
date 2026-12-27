@@ -4,11 +4,11 @@ In the [standalone motion test](#when-does-blur-recovery-help), the GRID reader 
 
 These measurements use generated images and known camera parameters. They describe specific inputs to the [C API](USAGE.md). Time your own frames, including the ones with no marker, before choosing a frame budget.
 
-[Baseline shootout](#baseline-fiducial-shootout-same-machine-single-core) · [One frame](#how-long-does-one-frame-take) · [Exposure blur](#when-does-blur-recovery-help) · [Pose](#how-close-is-the-pose-to-the-known-answer) · [Calibration](#how-well-did-the-camera-fits-generalize) · [SC2](#what-range-did-sc2-cover) · [False detections](#what-happened-in-images-without-a-marker)
+[Baseline shootout](#baseline-fiducial-shootout-same-machine-single-core) · [Monochrome XR](#monochrome-xr--2d-toroidal-ztcc-32-benchmarks) · [One frame](#how-long-does-one-frame-take) · [Exposure blur](#when-does-blur-recovery-help) · [Pose](#how-close-is-the-pose-to-the-known-answer) · [Calibration](#how-well-did-the-camera-fits-generalize) · [SC2](#what-range-did-sc2-cover) · [False detections](#what-happened-in-images-without-a-marker)
 
 ## How do I run the same workloads?
 
-Run the standalone tests from the repository root on Linux with GCC, CMake and Python. The numbers here use GCC 13.3, a Release shared build and an AMD Ryzen Threadripper PRO 9985WX. Automatic dispatch selected AVX-512BW. The [baseline comparison uses a separate runner](#reproducing-the-shootout).
+Run the standalone tests from the repository root on Linux with GCC, CMake and Python. The four-profile measurements use GCC 13.3, a Release shared build and an AMD Ryzen Threadripper PRO 9985WX. Automatic dispatch selected AVX-512BW. The [XR timings](#monochrome-xr--2d-toroidal-ztcc-32-benchmarks) and [baseline comparison](#reproducing-the-shootout) use separate runners.
 
 Pick logical CPUs allowed on your machine.
 
@@ -55,6 +55,64 @@ Texture generation, config initialization and workspace allocation happen before
 A centered, aligned ARRAY16 sheet is particularly favorable. The [blur experiment](#when-does-blur-recovery-help) uses a larger image, random rotations and a textured background. Its ARRAY16 searches take much longer.
 
 For just the codebook search, see the [separate scorer timing](../simd_details.md#5-what-speedup-can-i-measure). A call to `caracal_score` accepts 64 measured votes. It doesn't look for a marker in an image.
+
+</details>
+
+## Monochrome XR & 2D Toroidal ZTCC-32 Benchmarks
+
+### Camera recall and pose
+
+The [camera test](../tests/test_caracal_xr.cpp) reads each synthetic **640×640** image twice, first cold and then with a nearby pose prior. The last two columns give the largest errors across both reads against the [known camera pose](../tests/xr_camera.hpp).
+
+| Print | Maximum cover | Cold | Tracked | Worst position | Worst rotation |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `CARACAL_XR_ANCHOR` | 55% | 66/66 (100%) | 66/66 (100%) | 0.299 mm | 0.073° |
+| `CARACAL_XR_TAG32` | 33% | 37/37 (100%) | 37/37 (100%) | 0.421 mm | 0.054° |
+| `CARACAL_XR_UUID128` | 25% | 37/37 (100%) | 37/37 (100%) | 0.161 mm | 0.046° |
+
+The sweep spanned tilts from **0° to 75°** and included gamma values **1/2.4, 1, 2, 2.2 and 2.4**. It tested half-plane, corner, disk and finger masks, Brown–Conrady and Kannala–Brandt lenses, and rolling shutter. Separate Anchor cases hid **all four corners** or added specular glare. Equal areas can hide different evidence, so the measured recall applies to these cases.
+
+The reader accepted **0 / 3,642** natural-clutter inputs across the three profiles and **0 / 200 (0.00%)** one-bit check-field near-matches with `kMaxErrors = 4`.
+
+### Single-core latency
+
+Each run was pinned to CPU 0 on its host. The x86-64 runs used Zen 5 and Clang 20, NEON used ARMv8.0-A on `gemini2`, and WebAssembly ran on Node V8. The [native](../tests/bench_xr.cpp) and [V8](../tests/bench_xr.mjs) runners report percentiles of 31 batch means.
+
+**Decode** starts with cell evidence for 32 payloads and includes error correction and the 40-bit check. **Track** times `caracal_xr_detect` on a full 640×640 frame with a pose prior, including decoding and pose refinement. Both timings exclude cold acquisition.
+
+**Anchor decode, p50 / p95 in µs.** The covered timing case hides nine of 16 active columns (56%). V8 Scalar took part in the byte comparison only. A dash means no timing was reported.
+
+| Input | AVX-512BW | AVX2 | ARM64 NEON | V8 WASM SIMD128 | V8 WASM Scalar |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Clean | 0.67 / 0.67 | 0.76 / 0.77 | 0.87 / 0.87 | 1.23 / 1.28 | — |
+| 56% covered | **0.66 / 0.67** | 0.80 / 0.81 | 0.81 / 0.81 | **1.05 / 1.11** | — |
+
+**Median latency (p50), clean / covered in µs.** The Tag32 and UUID128 masks each hide four active columns.
+
+| Print | Cover | Operation | AVX-512BW | ARM64 NEON | V8 WASM SIMD128 |
+| --- | ---: | --- | ---: | ---: | ---: |
+| Anchor | 56% | Track | 72.2 / **50.3** | 92.3 / 62.3 | 90.9 / 64.0 |
+| Tag32 | 33% | Decode | 0.73 / 0.67 | 0.96 / 0.92 | 1.29 / 1.12 |
+| Tag32 | 33% | Track | 46.1 / 37.7 | 57.3 / 46.1 | 54.1 / 44.7 |
+| UUID128 | 25% | Decode | 0.54 / 22.5 | 0.59 / 59.0 | 1.19 / 70.8 |
+| UUID128 | 25% | Track | 69.1 / 84.6 | 87.0 / 134.3 | 82.9 / 144.7 |
+
+**Six-way determinism.** SHA-256 comparisons confirmed byte-identical output for all 18 detection records (2,616 bytes each) across x86-64 GCC 13.3 and Clang 20.1.8, ARMv8.0-A GCC 13.3 (`gemini2`) and Clang 18.1.3, and V8 WASM SIMD128 and Scalar.
+
+The audit found **0** bytes of `.bss`, **0** hot-path allocations and a maximum XR stack frame of **3,712 B**. Both freestanding WASM modules had **0** imports. The SIMD128 module measured **377.5 KiB** with Brotli-11.
+
+<details>
+<summary>Run the XR camera, codec and timing fixtures</summary>
+
+Use a Release test build and choose an available CPU. The WebAssembly command also builds a separate benchmark module.
+
+```sh
+build/test_caracal_xr
+build/xr_codec
+taskset -c 0 build/bench_xr
+CARACAL_WASM_BENCH=1 scripts/build_wasm.sh
+taskset -c 0 node tests/bench_xr.mjs
+```
 
 </details>
 
@@ -249,7 +307,7 @@ Zero detections in a finite set leaves uncertainty about less common backgrounds
 
 The ordinary Linux test build links allocation hooks around selected native calls. [`integration`](../tests/integration.cpp) reported zero calls to the wrapped allocators during its watched rendering and detection sections. Input images and scratch were allocated separately.
 
-The [binary audit](../tests/audit_caracal.py) verified all 27 exports, zero BSS in the core objects and a largest reported function frame of 9,008 bytes in this GCC build. The limit is 12,288 bytes **per function**. See the [SIMD guide](../simd_details.md) for instruction checks and the [usage guide](USAGE.md) for workspace sizing.
+The [binary audit](../tests/audit_caracal.py) verified the 27 `CARACAL_1.0` exports, zero BSS in the core objects and a largest reported function frame of 9,008 bytes in this four-profile GCC build. The unified library also exports eight XR functions under `CARACAL_1.1`. The limit is 12,288 bytes **per function**. See the [SIMD guide](../simd_details.md) for instruction checks and the [usage guide](USAGE.md) for workspace sizing.
 
 </details>
 

@@ -2,6 +2,8 @@
 
 Render a GRID marker, read its ID and estimate its distance using the crossings inside the print. The Python package is `purrfec-caracal`. The module you import is `caracal`.
 
+For Anchor, Tag32 or UUID128, start with the [monochrome XR example](#how-do-i-print-and-track-a-monochrome-xr-marker).
+
 ```sh
 python3 -m pip install purrfec-caracal
 ```
@@ -82,15 +84,55 @@ Use the same profile for rendering and detection. The default camera is `PINHOLE
 
 The default flags enable `POSE`, `REFINE` and `UNDISTORT`. Add an option with `reader.config.detect_flags |= caracal.MOTION_BLUR` for exposure blur on FAR, GRID or ARRAY16. Use `caracal.backend_name(caracal.active_backend())` to inspect automatic dispatch.
 
+## How do I print and track a monochrome XR marker?
+
+Use `XRPrint` and `XRDetector` for `XR_ANCHOR`, `XR_TAG32` or `XR_UUID128`. The module exposes these names when the loaded library exports `caracal_xr_detect`. Pass a 16-byte payload. Pack 15-bit Anchor and 32-bit Tag32 IDs little-endian with unused bits zero, or pass the `.bytes` attribute of a Python UUID.
+
+```python
+import caracal
+
+marker = caracal.XRPrint(caracal.XR_ANCHOR, side_m=0.140)
+payload = (195).to_bytes(16, "little")
+cells, ink = caracal.xr_encode_grid(marker, payload)
+svg = caracal.xr_render_svg(marker, payload)
+n = cells * 16
+gray = caracal.xr_render(marker, payload, n)
+
+reader = caracal.XRDetector(n, n, marker)
+camera = reader.config.camera
+camera.fx = camera.fy = 1400
+camera.cx = camera.cy = (n - 1) / 2
+hit = reader.detect(gray)
+if hit is None or bytes(hit.payload) != payload:
+    raise RuntimeError("expected Anchor 195")
+
+prior = reader.config.pose_options
+prior.prior_rotation[:] = hit.pose.pose.rotation
+prior.prior_translation[:] = hit.pose.pose.translation
+prior.has_prior_pose = 1
+tracked = reader.detect(gray)
+if tracked is not None:
+    marker_id = int.from_bytes(tracked.payload, "little")
+    print(f"ID {marker_id} at {tracked.pose.pose.translation[2]:.3f} m depth")
+```
+
+`xr_encode_grid` returns the padded side and row-major ink bytes (1 for ink). `xr_render_svg` returns a string. `xr_render` returns a grayscale `bytearray`. Use at least 12 whole pixels per cell. The 18-cell Anchor here uses 16 px per cell and reads at about **0.766 m**. Measure `side_m` including any frame and excluding the white margin.
+
+The default is `XR_PUBLIC` with no key argument. For `XR_SECRET`, pass `tenant=tenant_id, key_mode=caracal.XR_SECRET, key=tenant_key` to `XRPrint`. Use the same tenant and private, nonzero 16-byte key for printing and detection. The detector copies the marker into its `XRConfig`.
+
+`reader.detect(image, stride=None)` returns one `XRDetection` or `None`. The reader reuses scratch and borrows writable contiguous images. For live frames set calibrated intrinsics, reuse the prior only while the payload matches and clear `has_prior_pose` after losing the marker.
+
+Use `hit.points[:hit.point_count]` for measured points. `hit.extrapolated_mask` flags projected corners. `hit.visible_cells` counts coded cells with evidence, `hit.hard_errors` counts disagreements (at most four) and `hit.tests` counts exact 40-bit checks (at most 64). See the [XR print and result contract](../../docs/USAGE.md#how-do-i-print-and-track-a-monochrome-xr-marker).
+
 ## Should I use the corners or the points?
 
 `hit.corners` contains the four projected corners of the whole print. Some may be outside the image.
 
 In an extreme SC2 close-up with lens correction and no angular rolling-shutter prewarp, all four corners stay in pinhole coordinates if any x differs from `camera.cx` or any y from `camera.cy` by more than `6 × max(fx, fy)` pixels. [Chapter 3 explains the coordinate systems](../../docs/math/03-distortion-pose-and-rig.md#which-coordinates-belong-together).
 
-`reader.points(image, hit)` looks for visible features on the **original** frame. Keep the same config and stride. Each `Point` pairs `obj_x, obj_y` in meters with `img_x, img_y` in sensor pixels.
+With `Detector`, `reader.points(image, hit)` looks for visible features on the **original** frame. Keep the same config and stride. With `XRDetector`, read the points directly from the hit. Each `Point` pairs `obj_x, obj_y` in meters with `img_x, img_y` in sensor pixels.
 
-Use `hit.pose_valid` before reading a detection pose and `covariance_valid` before reading a covariance. A standalone `Pose` stores its transform under `.pose`. Rotations are row-major and translations are in meters.
+For a `Detection`, check `hit.pose_valid` before reading the pose. An `XRDetection` always includes a fitted `Pose`. Each `Pose` stores its transform under `.pose`. Rotations are row-major and translations are in meters. Check `covariance_valid` before reading a covariance.
 
 <details>
 <summary>What does each geometry call return?</summary>
