@@ -1,5 +1,7 @@
 # <img src="docs/logo.svg" alt="Caracal logo" width="64" height="64" align="absmiddle">&nbsp; Caracal
 
+*Part of the [PurrFEC](https://purrfec.com) collection of public-domain coding theory releases.*
+
 Caracal finds printed fiducial markers and authenticated optical data tags in grayscale images, returning each target's ID or verified payload and four corners. With a calibrated camera and a measured print, it also estimates 3D position in meters, 3D orientation and a 6 × 6 pose covariance.
 
 Move a camera toward a GRID print. First you see a square with a dark frame. Up close, each cell has a tiny contrasting square in its rim that tells Caracal **which part of the print you're looking at**, even when all four corners have left the picture.
