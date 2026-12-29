@@ -84,15 +84,23 @@ class TestCaracal(unittest.TestCase):
             g.calibrate(caracal.PINHOLE, 640, 480, left[:2])
 
     def test_enum_and_status_parity_with_c_header(self):
+        import os
+        env_src = os.environ.get("CARACAL_SRC_DIR")
         sdist_hdr = Path(__file__).resolve().parents[1] / "_csrc/include/caracal/caracal.h"
-        hdr_path = sdist_hdr if sdist_hdr.is_file() else (Path(__file__).resolve().parents[3] / "include/caracal/caracal.h")
+        if env_src and (Path(env_src) / "include/caracal/caracal.h").is_file():
+            hdr_path = Path(env_src) / "include/caracal/caracal.h"
+        elif sdist_hdr.is_file():
+            hdr_path = sdist_hdr
+        else:
+            hdr_path = Path(__file__).resolve().parents[3] / "include/caracal/caracal.h"
         hdr = hdr_path.read_text(encoding="utf-8")
 
         def parse_enum(type_name):
             m = re.search(rf"typedef\s+enum\s*\{{([^}}]*)\}}\s*{type_name}\s*;", hdr)
             self.assertIsNotNone(m)
+            body = re.sub(r"/\*.*?\*/", "", m.group(1), flags=re.S)
             out, nxt = {}, 0
-            for raw in m.group(1).split(","):
+            for raw in body.split(","):
                 tok = raw.strip()
                 if not tok:
                     continue
@@ -144,6 +152,28 @@ class TestCaracal(unittest.TestCase):
             "CARACAL_FLAG_MOTION_BLUR": caracal.MOTION_BLUR,
         })
         self.assertEqual(caracal.DEFAULT_FLAGS, caracal.POSE | caracal.REFINE | caracal.UNDISTORT)
+        self.assertEqual(parse_enum("caracal_xr_profile_t"), {
+            "CARACAL_XR_ANCHOR": caracal.XR_ANCHOR,
+        })
+        self.assertEqual(parse_enum("caracal_xr_key_mode_t"), {
+            "CARACAL_XR_PUBLIC": caracal.XR_PUBLIC,
+            "CARACAL_XR_SECRET": caracal.XR_SECRET,
+        })
+        self.assertEqual(parse_enum("caracal_data_size_t"), {
+            "CARACAL_DATA_16B": caracal.DATA_16B,
+            "CARACAL_DATA_32B": caracal.DATA_32B,
+            "CARACAL_DATA_64B": caracal.DATA_64B,
+        })
+        self.assertEqual(parse_enum("caracal_data_key_mode_t"), {
+            "CARACAL_DATA_PUBLIC": caracal.DATA_PUBLIC,
+            "CARACAL_DATA_SECRET": caracal.DATA_SECRET,
+        })
+        self.assertEqual(parse_enum("caracal_data_effort_t"), {
+            "CARACAL_DATA_ULTRA_FAST": caracal.DATA_ULTRA_FAST,
+            "CARACAL_DATA_FAST": caracal.DATA_FAST,
+            "CARACAL_DATA_BALANCED": caracal.DATA_BALANCED,
+            "CARACAL_DATA_DEEP": caracal.DATA_DEEP,
+        })
         for st in range(7):
             self.assertNotEqual(caracal.status_string(st), "unknown status")
         for be in range(6):

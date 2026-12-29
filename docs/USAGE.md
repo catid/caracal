@@ -2,11 +2,11 @@
 
 Start with a 180 mm GRID marker, ID 195. The program below makes a grayscale image, detects the print and measures the crossings inside it. You can run it before connecting a camera.
 
-[First read](#1-how-do-i-read-a-marker-in-c) · [Camera input](#2-what-changes-with-a-camera) · [Prints](#3-what-size-should-i-print) · [Monochrome XR](#how-do-i-print-and-track-a-monochrome-xr-marker) · [Pose](#4-which-points-should-i-use-for-pose) · [Calibration](#5-how-do-i-calibrate-a-camera) · [Rigs and robots](#6-how-do-i-combine-coordinate-frames) · [Bindings](#7-which-language-interface-should-i-use) · [Troubleshooting](#8-what-if-i-get-no-result)
+[First read](#1-how-do-i-read-a-marker-in-c) · [Camera input](#2-what-changes-with-a-camera) · [Prints](#3-what-size-should-i-print) · [Monochrome XR](#how-do-i-print-and-track-a-monochrome-xr-marker) · [Data tags](#how-do-i-print-and-decode-an-optical-data-tag) · [Pose](#4-which-points-should-i-use-for-pose) · [Calibration](#5-how-do-i-calibrate-a-camera) · [Rigs and robots](#6-how-do-i-combine-coordinate-frames) · [Bindings](#7-which-language-interface-should-i-use) · [Troubleshooting](#8-what-if-i-get-no-result)
 
 ## 1. How do I read a marker in C?
 
-The public interface is [C99](../include/caracal/caracal.h). Building the library from source requires CMake 3.20 or later and a C++20 compiler. Run these commands from the repository root.
+The public interface is [C99](../include/caracal/caracal.h). Building the library from source requires CMake 3.22 or later and a C++20 compiler. Run these commands from the repository root.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON
@@ -108,7 +108,7 @@ target_link_libraries(my_reader PRIVATE caracal::caracal)
 
 The install also supplies `caracal.pc`. Add the prefix's `lib/pkgconfig` or `lib64/pkgconfig` directory to `PKG_CONFIG_PATH` and run `pkg-config --cflags --libs caracal`. Make the shared library visible to the runtime loader.
 
-The default top-level build is static unless `BUILD_SHARED_LIBS` is enabled. All five profiles ship in one `libcaracal`. The [consumer test](../tests/consumer.sh) checks the installed interface.
+The default top-level build is static unless `BUILD_SHARED_LIBS` is enabled. All six marker families ship in one `libcaracal`. The [consumer test](../tests/consumer.sh) checks the installed interface.
 
 ```sh
 tests/consumer.sh build
@@ -120,7 +120,7 @@ tests/consumer.sh build
 
 Replace the generated `gray` buffer with **one byte per pixel**, rows from top to bottom. Set the profile you printed, the measured side in meters and the intrinsics for that exact frame.
 
-For `caracal_detect` the defaults are FAR, 0.100 m and a pinhole camera with unit focal lengths. Supply real focal lengths for pose. For `CARACAL_XR_ANCHOR`, use [`caracal_xr_detect`](#how-do-i-print-and-track-a-monochrome-xr-marker).
+For `caracal_detect` the defaults are FAR, 0.100 m and a pinhole camera with unit focal lengths. Supply real focal lengths for pose. For `CARACAL_XR_ANCHOR`, use [`caracal_xr_detect`](#how-do-i-print-and-track-a-monochrome-xr-marker). For 16, 32 or 64-byte printable data tags, use [`caracal_data_detect`](#how-do-i-print-and-decode-an-optical-data-tag).
 
 | Input to `caracal_detect` | Requirement |
 | --- | --- |
@@ -154,7 +154,7 @@ Use `caracal_config_init` for a config and `caracal_camera_init` for a separate 
 
 Initialize **every** result entry with `caracal_detection_init` and artwork with `caracal_render_options_init`. These functions set the ABI header and defaults.
 
-`caracal_abi_version()` returns `CARACAL_ABI_VERSION`. The Linux and Android [export map](../src/caracal.map) groups the 27 base functions under `CARACAL_1.0` and the eight XR functions under `CARACAL_1.1`.
+`caracal_abi_version()` returns `CARACAL_ABI_VERSION` (`1`). The Linux and Android [export map](../src/caracal.map) exposes all 43 functions (27 fiducial and calibration functions, eight monochrome XR functions and eight printable data-tag functions) under the single unified `CARACAL_1.0` version node.
 
 </details>
 
@@ -256,7 +256,7 @@ These numbers aren't probabilities. Check distributions on your own positives an
 
 Pick a [standard sheet](printables/README.md) or an [SC2 target](../targets/README.md). Print at actual size, disable automatic scaling and measure the 100 mm bar. Use a matte, flat backing.
 
-For a custom FAR, GRID, ARRAY16 or SC2 ID, use the [generator](../tools/caracal_gen.cpp). The file extension selects SVG or binary PGM. Put the destination last. For [XR artwork](#how-do-i-print-and-track-a-monochrome-xr-marker), use the XR render functions.
+For a custom FAR, GRID, ARRAY16 or SC2 ID, use the [generator](../tools/caracal_gen.cpp). The file extension selects SVG or binary PGM. Put the destination last. For [XR artwork](#how-do-i-print-and-track-a-monochrome-xr-marker) or [printable data tags](#how-do-i-print-and-decode-an-optical-data-tag), use their dedicated render functions.
 
 ```sh
 build/caracal_gen --sheet a4 --profile ARRAY16 --id 195 --side-mm 180 board.svg
@@ -439,6 +439,96 @@ Use one `caracal_xr_detection_t` initialized by `caracal_xr_detection_init` and 
 | `corners[8]`, `extrapolated_mask` | Projected top-left, top-right, bottom-right and bottom-left corners of the measured square. Bit `i` marks a projected corner. All four bits are set, even for a clear print. |
 
 [How XR recovers a covered print](../codec_details.md#7-how-does-monochrome-xr-read-a-covered-marker) · [Camera results and timings](BENCHMARKS.md#monochrome-xr--2d-toroidal-ztcc-32-benchmarks)
+
+### How do I print and decode an optical data tag?
+
+Use `CARACAL_DATA_16B`, `CARACAL_DATA_32B` or `CARACAL_DATA_64B` with the `caracal_data_*` functions to embed an authenticated 16, 32 or 64-byte payload directly on paper while recovering a 6-DoF pose. Error correction, spatial 2 × 2 glare conditioning and 40-bit `SipHash-2-4` authentication are powered privately by [`Bobcat 1.0`](https://github.com/catid/bobcat) (Zenodo [`10.5281/zenodo.25764168`](https://doi.org/10.5281/zenodo.25764168)) with zero leaked symbols or extra build steps.
+
+Try the same workflow in [Python](../bindings/python/README.md#how-do-i-print-and-decode-an-optical-data-tag), [Rust](../bindings/rust/README.md#how-do-i-print-and-decode-an-optical-data-tag), [Go](../bindings/go/README.md#how-do-i-print-and-decode-an-optical-data-tag) or [JavaScript](../bindings/wasm/README.md#how-do-i-print-and-decode-an-optical-data-tag).
+
+| `marker.size` | Payload bytes | Active square | Measured outer dark frame (`side_m`) | Padded print (with 2-cell white margin) |
+| --- | ---: | ---: | ---: | ---: |
+| `CARACAL_DATA_16B` | 16 B | 20 × 20 | 22 × 22 | 26 × 26 |
+| `CARACAL_DATA_32B` | 32 B | 26 × 26 | 28 × 28 | 32 × 32 |
+| `CARACAL_DATA_64B` | 64 B | 34 × 34 | 36 × 36 | 40 × 40 |
+
+**Measure `side_m` across the outside of the dark outer frame (`22`, `28` or `36` cells).** The two-cell white quiet zone on each edge brings the padded print to `26`, `32` or `40` cells. Exclude that white quiet zone from `side_m`.
+
+#### Choose a tenant, key mode and effort
+
+Initialize `caracal_data_print_t` with `caracal_data_print_init(&marker)` (defaults: `CARACAL_DATA_16B`, `0.100 m`, tenant `0`, `CARACAL_DATA_PUBLIC`) and `caracal_data_config_t` with `caracal_data_config_init(&cfg)` (defaults: `CARACAL_AUTO`, `CARACAL_DATA_DEEP`, `max_verify_calls = 64`).
+
+- **`CARACAL_DATA_PUBLIC`** uses a deterministic public check key (`key` must be all zeros).
+- **`CARACAL_DATA_SECRET`** binds the tag to a private, nonzero 16-byte `key` and 32-bit `tenant`. The library rejects an all-zero key or the public key constant in secret mode.
+- **`cfg.effort`** selects the decoder search ceiling (`CARACAL_DATA_ULTRA_FAST`, `CARACAL_DATA_FAST`, `CARACAL_DATA_BALANCED` or `CARACAL_DATA_DEEP`) inside a fixed 32 KiB L1 slice of the caller workspace. Clean views clear on the fast greedy pass regardless of the ceiling.
+
+#### Render and decode a 32-byte payload in C
+
+Save this as `data_tag.c` and compile against the [shared build](#1-how-do-i-read-a-marker-in-c).
+
+```c
+#include <caracal/caracal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+int main(void) {
+    enum { pitch = 12, padded = 32, n = padded * pitch };
+    static uint8_t gray[n * n];
+    const uint8_t payload[32] = "Caracal-1.0-optical-data-tag-32";
+
+    caracal_data_config_t cfg;
+    caracal_data_config_init(&cfg);
+    cfg.marker.size = CARACAL_DATA_32B;
+    cfg.marker.side_m = 0.140;
+    cfg.camera.fx = cfg.camera.fy = 1200;
+    cfg.camera.cx = cfg.camera.cy = (n - 1) / 2.0;
+
+    caracal_status_t rc = caracal_data_render_gray(
+        &cfg.marker, payload, sizeof payload, n, gray, n, sizeof gray);
+    if (rc != CARACAL_OK) return 1;
+
+    size_t bytes = caracal_data_workspace_size(n, n);
+    if (!bytes) return 1;
+    caracal_workspace_t ws = {malloc(bytes), bytes};
+    if (!ws.data) return 1;
+
+    caracal_data_detection_t hit;
+    caracal_data_detection_init(&hit);
+    int count = 0;
+    rc = caracal_data_detect(&cfg, ws, gray, n, n, n, &hit, &count);
+    int ok = (rc == CARACAL_OK && count == 1 &&
+              hit.payload_bytes == sizeof payload &&
+              memcmp(hit.payload, payload, sizeof payload) == 0);
+    if (ok) {
+        printf("Decoded %u B (mask %u, %u check) at %.3f m depth\n",
+               hit.payload_bytes, hit.mask_id, hit.verify_calls,
+               hit.pose.pose.translation[2]);
+    }
+    free(ws.data);
+    return ok ? 0 : 1;
+}
+```
+
+```sh
+cc -std=c99 -Wall -Wextra -Iinclude data_tag.c -Lbuild -lcaracal -o data_tag
+LD_LIBRARY_PATH=build ./data_tag
+```
+
+At 12 pixels per cell, the 28-cell outer frame spans 336 pixels inside the 384-pixel image, giving an expected depth of `1200 × 0.140 / 336 = 0.500 m`.
+
+#### Artwork export and detection fields
+
+| Function or field | Contract |
+| --- | --- |
+| `caracal_data_encode_grid(&marker, payload, len, NULL, 0, &cells)` | Queries the padded side (`26`, `32` or `40`). Call again with `cells * cells` bytes (`1` = ink, `0` = paper). |
+| `caracal_data_render_gray(&marker, payload, len, pixels, gray, stride, bytes)` | Requires an integral cell pitch of at least `8` px per padded cell (`pixels = cells * pitch <= 16384`). Ink is `0`, paper is `255`. |
+| `caracal_data_render_svg(&marker, payload, len, NULL, 0, &required)` | Queries the NUL-included SVG byte length; write `required - 1` bytes to disk. SVG physical width includes the 2-cell quiet zone (`side_m * 1000 * P / F` mm). |
+| `hit.payload[0..hit.payload_bytes-1]` | Verified payload bytes (`16`, `32` or `64`), written **only** when `rc == CARACAL_OK` and `count == 1`. |
+| `hit.verify_calls`, `hit.mask_id` | Number of 40-bit `SipHash-2-4` checks used (`1..max_verify_calls`) and the DC-balancing spatial coset mask (`0..3`). |
+| `hit.corners[8]`, `hit.pose` | Outer-frame corners (`TL, TR, BR, BL`) in sensor pixels and 9-point `caracal_pose_t` (including `6 × 6` covariance when `pose.covariance_valid` is nonzero). |
+
+[How printable data tags work](../codec_details.md#8-how-do-printable-optical-data-tags-carry-16-to-64-bytes) · [Data-tag equations](math/06-printable-data-tags.md) · [Data-tag benchmarks](BENCHMARKS.md#printable-optical-data-tag-benchmarks-16--32--64-b)
 
 ## 4. Which points should I use for pose?
 
@@ -625,13 +715,13 @@ Record 3–1,024 synchronized **absolute** transforms for `gripper_to_base` and 
 
 | Interface | What it provides |
 | --- | --- |
-| [C99](../include/caracal/caracal.h) | All 35 functions, with caller-owned output and scratch |
+| [C99](../include/caracal/caracal.h) | All 43 functions under `CARACAL_1.0`, with caller-owned output and scratch |
 | [C++20](../include/caracal/caracal.hpp) | A move-only detector that owns scratch and accepts spans |
-| [Python](../bindings/python/README.md) | `Detector`, `XRDetector`, rendering and the `Geometry` solvers, including calibration |
-| [Rust](../bindings/rust/README.md) | `Detector` and `xr::Detector` with borrowed input, plus [raw bindings](../bindings/rust/caracal-sys/README.md) |
-| [Go](../bindings/go/README.md) | Reusable cgo readers via `New` and `NewXR`, point measurements and rendering |
-| [WebAssembly](../bindings/wasm/README.md) | JavaScript `detect` and `xrDetect`, [type declarations](../bindings/wasm/caracal.d.ts) and direct access to the compiled C exports |
-| [Swift Package Manager](../Package.swift) | The `Caracal` library product with the C interface |
+| [Python](../bindings/python/README.md) | `Detector`, `XRDetector`, `DataDetector`, rendering and the `Geometry` solvers, including calibration |
+| [Rust](../bindings/rust/README.md) | `Detector`, `xr::Detector` and `data::Detector` with borrowed input, plus [raw bindings](../bindings/rust/caracal-sys/README.md) |
+| [Go](../bindings/go/README.md) | Reusable cgo readers via `New`, `NewXR` and `NewData`, point measurements and rendering |
+| [WebAssembly](../bindings/wasm/README.md) | JavaScript `detect`, `xrDetect` and `dataDetect`, [type declarations](../bindings/wasm/caracal.d.ts) and direct access to all 43 compiled C exports |
+| [Swift Package Manager](../Package.swift) | The `Caracal` library product with the full C interface |
 
 <details>
 <summary>How do I reuse a C++20 detector?</summary>

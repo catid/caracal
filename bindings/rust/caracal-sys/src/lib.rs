@@ -1,5 +1,7 @@
-//! Low-level bindings for Caracal C ABI 1.
+//! Low-level bindings for Caracal C ABI 1 (CARACAL_1.0).
+mod data;
 mod xr;
+pub use data::*;
 pub use xr::*;
 
 #[repr(C)]

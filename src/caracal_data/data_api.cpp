@@ -1,0 +1,350 @@
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#elif defined(__GNUC__)
+#pragma GCC optimize("fp-contract=off")
+#endif
+
+#include "data_internal.hpp"
+#include "../caracal/geometry.hpp"
+#include <limits.h>
+#include <new>
+#include <string.h>
+
+namespace {
+using namespace caracal;
+using namespace caracal::data;
+
+template <class S>
+bool compatible(const S &s) noexcept {
+  return s.abi_version == CARACAL_ABI_VERSION && s.struct_size == sizeof(S);
+}
+
+struct Span {
+  const void *data;
+  size_t bytes;
+};
+
+bool disjoint(const Span (&ranges)[5]) noexcept {
+  for (int i = 0; i < 5; ++i) {
+    const auto a = reinterpret_cast<uintptr_t>(ranges[i].data);
+    if (ranges[i].bytes > UINTPTR_MAX - a) return false;
+    for (int j = 0; j < i; ++j) {
+      const auto b = reinterpret_cast<uintptr_t>(ranges[j].data);
+      if (a < b + ranges[j].bytes && b < a + ranges[i].bytes) return false;
+    }
+  }
+  return true;
+}
+
+constexpr uint64_t align_up64(uint64_t x, uint64_t a) noexcept {
+  return (x + (a - 1ULL)) & ~(a - 1ULL);
+}
+
+struct WorkspaceLayout {
+  uint64_t total_bytes;
+  size_t   off_fixed;
+  size_t   off_sm;
+  size_t   off_lo;
+  size_t   off_rect;
+  size_t   off_scratch;
+  size_t   scratch_bytes;
+};
+
+bool compute_layout(int w, int h, WorkspaceLayout &out) noexcept {
+  if (w < 32 || w > 16384 || h < 32 || h > 16384) {
+    return false;
+  }
+  const uint64_t area = uint64_t(w) * uint64_t(h);
+  const uint64_t lo_area = uint64_t(w >> 2) * uint64_t(h >> 2);
+  const size_t pose_need = caracal_calibration_workspace_size(1);
+  const size_t scratch_need = (pose_need > kBobcat32KScratch) ? pose_need : kBobcat32KScratch;
+
+  uint64_t cur = 0ULL;
+  const uint64_t off_fixed   = cur;
+  cur = align_up64(cur + sizeof(DataFixedWorkspace), 64ULL);
+  const uint64_t off_sm      = cur;
+  cur = align_up64(cur + area * sizeof(float), 64ULL);
+  const uint64_t off_lo      = cur;
+  cur = align_up64(cur + lo_area * sizeof(float), 64ULL);
+  const uint64_t off_rect    = cur;
+  cur = align_up64(cur + area, 64ULL);
+  const uint64_t off_scratch = cur;
+  cur = align_up64(cur + scratch_need, 64ULL);
+
+  const uint64_t total = cur + 63ULL;
+  if (total > uint64_t(PTRDIFF_MAX)) {
+    return false;
+  }
+  out.total_bytes   = total;
+  out.off_fixed     = static_cast<size_t>(off_fixed);
+  out.off_sm        = static_cast<size_t>(off_sm);
+  out.off_lo        = static_cast<size_t>(off_lo);
+  out.off_rect      = static_cast<size_t>(off_rect);
+  out.off_scratch   = static_cast<size_t>(off_scratch);
+  out.scratch_bytes = scratch_need;
+  return true;
+}
+
+bobcat_isa_t map_backend_to_bobcat_isa(caracal_backend_t active) noexcept {
+#if defined(__wasm__) && defined(BOBCAT_SLIM_ZT) && defined(CARACAL_WASM_SIMD128_ENABLED)
+  (void)active;
+  return BOBCAT_ISA_AUTO;
+#else
+  switch (active) {
+    case CARACAL_SCALAR:       return BOBCAT_ISA_SCALAR;
+    case CARACAL_AVX2:         return BOBCAT_ISA_AVX2;
+    case CARACAL_AVX512BW:     return BOBCAT_ISA_AVX512;
+    case CARACAL_NEON:         return BOBCAT_ISA_NEON;
+    case CARACAL_WASM_SIMD128: return BOBCAT_ISA_WASM_SIMD128;
+    default:                   return BOBCAT_ISA_AUTO;
+  }
+#endif
+}
+
+struct Sip40VerifyCtx {
+  uint32_t       n_bits;
+  uint32_t       frame_id;
+  const uint8_t *mac_key;
+  const uint8_t *wht_key;
+  uint8_t       *payload_out;
+};
+
+bool sip40_verify_cb(const uint8_t *cand_bytes, uint32_t k_bits, void *user_ctx) noexcept {
+  auto *c = static_cast<Sip40VerifyCtx *>(user_ctx);
+  return bobcat_sip40_open(
+             c->n_bits, k_bits, c->frame_id, c->mac_key, c->wht_key,
+             cand_bytes, c->payload_out) == BOBCAT_OK;
+}
+
+__attribute__((noinline)) void rectify_distorted_frame(
+    const caracal_camera_t &cam,
+    const uint8_t *src_gray,
+    int w,
+    int h,
+    int stride,
+    uint8_t *dst_gray) noexcept {
+  const Image src{src_gray, w, h, stride};
+  for (int y = 0; y < h; ++y) {
+    uint8_t *drow = dst_gray + static_cast<ptrdiff_t>(y) * w;
+    for (int x = 0; x < w; ++x) {
+      const P p = geo::project(cam, {(x - cam.cx) / cam.fx, (y - cam.cy) / cam.fy});
+      const double v = src(p);
+      drow[x] = (v < 0.0) ? 128u : static_cast<uint8_t>(v + 0.5);
+    }
+  }
+}
+
+} // namespace
+
+void caracal_data_config_init(caracal_data_config_t *cfg) {
+  if (cfg) {
+    *cfg = {};
+    cfg->abi_version = CARACAL_ABI_VERSION;
+    cfg->struct_size = sizeof(*cfg);
+    cfg->backend = CARACAL_AUTO;
+    cfg->effort = CARACAL_DATA_DEEP;
+    cfg->max_verify_calls = 64u;
+    cfg->reserved = 0u;
+    caracal_data_print_init(&cfg->marker);
+    caracal_camera_init(&cfg->camera);
+  }
+}
+
+void caracal_data_detection_init(caracal_data_detection_t *out) {
+  if (out) {
+    *out = {};
+    out->abi_version = CARACAL_ABI_VERSION;
+    out->struct_size = sizeof(*out);
+  }
+}
+
+size_t caracal_data_workspace_size(int width, int height) {
+  WorkspaceLayout lay{};
+  if (!compute_layout(width, height, lay)) {
+    return 0u;
+  }
+  return static_cast<size_t>(lay.total_bytes);
+}
+
+caracal_status_t caracal_data_detect(
+    const caracal_data_config_t *cfg,
+    caracal_workspace_t work,
+    const uint8_t *gray,
+    int w,
+    int h,
+    int stride,
+    caracal_data_detection_t *out,
+    int *count) {
+  if (!count) {
+    return CARACAL_INVALID_ARGUMENT;
+  }
+  WorkspaceLayout lay{};
+  const bool ok_dim = compute_layout(w, h, lay);
+  if (!cfg || !work.data || !out || !gray || !ok_dim || stride < w ||
+      uint64_t(stride) * uint64_t(h) > INT32_MAX) {
+    *count = 0;
+    return CARACAL_INVALID_ARGUMENT;
+  }
+  if (!disjoint({{cfg, sizeof(*cfg)},
+                 {out, sizeof(*out)},
+                 {count, sizeof(*count)},
+                 {gray, size_t(h - 1) * size_t(stride) + size_t(w)},
+                 {work.data, work.bytes}})) {
+    return CARACAL_INVALID_ARGUMENT;
+  }
+  *count = 0;
+  if (!compatible(*cfg) || !compatible(cfg->camera) || !compatible(*out)) {
+    return CARACAL_ABI_MISMATCH;
+  }
+  const caracal_status_t pst = validate_print(cfg->marker);
+  if (pst != CARACAL_OK) {
+    return pst;
+  }
+  auto opt = cfg->pose_options;
+  if (opt.image_height && opt.image_height != h) {
+    return CARACAL_INVALID_ARGUMENT;
+  }
+  if (opt.readout_time_s != 0.0) {
+    opt.image_height = h;
+  }
+  if (cfg->reserved != 0u || out->reserved != 0u ||
+      cfg->backend > CARACAL_WASM_SIMD128 ||
+      cfg->effort > CARACAL_DATA_DEEP ||
+      cfg->max_verify_calls < 1u || cfg->max_verify_calls > 64u ||
+      !geo::camera(cfg->camera) || !geo::options(opt)) {
+    return CARACAL_INVALID_ARGUMENT;
+  }
+  if (work.bytes < static_cast<size_t>(lay.total_bytes)) {
+    return CARACAL_BUFFER_TOO_SMALL;
+  }
+  const caracal_backend_t active_be = caracal_active_backend(static_cast<int>(cfg->backend));
+  if (!active_be) {
+    return CARACAL_UNSUPPORTED_BACKEND;
+  }
+  if (w < 64 || h < 64) {
+    return CARACAL_OK;
+  }
+
+  unsigned char *base = geo::aligned(work);
+  auto &fws = *new (base + lay.off_fixed) DataFixedWorkspace;
+  auto *sm_buf = reinterpret_cast<float *>(base + lay.off_sm);
+  auto *lo_buf = reinterpret_cast<float *>(base + lay.off_lo);
+  auto *rect_buf = reinterpret_cast<uint8_t *>(base + lay.off_rect);
+  auto *scratch_buf = reinterpret_cast<uint8_t *>(base + lay.off_scratch);
+
+  const uint8_t *pin_gray = gray;
+  int pin_stride = stride;
+  if (cfg->camera.model != CARACAL_PINHOLE) {
+    rectify_distorted_frame(cfg->camera, gray, w, h, stride, rect_buf);
+    pin_gray = rect_buf;
+    pin_stride = w;
+  }
+
+  VisionReport vrep{};
+  if (!detect_rectify_and_condition(
+          pin_gray, w, h, pin_stride,
+          cfg->camera.fx, cfg->camera.fy, cfg->camera.cx, cfg->camera.cy,
+          fws, sm_buf, lo_buf, vrep)) {
+    return CARACAL_OK;
+  }
+  if (vrep.size_id != cfg->marker.size) {
+    return CARACAL_OK;
+  }
+
+  const DataSizeSpec &sp = get_data_spec(vrep.size_id);
+  uint8_t mac_key[16];
+  uint8_t wht_key[16];
+  uint32_t frame_id = 0u;
+  derive_keys(cfg->marker, mac_key, wht_key, frame_id);
+
+  caracal_data_detection_init(&fws.hit);
+  Sip40VerifyCtx vctx{
+      static_cast<uint32_t>(sp.n_bits),
+      frame_id,
+      mac_key,
+      wht_key,
+      fws.hit.payload};
+
+  bobcat_decode_opts_t bopts = bobcat_decode_opts_default();
+  bopts.effort = static_cast<bobcat_effort_t>(cfg->effort);
+  bopts.flags = BOBCAT_FLAG_LOW_RAM_32K;
+  bopts.isa = map_backend_to_bobcat_isa(active_be);
+  bopts.max_verify_calls = cfg->max_verify_calls;
+  bopts.verify_cb = &sip40_verify_cb;
+  bopts.verify_ctx = &vctx;
+
+  uint8_t framed_tmp[128] = {};
+  bobcat_diag_t bdiag{};
+  const bobcat_status_t dst = bobcat_decode_soft(
+      static_cast<uint32_t>(sp.n_bits),
+      static_cast<uint32_t>(sp.k_bits),
+      fws.codeword_llr_q4,
+      &bopts,
+      scratch_buf,
+      kBobcat32KScratch,
+      framed_tmp,
+      &bdiag);
+  secure_clear(mac_key, sizeof(mac_key));
+  secure_clear(wht_key, sizeof(wht_key));
+  secure_clear(framed_tmp, sizeof(framed_tmp));
+  if (dst != BOBCAT_OK) {
+    return CARACAL_OK;
+  }
+
+  // Map polished outer-frame homography back to sensor pixels (if distorted) and estimate 6-DoF pose.
+  auto map_unit_to_sensor = [&](double ux, double uy, double &sx, double &sy) noexcept -> bool {
+    const double den = vrep.H_frame[6] * ux + vrep.H_frame[7] * uy + vrep.H_frame[8];
+    if (!(math::absd(den) > 1e-9)) return false;
+    double px = (vrep.H_frame[0] * ux + vrep.H_frame[1] * uy + vrep.H_frame[2]) / den;
+    double py = (vrep.H_frame[3] * ux + vrep.H_frame[4] * uy + vrep.H_frame[5]) / den;
+    if (cfg->camera.model != CARACAL_PINHOLE) {
+      const P dp = geo::project(
+          cfg->camera, {(px - cfg->camera.cx) / cfg->camera.fx,
+                        (py - cfg->camera.cy) / cfg->camera.fy});
+      px = dp.x;
+      py = dp.y;
+    }
+    if (!__builtin_isfinite(px) || !__builtin_isfinite(py)) return false;
+    sx = px;
+    sy = py;
+    return true;
+  };
+
+  const double cu[4] = {0.0, 1.0, 1.0, 0.0};
+  const double cv[4] = {0.0, 0.0, 1.0, 1.0};
+  for (int i = 0; i < 4; ++i) {
+    if (!map_unit_to_sensor(cu[i], cv[i], fws.hit.corners[2 * i], fws.hit.corners[2 * i + 1])) {
+      return CARACAL_OK;
+    }
+  }
+
+  const double hL = 0.5 * cfg->marker.side_m;
+  caracal_point_t pts[9];
+  int n_pts = 0;
+  for (int gy = 0; gy < 3; ++gy) {
+    for (int gx = 0; gx < 3; ++gx) {
+      const double ux = 0.5 * gx;
+      const double uy = 0.5 * gy;
+      double sx = 0.0, sy = 0.0;
+      if (!map_unit_to_sensor(ux, uy, sx, sy)) {
+        return CARACAL_OK;
+      }
+      pts[n_pts++] = {(2.0 * ux - 1.0) * hL, (2.0 * uy - 1.0) * hL, sx, sy};
+    }
+  }
+  const caracal_view_t view{pts, n_pts};
+  const caracal_workspace_t pose_ws{scratch_buf, lay.scratch_bytes};
+  if (caracal_estimate_pose(&cfg->camera, pose_ws, view, &opt, &fws.hit.pose) != CARACAL_OK) {
+    return CARACAL_OK;
+  }
+
+  fws.hit.size          = vrep.size_id;
+  fws.hit.tenant        = cfg->marker.tenant;
+  fws.hit.payload_bytes = static_cast<uint32_t>(sp.payload_bytes);
+  fws.hit.verify_calls  = bdiag.verify_calls;
+  fws.hit.mask_id       = vrep.mask_id;
+  fws.hit.reserved      = 0u;
+  *out = fws.hit;
+  *count = 1;
+  return CARACAL_OK;
+}

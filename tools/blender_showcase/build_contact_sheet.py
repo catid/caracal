@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 ROOT = Path(os.environ.get('CARACAL_WORK_ROOT') or Path(__file__).resolve().parents[1])
 STILLS = Path(os.environ.get('CARACAL_STILLS_DIR') or (ROOT / 'renders' / 'stills'))
 DESCENT = ROOT / 'renders' / 'drone_landing'
-FRAMES = DESCENT / 'keyframes'
+FRAMES = Path(os.environ.get('CARACAL_FRAMES_DIR') or (DESCENT / 'keyframes'))
 OUTPUT = Path(os.environ.get('CARACAL_CONTACT_SHEET_OUT') or (STILLS / '00_caracal_showcase_contact_sheet.png'))
 
 BLUE, GREEN, GOLD = (76,219,255), (75,250,177), (255,191,76)
@@ -120,11 +120,11 @@ def footer(hits, total, rate, wrong, zero):
     d.ellipse(pt(1,16,27,42),outline=GREEN,width=2*S)
     d.line([pt(7,29),pt(12,34),pt(21,24)],fill=GREEN,width=round(2.5*S))
     groups = [
-        ('libcaracal 2.0  /  SC2 descent', WHITE),
+        ('libcaracal 1.0  /  SC2 descent', WHITE),
         (f'{hits}/{total} hits  ·  {rate:g}%', GREEN),
         (f'{wrong} wrong IDs', GREEN),
         (f'{zero} zero-corner locks', GREEN),
-        ('CPU-only Cycles  /  ripper', MUTED),
+        ('CPU-only Blender Cycles', MUTED),
     ]
     face = font(26)
     x = 42

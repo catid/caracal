@@ -1,6 +1,6 @@
 # Caracal for WebAssembly
 
-The [JavaScript wrapper](caracal.mjs) loads a freestanding SIMD128 or scalar module. Both have zero host imports. Choose the module before instantiation. Use [`detect`](../../docs/USAGE.md#7-which-language-interface-should-i-use) for FAR, GRID, ARRAY16 and SC2, or `xrDetect` for a single monochrome XR print.
+The [JavaScript wrapper](caracal.mjs) loads a freestanding SIMD128 or scalar module. Both export all 43 `CARACAL_1.0` C functions and have zero host imports. Choose the module before instantiation. Use [`detect`](../../docs/USAGE.md#7-which-language-interface-should-i-use) for FAR, GRID, ARRAY16 and SC2, `xrDetect` for a single monochrome XR print, or `dataDetect` for 16, 32 and 64-byte printable optical data tags.
 
 From the repository root, build and test both modules with Clang, LLVM tools, `wasm-ld` and WASI headers. Set `WASI_SYSROOT` if the [build script](../../scripts/build_wasm.sh) needs help finding the headers.
 
@@ -55,3 +55,29 @@ For tracking, supply `prior` with a nine-element row-major `rotation` and a thre
 `points` holds measured sensor observations. `extrapolated_mask` flags projected `corners`. `visible_cells` counts coded cells with evidence, `hard_errors` counts disagreements (at most four) and `tests` counts exact 40-bit checks (at most 64).
 
 [XR tests](test_xr.mjs) · [C API](../../docs/USAGE.md#how-do-i-print-and-track-a-monochrome-xr-marker) · [XR timings](../../docs/BENCHMARKS.md#monochrome-xr--2d-toroidal-ztcc-32-benchmarks)
+
+## How do I print and decode an optical data tag?
+
+Import `DataSize` (`DATA_16B`, `DATA_32B`, `DATA_64B`) and pass `side_m` measured across the dark outer frame (excluding the 2-cell white quiet zone). Use at least 8 whole pixels per padded cell (`26`, `32` or `40` cells) in `dataRender`.
+
+```js
+import { readFile } from 'node:fs/promises';
+import { createCaracal, DataSize } from './bindings/wasm/caracal.mjs';
+
+const api = await createCaracal(await readFile('build/wasm/caracal_simd128.wasm'));
+try {
+    const marker = { size: DataSize.DATA_32B, side_m: 0.140 };
+    const payload = new TextEncoder().encode('Caracal-1.0-wasm-data-tag-32B!!!');
+    const { cells } = api.dataEncodeGrid(marker, payload);
+    const n = cells * 12;
+    const gray = api.dataRender(marker, payload, n);
+    const camera = { fx: 1200, fy: 1200, cx: (n - 1) / 2, cy: (n - 1) / 2 };
+    const hit = api.dataDetect(gray, n, n, { marker, camera });
+    if (!hit || hit.payload_bytes !== 32) throw new Error('expected 32 B tag');
+    console.log('Depth', hit.translation[2].toFixed(3), 'm');
+} finally {
+    api.destroy();
+}
+```
+
+[Data-tag tests](test_data.mjs) · [C99 contract](../../docs/USAGE.md#how-do-i-print-and-decode-an-optical-data-tag)

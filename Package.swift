@@ -19,9 +19,15 @@ let package = Package(
             targets: ["Caracal"]
         ),
     ],
+    dependencies: [
+        .package(url: "https://github.com/catid/bobcat.git", exact: "1.0.0"),
+    ],
     targets: [
         .target(
             name: "Caracal",
+            dependencies: [
+                .product(name: "Bobcat", package: "bobcat"),
+            ],
             path: ".",
             exclude: [
                 "AGENTS.md",
@@ -68,6 +74,9 @@ let package = Package(
                 "src/caracal_xr/lattice.cpp",
                 "src/caracal_xr/acquire.cpp",
                 "src/caracal_xr/refine.cpp",
+                "src/caracal_data/data_api.cpp",
+                "src/caracal_data/data_print.cpp",
+                "src/caracal_data/data_vision.cpp",
                 "src/caracal/fwht_avx2.cpp",
                 "src/caracal_xr/xr_avx2.cpp",
                 "src/caracal/fwht_avx512.cpp",
@@ -79,10 +88,12 @@ let package = Package(
             cSettings: [
                 .headerSearchPath("include"),
                 .headerSearchPath("src"),
+                .define("BOBCAT_STATIC"),
             ],
             cxxSettings: [
                 .headerSearchPath("include"),
                 .headerSearchPath("src"),
+                .define("BOBCAT_STATIC"),
             ]
         ),
     ],

@@ -1,14 +1,13 @@
 [build-system]
-requires = ["setuptools>=77", "wheel"]
+requires = ["setuptools>=64", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "purrfec-caracal"
-version = "2.0.0"
-description = "Occlusion-tolerant Walsh-Hadamard fiducial marker detection, 6-DoF pose estimation, and camera calibration (CARACAL_1.0)"
+version = "1.0.0"
+description = "Occlusion-tolerant 3D fiducial markers, printable optical data tags (16/32/64 B), 6-DoF pose estimation, and camera calibration (CARACAL_1.0)"
 readme = "README.md"
-license = "BSD-3-Clause"
-license-files = ["License.md"]
+license = { text = "BSD-3-Clause" }
 requires-python = ">=3.9"
 authors = [
     { name = "Christopher A. Taylor" },

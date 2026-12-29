@@ -1,4 +1,5 @@
-//! Reusable, exclusively borrowed reader for Caracal ABI 1.
+//! Reusable, exclusively borrowed reader for Caracal ABI 1 (CARACAL_1.0).
+pub mod data;
 pub mod xr;
 pub use purrfec_caracal_sys as sys;
 use purrfec_caracal_sys as ffi;
@@ -288,10 +289,19 @@ fn enum_and_status_parity_with_c_header() {
         let marker = format!("}} {type_name};");
         let end = hdr.find(&marker).unwrap_or_else(|| panic!("missing {type_name}"));
         let start = hdr[..end].rfind('{').unwrap() + 1;
-        let body = &hdr[start..end];
+        let raw_body = &hdr[start..end];
+        let mut clean = String::with_capacity(raw_body.len());
+        let mut rest = raw_body;
+        while let Some(cs) = rest.find("/*") {
+            clean.push_str(&rest[..cs]);
+            let after = &rest[cs + 2..];
+            let ce = after.find("*/").expect("unclosed comment in caracal.h");
+            rest = &after[ce + 2..];
+        }
+        clean.push_str(rest);
         let mut out = Vec::new();
         let mut next_val = 0i32;
-        for raw in body.split(',') {
+        for raw in clean.split(',') {
             let tok = raw.trim();
             if tok.is_empty() {
                 continue;
@@ -357,6 +367,41 @@ fn enum_and_status_parity_with_c_header() {
             ("CARACAL_FLAG_UNDISTORT".into(), flags::UNDISTORT as i32),
             ("CARACAL_FLAG_FAST".into(), flags::FAST as i32),
             ("CARACAL_FLAG_MOTION_BLUR".into(), flags::MOTION_BLUR as i32),
+        ]
+    );
+    assert_eq!(
+        parse_enum("caracal_xr_profile_t"),
+        vec![("CARACAL_XR_ANCHOR".into(), xr::Profile::Anchor as i32)]
+    );
+    assert_eq!(
+        parse_enum("caracal_xr_key_mode_t"),
+        vec![
+            ("CARACAL_XR_PUBLIC".into(), xr::KeyMode::Public as i32),
+            ("CARACAL_XR_SECRET".into(), xr::KeyMode::Secret as i32),
+        ]
+    );
+    assert_eq!(
+        parse_enum("caracal_data_size_t"),
+        vec![
+            ("CARACAL_DATA_16B".into(), data::Size::Data16B as i32),
+            ("CARACAL_DATA_32B".into(), data::Size::Data32B as i32),
+            ("CARACAL_DATA_64B".into(), data::Size::Data64B as i32),
+        ]
+    );
+    assert_eq!(
+        parse_enum("caracal_data_key_mode_t"),
+        vec![
+            ("CARACAL_DATA_PUBLIC".into(), data::KeyMode::Public as i32),
+            ("CARACAL_DATA_SECRET".into(), data::KeyMode::Secret as i32),
+        ]
+    );
+    assert_eq!(
+        parse_enum("caracal_data_effort_t"),
+        vec![
+            ("CARACAL_DATA_ULTRA_FAST".into(), data::Effort::UltraFast as i32),
+            ("CARACAL_DATA_FAST".into(), data::Effort::Fast as i32),
+            ("CARACAL_DATA_BALANCED".into(), data::Effort::Balanced as i32),
+            ("CARACAL_DATA_DEEP".into(), data::Effort::Deep as i32),
         ]
     );
     }

@@ -9,6 +9,14 @@ _caracal_calibrate_stereo
 _caracal_calibration_workspace_size
 _caracal_camera_init
 _caracal_config_init
+_caracal_data_config_init
+_caracal_data_detect
+_caracal_data_detection_init
+_caracal_data_encode_grid
+_caracal_data_print_init
+_caracal_data_render_gray
+_caracal_data_render_svg
+_caracal_data_workspace_size
 _caracal_detect
 _caracal_detection_init
 _caracal_estimate_pose

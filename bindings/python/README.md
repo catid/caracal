@@ -2,7 +2,7 @@
 
 Render a GRID marker, read its ID and estimate its distance using the crossings inside the print. The Python package is `purrfec-caracal`. The module you import is `caracal`.
 
-For a borderless Anchor, start with the [monochrome XR example](#how-do-i-print-and-track-a-monochrome-xr-marker).
+For a borderless Anchor, start with the [monochrome XR example](#how-do-i-print-and-track-a-monochrome-xr-marker). For 16, 32 or 64-byte self-contained payloads, jump to [printable optical data tags](#how-do-i-print-and-decode-an-optical-data-tag).
 
 ```sh
 python3 -m pip install purrfec-caracal
@@ -125,6 +125,33 @@ The default is `XR_PUBLIC` with no key argument. For `XR_SECRET`, pass `tenant=t
 `reader.detect(image, stride=None)` returns one `XRDetection` or `None`. The reader reuses scratch and borrows writable contiguous images. For live frames set calibrated intrinsics, reuse the prior only while the payload matches and clear `has_prior_pose` after losing the marker.
 
 Use `hit.points[:hit.point_count]` for measured points. `hit.extrapolated_mask` flags projected corners. `hit.visible_cells` counts coded cells with evidence, `hit.hard_errors` counts disagreements (at most four) and `hit.tests` counts exact 40-bit checks (at most 64). See the [XR print and result contract](../../docs/USAGE.md#how-do-i-print-and-track-a-monochrome-xr-marker).
+
+## How do I print and decode an optical data tag?
+
+Use `DataPrint` and `DataDetector` with `caracal.DATA_16B`, `caracal.DATA_32B` or `caracal.DATA_64B` to encode and authenticate arbitrary 16, 32 or 64-byte payloads with 6-DoF pose recovery. Measure `side_m` across the dark outer frame (`22`, `28` or `36` cells), excluding the two-cell white quiet zone (`26`, `32` or `40` padded cells).
+
+```python
+import caracal
+
+marker = caracal.DataPrint(caracal.DATA_32B, side_m=0.140)
+payload = b"Caracal-1.0-python-data-tag-32B!"
+cells, ink = caracal.data_encode_grid(marker, payload)
+svg = caracal.data_render_svg(marker, payload)
+n = cells * 12
+gray = caracal.data_render(marker, payload, n)
+
+reader = caracal.DataDetector(n, n, marker, effort=caracal.DATA_DEEP)
+camera = reader.config.camera
+camera.fx = camera.fy = 1200.0
+camera.cx = camera.cy = (n - 1) / 2.0
+
+hit = reader.detect(gray)
+if hit is None or hit.payload_data() != payload:
+    raise RuntimeError("expected verified 32 B payload")
+print(f"Decoded {hit.payload_bytes} B at {hit.pose.pose.translation[2]:.3f} m depth")
+```
+
+Use an integral pitch of at least 8 pixels per padded cell in `data_render`. For private tenant tags, pass `tenant=tenant_id, key_mode=caracal.DATA_SECRET, key=secret_16b` to `DataPrint`. See the [data-tag contract](../../docs/USAGE.md#how-do-i-print-and-decode-an-optical-data-tag).
 
 ## Should I use the corners or the points?
 

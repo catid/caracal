@@ -10,6 +10,9 @@ export const Status: Readonly<{
 export const Profile: Readonly<{FAR: 0; GRID: 1; ARRAY16: 2; SC2: 3}>;
 export const XRProfile: Readonly<{ANCHOR: 1}>;
 export const XRKeyMode: Readonly<{PUBLIC: 1; SECRET: 2}>;
+export const DataSize: Readonly<{DATA_16B: 1; DATA_32B: 2; DATA_64B: 3}>;
+export const DataKeyMode: Readonly<{PUBLIC: 1; SECRET: 2}>;
+export const DataEffort: Readonly<{ULTRA_FAST: 0; FAST: 1; BALANCED: 2; DEEP: 3}>;
 export const Backend: Readonly<{
   AUTO: 0;
   SCALAR: 1;
@@ -133,6 +136,34 @@ export interface XRDetection extends Pick<Detection,
   inliers: number;
   points: Point[];
 }
+export interface DataPrint {
+  size: number;
+  side_m?: number;
+  tenant?: number;
+  keyMode?: number;
+  key?: Uint8Array;
+}
+export interface DataOptions extends Pick<Options,
+  'prior' | 'readout_time_s' | 'ang_vel_rad_s' | 'lin_vel_m_s' | 'sigma_px' | 'backend' | 'stride'> {
+  marker: DataPrint;
+  camera: Camera;
+  effort?: number;
+  maxVerifyCalls?: number;
+  max_verify_calls?: number;
+}
+export interface DataDetection extends Pick<Detection,
+  'rotation' | 'translation' | 'corners' | 'reproj_err_px' | 'pose_ambiguity' |
+  'pose_cov' | 'covariance_valid'> {
+  size: number;
+  tenant: number;
+  payload_bytes: number;
+  verify_calls: number;
+  mask_id: number;
+  payload: Uint8Array;
+  matched_markers: number;
+  inliers: number;
+  iterations: number;
+}
 export interface AlignedAllocation {
   readonly ptr: number;
   readonly bytes: number;
@@ -160,6 +191,10 @@ export interface Caracal {
   xrRender(marker: XRPrint, payload: Uint8Array, pixels: number): Uint8Array;
   xrRenderSvg(marker: XRPrint, payload: Uint8Array): string;
   xrDetect(gray: Uint8Array, width: number, height: number, options: XROptions): XRDetection | null;
+  dataEncodeGrid(marker: DataPrint, payload: Uint8Array): {cells: number; ink: Uint8Array};
+  dataRender(marker: DataPrint, payload: Uint8Array, pixels: number): Uint8Array;
+  dataRenderSvg(marker: DataPrint, payload: Uint8Array): string;
+  dataDetect(gray: Uint8Array, width: number, height: number, options: DataOptions): DataDetection | null;
   allocAligned(bytes: number, align?: number): AlignedAllocation;
   destroy(): void;
   free(): void;

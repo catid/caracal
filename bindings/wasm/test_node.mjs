@@ -7,6 +7,9 @@ import {
   Profile,
   XRKeyMode,
   XRProfile,
+  DataSize,
+  DataKeyMode,
+  DataEffort,
   Backend,
   Model,
   Flag,
@@ -15,6 +18,7 @@ import {
   HandMode,
 } from './caracal.mjs';
 import {testNativeXR, testXR} from './test_xr.mjs';
+import {testData} from './test_data.mjs';
 import {testGeometry} from './test_geometry.mjs';
 
 const wasmDir = new URL('../../build/wasm/', import.meta.url);
@@ -37,7 +41,7 @@ const apiSimd = await createCaracal(simdBinary);
 const apiScalar = await createCaracal(scalarBinary);
 assert.equal(apiSimd.backend, Backend.WASM_SIMD128);
 assert.equal(apiScalar.backend, Backend.SCALAR);
-assert.equal(apiSimd.version, '2.0.0');
+assert.equal(apiSimd.version, '1.0.0');
 assert.equal(apiSimd.abiVersion, 1);
 assert.equal(apiSimd.available(Backend.WASM_SIMD128), true);
 assert.equal(apiScalar.available(Backend.WASM_SIMD128), false);
@@ -50,8 +54,13 @@ assert.equal(apiScalar.available(Backend.WASM_SIMD128), false);
     .trim()
     .split(/\s+/)
     .map(s => s.replace(/^_/, ''));
-  assert.equal(expectedExports.length, 35);
-  assert.equal(expectedExports.filter(x => !x.startsWith('caracal_xr_')).length, 27);
+  assert.equal(expectedExports.length, 43);
+  assert.equal(
+    expectedExports.filter(x => !x.startsWith('caracal_xr_') && !x.startsWith('caracal_data_')).length,
+    27,
+  );
+  assert.equal(expectedExports.filter(x => x.startsWith('caracal_xr_')).length, 8);
+  assert.equal(expectedExports.filter(x => x.startsWith('caracal_data_')).length, 8);
   for (const sym of expectedExports) {
     assert.equal(typeof simdInst.exports[sym], 'function', `missing SIMD128 export ${sym}`);
     assert.equal(typeof scalarInst.exports[sym], 'function', `missing Scalar export ${sym}`);
@@ -94,6 +103,21 @@ assert.equal(apiScalar.available(Backend.WASM_SIMD128), false);
   assert.deepEqual(parseEnum('caracal_xr_key_mode_t'), {
     CARACAL_XR_PUBLIC: XRKeyMode.PUBLIC, CARACAL_XR_SECRET: XRKeyMode.SECRET,
   });
+  assert.deepEqual(parseEnum('caracal_data_size_t'), {
+    CARACAL_DATA_16B: DataSize.DATA_16B,
+    CARACAL_DATA_32B: DataSize.DATA_32B,
+    CARACAL_DATA_64B: DataSize.DATA_64B,
+  });
+  assert.deepEqual(parseEnum('caracal_data_key_mode_t'), {
+    CARACAL_DATA_PUBLIC: DataKeyMode.PUBLIC,
+    CARACAL_DATA_SECRET: DataKeyMode.SECRET,
+  });
+  assert.deepEqual(parseEnum('caracal_data_effort_t'), {
+    CARACAL_DATA_ULTRA_FAST: DataEffort.ULTRA_FAST,
+    CARACAL_DATA_FAST: DataEffort.FAST,
+    CARACAL_DATA_BALANCED: DataEffort.BALANCED,
+    CARACAL_DATA_DEEP: DataEffort.DEEP,
+  });
   assert.deepEqual(parseEnum('caracal_backend_t'), {
     CARACAL_AUTO: Backend.AUTO,
     CARACAL_SCALAR: Backend.SCALAR,
@@ -128,7 +152,26 @@ assert.equal(apiScalar.available(Backend.WASM_SIMD128), false);
     CARACAL_EYE_TO_HAND: HandMode.EYE_TO_HAND,
   });
 
-  for (const name of ['Status', 'Profile', 'XRProfile', 'XRKeyMode', 'XRDetection', 'Backend', 'Model', 'Flag', 'Logo', 'HandMode', 'meshXy']) {
+  for (const name of [
+    'Status',
+    'Profile',
+    'XRProfile',
+    'XRKeyMode',
+    'XRDetection',
+    'DataSize',
+    'DataKeyMode',
+    'DataEffort',
+    'DataPrint',
+    'DataOptions',
+    'DataDetection',
+    'dataDetect',
+    'Backend',
+    'Model',
+    'Flag',
+    'Logo',
+    'HandMode',
+    'meshXy',
+  ]) {
     assert.ok(dtsText.includes(name), `caracal.d.ts missing ${name}`);
   }
   for (let s = 0; s <= 6; ++s) {
@@ -140,6 +183,7 @@ assert.equal(apiScalar.available(Backend.WASM_SIMD128), false);
 }
 
 testXR(apiSimd, apiScalar);
+testData(apiSimd, apiScalar);
 if (process.env.CARACAL_XR_PARITY) {
   const vectors = await readFile(process.env.CARACAL_XR_PARITY);
   await testNativeXR(simdBinary, vectors);
@@ -381,6 +425,13 @@ for (const profile of [Profile.FAR, Profile.GRID]) {
   assert.throws(() => apiSimd.render(0, 0, 64), /destroyed/);
   assert.throws(() => apiSimd.renderSvg(0, 0), /destroyed/);
   assert.throws(() => apiSimd.detect(validGray, n, n), /destroyed/);
+  assert.throws(() => apiSimd.dataEncodeGrid({size: 1}, new Uint8Array(16)), /destroyed/);
+  assert.throws(() => apiSimd.dataRender({size: 1}, new Uint8Array(16), 260), /destroyed/);
+  assert.throws(() => apiSimd.dataRenderSvg({size: 1}, new Uint8Array(16)), /destroyed/);
+  assert.throws(
+    () => apiSimd.dataDetect(validGray, n, n, {marker: {size: 1}, camera: {fx: 500, fy: 500, cx: 63.5, cy: 63.5}}),
+    /destroyed/,
+  );
   assert.throws(() => apiSimd.allocAligned(64, 16), /destroyed/);
   apiScalar.free();
   assert.throws(() => apiScalar.backend, /destroyed/);
@@ -396,4 +447,4 @@ for (const profile of [Profile.FAR, Profile.GRID]) {
     globalThis.fetch = origFetch;
   }
 }
-console.log('PASS 4 legacy and XR Anchor profiles bit-exact SIMD128 == Scalar, 9-view geometry, and WASM contract suite');
+console.log('PASS all 6 Caracal 1.0 profiles (FAR, GRID, ARRAY16, SC2, XR Anchor, Data 16/32/64B) bit-exact SIMD128 == Scalar, 9-view geometry, and WASM contract suite');

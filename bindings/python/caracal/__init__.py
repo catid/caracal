@@ -1,4 +1,4 @@
-"""ctypes interface to libcaracal 2.0 (ABI 1). Use one Detector per concurrent reader."""
+"""ctypes interface to libcaracal 1.0 (ABI 1). Use one Detector per concurrent reader."""
 import ctypes as C
 import ctypes.util
 import os
@@ -367,3 +367,10 @@ if hasattr(_lib, "caracal_xr_detect"):
     from .xr import (XR_ANCHOR, XR_PUBLIC, XR_SECRET,
                      XRPrint, XRConfig, XRDetection, XRDetector,
                      xr_encode_grid, xr_render, xr_render_svg)
+
+if hasattr(_lib, "caracal_data_detect"):
+    from .data import (DATA_16B, DATA_32B, DATA_64B,
+                       DATA_PUBLIC, DATA_SECRET,
+                       DATA_ULTRA_FAST, DATA_FAST, DATA_BALANCED, DATA_DEEP,
+                       DataPrint, DataConfig, DataDetection, DataDetector,
+                       data_encode_grid, data_render, data_render_svg)

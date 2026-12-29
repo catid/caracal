@@ -4801,7 +4801,7 @@ SC2_NOINLINE caracal_status_t sc2_render_svg(const caracal_render_options_t *o,
     a.decimal6(v);
     a.put(' ');
   }
-  a.text("'>\n<!-- Caracal 2.0 profile ");
+  a.text("'>\n<!-- Caracal 1.0 profile ");
   a.number(o->profile);
   a.text(" id ");
   a.number(o->id);

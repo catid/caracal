@@ -1,6 +1,6 @@
 # Caracal for Go
 
-The [Go module](go.mod) uses cgo and links `-lcaracal`. Use [`New` and `DetectWithOptions`](../../docs/USAGE.md#7-which-language-interface-should-i-use) for FAR, GRID, ARRAY16 and SC2. For a monochrome XR print, [`NewXR`](xr.go) creates a reader that returns one verified marker with its pose and measured points.
+The [Go module](go.mod) uses cgo and links `-lcaracal`. Use [`New` and `DetectWithOptions`](../../docs/USAGE.md#7-which-language-interface-should-i-use) for FAR, GRID, ARRAY16 and SC2, [`NewXR`](xr.go) for a borderless monochrome XR print, or [`NewData`](data.go) for 16, 32 and 64-byte printable optical data tags.
 
 ## How do I run a local example?
 
@@ -85,3 +85,35 @@ Pass the last associated `*XRDetection` in `XROptions.Prior` to try tracking fir
 `Rotation` is row-major and `Translation` is in meters. Use `Points` for measured observations. `ExtrapolatedMask` flags projected `Corners`. `VisibleCells` counts coded cells with evidence, `HardErrors` counts disagreements (at most four) and `Tests` counts exact 40-bit checks (at most 64).
 
 [XR tests](xr_test.go) · [Print dimensions and results](../../docs/USAGE.md#how-do-i-print-and-track-a-monochrome-xr-marker) · [How XR handles occlusion](../../codec_details.md#7-how-does-monochrome-xr-read-a-covered-marker)
+
+## How do I print and decode an optical data tag?
+
+Configure `caracal.DataPrint` with `Data16B`, `Data32B` or `Data64B`, set `SideM` to the measured outer-frame width in meters (excluding the 2-cell white quiet zone), and render at an integral pitch of at least 8 pixels per padded cell.
+
+```go
+marker := caracal.DataPrint{
+	Size: caracal.Data32B, SideM: 0.140, KeyMode: caracal.DataPublic,
+}
+payload := []byte("Caracal-1.0-golang-data-tag-32B!")
+cells, _, err := marker.EncodeGrid(payload)
+if err != nil {
+	log.Fatal(err)
+}
+n := cells * 12
+gray, err := marker.Render(payload, n)
+if err != nil {
+	log.Fatal(err)
+}
+reader, err := caracal.NewData(n, n)
+if err != nil {
+	log.Fatal(err)
+}
+c := float64(n-1) / 2
+hit, err := reader.Detect(gray, n, caracal.Camera{Fx: 1200, Fy: 1200, Cx: c, Cy: c}, marker, caracal.DataOptions{})
+if err != nil || hit == nil {
+	log.Fatal("expected verified 32 B tag")
+}
+fmt.Printf("Decoded %d B at %.3f m\n", hit.PayloadBytes, hit.Translation[2])
+```
+
+[Data-tag tests](data_test.go) · [C99 contract](../../docs/USAGE.md#how-do-i-print-and-decode-an-optical-data-tag)

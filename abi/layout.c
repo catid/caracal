@@ -19,6 +19,28 @@ OFFSET(xr_detection, corners, 80);
 OFFSET(xr_detection, pose, 144);
 OFFSET(xr_detection, points, 560);
 OFFSET(xr_detection, visible_cells, 2608);
+SIZE(data_print, 48);
+OFFSET(data_print, size, 8);
+OFFSET(data_print, tenant, 12);
+OFFSET(data_print, key_mode, 16);
+OFFSET(data_print, key, 24);
+OFFSET(data_print, side_m, 40);
+SIZE(data_config, 336);
+OFFSET(data_config, backend, 8);
+OFFSET(data_config, effort, 12);
+OFFSET(data_config, max_verify_calls, 16);
+OFFSET(data_config, marker, 24);
+OFFSET(data_config, camera, 72);
+OFFSET(data_config, pose_options, 168);
+SIZE(data_detection, 576);
+OFFSET(data_detection, size, 8);
+OFFSET(data_detection, tenant, 12);
+OFFSET(data_detection, payload_bytes, 16);
+OFFSET(data_detection, verify_calls, 20);
+OFFSET(data_detection, mask_id, 24);
+OFFSET(data_detection, payload, 32);
+OFFSET(data_detection, corners, 96);
+OFFSET(data_detection, pose, 160);
 #if UINTPTR_MAX == UINT64_MAX
 SIZE(camera, 96);
 SIZE(config, 320);
@@ -66,6 +88,11 @@ struct aligned {
   caracal_detection_t d;
 };
 CHECK(offsetof(struct aligned, d) == 8, alignment);
+struct aligned_data {
+  char c;
+  caracal_data_detection_t d;
+};
+CHECK(offsetof(struct aligned_data, d) == 8, alignment_data);
 #endif
 int main(void) {
   caracal_config_t c;
@@ -74,11 +101,19 @@ int main(void) {
   caracal_xr_detection_t d;
   caracal_xr_config_init(&x);
   caracal_xr_detection_init(&d);
+  caracal_data_config_t dc;
+  caracal_data_detection_t dd;
+  caracal_data_config_init(&dc);
+  caracal_data_detection_init(&dd);
   if (x.struct_size != sizeof(x) || x.marker.struct_size != sizeof(x.marker) ||
-      d.struct_size != sizeof(d) || x.abi_version != CARACAL_ABI_VERSION)
+      d.struct_size != sizeof(d) || x.abi_version != CARACAL_ABI_VERSION ||
+      dc.struct_size != sizeof(dc) || dc.marker.struct_size != sizeof(dc.marker) ||
+      dd.struct_size != sizeof(dd) || dc.abi_version != CARACAL_ABI_VERSION ||
+      dc.effort != CARACAL_DATA_DEEP || dc.max_verify_calls != 64u ||
+      !caracal_data_workspace_size(32, 32))
     return 1;
   return caracal_workspace_size(32, 32) <
              caracal_calibration_workspace_size(1) ||
          c.struct_size != sizeof(c) || c.abi_version != caracal_abi_version() ||
-         strcmp(caracal_version_string(), "2.0.0");
+         strcmp(caracal_version_string(), "1.0.0");
 }

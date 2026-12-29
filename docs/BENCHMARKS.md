@@ -4,7 +4,7 @@ In the [standalone motion test](#when-does-blur-recovery-help), the GRID reader 
 
 These measurements use generated images and known camera parameters. They describe specific inputs to the [C API](USAGE.md). Time your own frames, including the ones with no marker, before choosing a frame budget.
 
-[Baseline shootout](#baseline-fiducial-shootout-same-machine-single-core) · [Monochrome XR](#monochrome-xr--2d-toroidal-ztcc-32-benchmarks) · [One frame](#how-long-does-one-frame-take) · [Exposure blur](#when-does-blur-recovery-help) · [Pose](#how-close-is-the-pose-to-the-known-answer) · [Calibration](#how-well-did-the-camera-fits-generalize) · [SC2](#what-range-did-sc2-cover) · [False detections](#what-happened-in-images-without-a-marker)
+[Baseline shootout](#baseline-fiducial-shootout-same-machine-single-core) · [Printable data tags](#printable-optical-data-tag-benchmarks-16--32--64-b) · [Monochrome XR](#monochrome-xr--2d-toroidal-ztcc-32-benchmarks) · [One frame](#how-long-does-one-frame-take) · [Exposure blur](#when-does-blur-recovery-help) · [Pose](#how-close-is-the-pose-to-the-known-answer) · [Calibration](#how-well-did-the-camera-fits-generalize) · [SC2](#what-range-did-sc2-cover) · [False detections](#what-happened-in-images-without-a-marker)
 
 ## How do I run the same workloads?
 
@@ -28,20 +28,16 @@ The test suite checks the answers and prints diagnostics. Its elapsed times also
 
 ## How long does one frame take?
 
-[`bench`](../tests/bench.cpp) reads the same 480 × 480 frame repeatedly. It calls `caracal_detect` with the default flags, a single output entry and reused scratch. Every call must return ID 195 with a valid pose.
+[`bench`](../tests/bench.cpp) reads the same 480 × 480 frame repeatedly on one quiet pinned core (`0` heap allocations). It calls `caracal_detect` with the default flags, a single output entry and reused scratch. Every call must return ID 195 with a valid pose.
 
-| Profile | Median per call | Range of batch means | Reciprocal rate |
-| --- | ---: | ---: | ---: |
-| FAR | 2.983 ms | 2.893–3.119 ms | 335.20/s |
-| GRID | 4.181 ms | 4.038–4.344 ms | 239.20/s |
-| ARRAY16 | 0.257 ms | 0.256–0.271 ms | 3,894.45/s |
-| SC2 | 1.571 ms | 1.490–1.613 ms | 636.35/s |
+| Profile | x86-64 AVX-512BW Median (Range) | x86-64 Rate | ARMv8.0-A NEON Median (Range) | ARMv8.0-A Rate | V8 WASM SIMD128 Median | V8 WASM Scalar Median |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| FAR | **2.888 ms** (2.886–2.908 ms) | 346.20/s | **3.429 ms** (3.426–3.455 ms) | 291.61/s | **3.475 ms** | 3.691 ms |
+| GRID | **4.035 ms** (4.032–4.039 ms) | 247.81/s | **4.786 ms** (4.779–4.794 ms) | 208.95/s | **4.380 ms** | 4.752 ms |
+| ARRAY16 | **0.231 ms** (0.230–0.246 ms) | 4,330.35/s | **0.462 ms** (0.461–0.482 ms) | 2,166.25/s | **0.543 ms** | 1.603 ms |
+| SC2 | **1.495 ms** (1.487–1.511 ms) | 669.11/s | **1.814 ms** (1.805–1.834 ms) | 551.32/s | **2.408 ms** | 2.408 ms |
 
-The benchmark does one warm-up per profile, then nine batches of twelve calls. The middle batch mean is the median.
-
-The range describes the spread of those nine means. Individual frames can take longer.
-
-A repeat on the same CPU with the same binary gave medians of 3.075, 4.340, 0.258 and 1.610 ms in table order. All calls passed in both runs. The largest shift between runs was 3.8% for GRID.
+The benchmark does one warm-up per profile, then nine batches of twelve calls. The middle batch mean is the median and the range spans all nine batch means; individual frames can take longer.
 
 <details>
 <summary>What is in the image and the timed region?</summary>
@@ -57,6 +53,60 @@ A centered, aligned ARRAY16 sheet is particularly favorable. The [blur experimen
 For just the codebook search, see the [separate scorer timing](../simd_details.md#5-what-speedup-can-i-measure). A call to `caracal_score` accepts 64 measured votes. It doesn't look for a marker in an image.
 
 </details>
+
+## Printable Optical Data-Tag Benchmarks (16 / 32 / 64 B)
+
+![Caracal 1.0 printable optical data tags, 3D projective stress recovery, and 3-ISA single-core latencies](images/09_caracal_data_tags.png)
+
+`CARACAL_DATA_16B`, `CARACAL_DATA_32B` and `CARACAL_DATA_64B` pair 144-ray outer-frame acquisition, calibrated three-side projective square completion, subpixel step-edge homography polish and Lucky 5-tap 2D spatial ISI equalization with privately embedded [`Bobcat 1.0`](https://github.com/catid/bobcat) (`10.5281/zenodo.25764168`, `-DBOBCAT_SLIM_ZT=ON`) `bobcat_glare_filter_quads224_q4` spatial glare conditioning, `BOBCAT_FLAG_LOW_RAM_32K` (`32,768 B` L1) Zero-Tail `v = 11` trellis + projected-syndrome `IDA*` list search, `Sip40` 40-bit `SipHash-2-4` authentication, and 9-point `caracal_estimate_pose` (`6×6` pose covariance).
+
+### Geometry, code parameters and caller-owned workspace footprint
+
+| Size | Payload | Zero-Tail Code `(N, K)` | Active Grid | Outer Frame | Padded Print | Format Ring | `D4` Pilots | `2×2` Data Quads | SVG Bytes | Workspace (`384²` / `640×480` / `1280×720`) |
+| --- | ---: | --- | :---: | :---: | :---: | :---: | ---: | ---: | ---: | ---: |
+| `CARACAL_DATA_16B` | **16 B** (128 b) | **(336, 168)** (`+40b` Sip40) | `20×20` | `22×22` | `26×26` (676) | 16 `RM(1,4)` | 48 | 84 | 1,987 B | `1,068,799 B` (`1.02 MiB`) / `1.82 MiB` / `4.90 MiB` |
+| `CARACAL_DATA_32B` | **32 B** (256 b) | **(592, 296)** (`+40b` Sip40) | `26×26` | `28×28` | `32×32` (1,024) | 16 `RM(1,4)` | 68 | 148 | 3,230 B | `1,068,799 B` (`1.02 MiB`) / `1.82 MiB` / `4.90 MiB` |
+| `CARACAL_DATA_64B` | **64 B** (512 b) | **(1024, 552)** (`+40b` Sip40) | `34×34` | `36×36` | `40×40` (1,600) | 16 `RM(1,4)` | 116 | 256 | 5,044 B | `1,068,799 B` (`1.02 MiB`) / `1.82 MiB` / `4.90 MiB` |
+
+### Clean digital encode, render and end-to-end detect + decode + pose latency
+
+Measured on one quiet pinned core (`GCC 13.3` Release and Node 24 V8, `12 px/cell` → `312×312`, `384×384`, `480×480`; `--wrap=malloc/calloc/realloc/aligned_alloc` confirms **`0` heap allocations** across every call):
+
+| Size (`Frame`) | Backend / ISA | `encode_grid` `p50` (`p99`) | `render_gray` `p50` | `render_svg` `p50` | `detect` (`FAST`) `p50` | `detect` (`DEEP`) `p50` (`p99`) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `CARACAL_DATA_16B` (`312×312`) | x86-64 AVX-512BW | **3.34 µs** (3.54 µs) | 52.8 µs | 5.26 µs | 492.9 µs | **495.4 µs** (500.5 µs) |
+| `CARACAL_DATA_16B` (`312×312`) | ARMv8.0-A NEON | **5.12 µs** (5.96 µs) | 18.1 µs | 10.3 µs | 1,026.5 µs | **1,025.3 µs** (1,027.5 µs) |
+| `CARACAL_DATA_16B` (`312×312`) | V8 WASM SIMD128 | **5.77 µs** | 24.6 µs | — | 907.1 µs | **885.8 µs** (1,362.6 µs) *(5.8× vs Scalar 5.17 ms)* |
+| `CARACAL_DATA_32B` (`384×384`) | x86-64 AVX-512BW | **5.66 µs** (5.90 µs) | 94.9 µs | 8.53 µs | 662.4 µs | **662.6 µs** (675.0 µs) |
+| `CARACAL_DATA_32B` (`384×384`) | ARMv8.0-A NEON | **8.84 µs** (8.96 µs) | 29.0 µs | 16.8 µs | 1,559.8 µs | **1,557.0 µs** (1,561.0 µs) |
+| `CARACAL_DATA_32B` (`384×384`) | V8 WASM SIMD128 | **7.77 µs** | 55.5 µs | — | 1,370.5 µs | **1,342.2 µs** (1,738.5 µs) *(7.5× vs Scalar 10.13 ms)* |
+| `CARACAL_DATA_64B` (`480×480`) | x86-64 AVX-512BW | **9.77 µs** (10.12 µs) | 126.3 µs | 14.5 µs | 985.3 µs | **975.6 µs** (987.9 µs) |
+| `CARACAL_DATA_64B` (`480×480`) | ARMv8.0-A NEON | **14.95 µs** (15.07 µs) | 47.1 µs | 28.6 µs | 2,707.3 µs | **2,705.1 µs** (2,711.3 µs) |
+| `CARACAL_DATA_64B` (`480×480`) | V8 WASM SIMD128 | **12.16 µs** | 58.7 µs | — | 2,327.0 µs | **2,295.6 µs** (2,475.6 µs) *(10.0× vs Scalar 22.89 ms)* |
+
+### 3D projective stress suite (`2,400` scenes + `1,000` adversarial decoys)
+
+Evaluated across `100` randomized 3D projective scenes per condition (`384 × 384`, `fx = fy = 900`, `140 mm` print at `~0.49 m`, `CARACAL_DATA_DEEP`, `-ffp-contract=off` bit-identical recovery and `verify_calls` across x86-64 AVX-512BW and ARMv8.0-A NEON, **`0` wrong deliveries across all `2,400` frames**):
+
+| Condition (`384 × 384`) | Size | Verified Recovery | Wrong Deliveries | Mean `verify_calls` | AVX-512BW `p50` (`p99`) | ARMv8.0-A NEON `p50` (`p99`) | Median Pos / Angle / Reproj Error |
+| --- | :---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Clean 3D** (`0°` tilt, $`\sigma_{\mathrm{psf}}=0.45`$ px, $`\sigma_n=1.5`$ DN) | `16 / 32 / 64 B` | **100 / 100 / 100** | `0` | 1.00 / 1.00 / 1.00 | **0.825 / 0.929 / 1.148 ms** | **1.832 / 2.198 / 3.125 ms** | 0.69–3.82 mm / 0.21–1.21° / ≤ 0.13 px |
+| **Heavy Defocus** (`5°` tilt, $`\sigma_{\mathrm{psf}}=2.00`$ px) | `16 / 32 / 64 B` | **100 / 100 / 100** | `0` | 1.00 / 1.00 / 1.00 | **0.829 / 0.923 / 1.170 ms** | **1.824 / 2.199 / 3.143 ms** | 0.03–0.30 mm / ≤ 0.09° / ≤ 0.02 px |
+| **40° 3D Projective Tilt** ($`\sigma_{\mathrm{psf}}=0.65`$ px) | `16 / 32 / 64 B` | **100 / 100 / 100** | `0` | 1.00 / 1.00 / 1.00 | **0.855 / 0.943 / 1.219 ms** | **1.865 / 2.245 / 3.189 ms** | 0.26–1.79 mm / 0.09–0.62° / ≤ 0.31 px |
+| **Heavy Sensor Noise (`6 dB` SNR, $`\sigma_n=40.1`$ DN)** | `16 / 32 / 64 B` | **100 / 100 / 100** | `0` | 1.00 / 1.00 / 1.00 | **0.868 / 0.939 / 1.182 ms** | **1.855 / 2.223 / 3.163 ms** | 0.18–0.35 mm / 0.31–0.58° / ≤ 0.13 px |
+| **25% Geometric Occlusion** (`8°` tilt, half-plane/corner/disk) | `16 / 32 / 64 B` | **98 / 100 / 100** | `0` | 1.00 / 1.00 / 1.00 | **0.862 / 0.952 / 1.212 ms** | **1.828 / 2.210 / 3.175 ms** | 0.42–2.94 mm / 0.18–1.30° / ≤ 0.20 px |
+| **10% Specular Glare Streak** (`200–260` DN saturation) | `16 / 32 / 64 B` | **99 / 100 / 99** | `0` | 1.00 / 1.00 / 1.00 | **0.877 / 0.959 / 1.224 ms** | **1.830 / 2.205 / 3.144 ms** | 0.34–2.60 mm / 0.13–0.78° / ≤ 0.16 px |
+| **25% Dual Specular Glare Streaks** (`200–260` DN) | `16 / 32 / 64 B` | **38 / 57 / 47** | `0` | 1.71 / 1.02 / 1.13 | **1.041 / 1.083 / 1.628 ms** | **2.529 / 2.288 / 5.450 ms** | 0.37–2.37 mm / 0.16–1.39° / ≤ 0.44 px |
+| **Combined `25°` Tilt + `28.6%` FOV Crop + Defocus ($`\sigma=1.6`$) + `10%` Glare** | `16 B` | **83 / 100** | `0` | 1.04 | **0.980 ms** (1.344 ms) | **1.962 ms** (3.238 ms) | 0.23 mm / 0.10° / 0.05 px |
+| **Combined `25°` Tilt + `28.6%` FOV Crop + Defocus ($`\sigma=1.6`$) + `10%` Glare** | `32 B` | **73 / 100** | `0` | 1.38 | **1.066 ms** (1.752 ms) | **2.343 ms** (4.961 ms) | 0.10 mm / 0.07° / 0.05 px |
+| **Combined `25°` Tilt + `28.6%` FOV Crop + Defocus ($`\sigma=1.6`$) + `10%` Glare** | `64 B` | **62 / 100** | `0` | 1.55 | **1.357 ms** (2.596 ms) | **3.323 ms** (8.682 ms) | 0.14 mm / 0.06° / 0.04 px |
+
+On `1,000` marker-free `384 × 384` decoy frames (`500` random white-noise frames and `500` high-contrast multi-pitch `6..24 px` checkerboards), `caracal_data_detect` returned **`0 / 1,000` false accepts** (`0.427 ms` and `0.456 ms` median rejection on AVX-512BW; `0.955 ms` and `0.727 ms` on ARMv8.0-A NEON). Run the native and WASM data-tag suites with:
+
+```sh
+CARACAL_DATA_FULL_BENCH=1 build/test_caracal_data
+node bindings/wasm/test_data.mjs
+```
 
 ## Monochrome XR & 2D Toroidal ZTCC-32 Benchmarks
 
@@ -77,18 +127,20 @@ The [native](../tests/bench_xr.cpp) and [Node V8](../tests/bench_xr.mjs) runners
 
 | Backend | Decode, clean | Decode, 56% | Track, clean | Track, 56% |
 | --- | ---: | ---: | ---: | ---: |
-| AVX-512BW | 0.59 µs (Clang 20)<br>0.67 µs (GCC 13) | **0.60 µs** (Clang 20)<br>0.79 µs (GCC 13) | 65.4 µs | **45.8 µs** |
-| AVX2 | 0.68 µs | 0.69 µs | 65.6 µs | **45.8 µs** |
-| ARMv8.0-A NEON (`gemini2`) | 0.88 µs | 0.91 µs | 90.8 µs | 60.7 µs |
-| V8 WASM SIMD128 | 1.02 µs | **0.90 µs** | 77.2 µs | **54.7 µs** |
+| x86-64 AVX-512BW (`GCC 13.3`) | **0.628 µs** | **0.744 µs** | **70.7 µs** | **49.5 µs** |
+| x86-64 AVX2 (`GCC 13.3`) | 0.698 µs | 0.802 µs | 70.8 µs | **49.5 µs** |
+| x86-64 Scalar (`GCC 13.3`) | 0.818 µs | 0.932 µs | 70.8 µs | 49.8 µs |
+| ARMv8.0-A NEON (`GCC 13.3`) | **0.883 µs** | **0.914 µs** | 90.9 µs | 60.7 µs |
+| ARMv8.0-A Scalar (`GCC 13.3`) | 0.989 µs | 1.019 µs | 91.0 µs | 60.8 µs |
+| V8 WASM SIMD128 (`Node 24`) | **0.880 µs** | **0.797 µs** | **69.4 µs** | **49.1 µs** |
 
 These medians describe fixed inputs. Individual frame times can vary with the mask and the pose prior.
 
 ### Detection records and module sizes
 
-The **five-way SHA-256 comparison** confirms byte-identical results across x86-64 GCC, x86-64 Clang, ARMv8.0-A GCC on `gemini2`, V8 WASM SIMD128 and V8 WASM Scalar. The [parity fixture](../bindings/wasm/test_xr.mjs) checks six 2,616-byte detection records, covering clean, occluded and noisy tilted views, each with and without a pose prior.
+The **five-way SHA-256 comparison** confirms byte-identical results across x86-64 GCC, x86-64 Clang, ARMv8.0-A GCC, V8 WASM SIMD128 and V8 WASM Scalar. The [parity fixture](../bindings/wasm/test_xr.mjs) checks six 2,616-byte detection records, covering clean, occluded and noisy tilted views, each with and without a pose prior.
 
-ASan+UBSan+LSan report **0 leaks**. The allocation hooks count **0** heap allocations during detection. The freestanding WASM modules have **0 host imports** and measure **378.0 KiB** for SIMD128 and **371.2 KiB** for Scalar with Brotli-11.
+ASan+UBSan+LSan report **0 leaks**. The allocation hooks count **0** heap allocations during detection. Across all 43 unified `CARACAL_1.0` exports (`27` fiducial/calibration + `8` monochrome XR + `8` printable data tag), the freestanding WASM modules have **0 host imports** (`0 B` `.bss`, `max_stack = 12,048 B <= 12,288 B`): `caracal_simd128.wasm` measures **`1,420,163 B` (`1,386.9 KiB` raw, `441.3 KiB` Brotli-11, `6,225` SIMD128 instructions, `0` relaxed-SIMD)** and `caracal_scalar.wasm` measures **`1,354,482 B` (`1,322.7 KiB` raw, `426.4 KiB` Brotli-11, `0` SIMD opcodes)**.
 
 <details>
 <summary>Run the XR camera, codec and timing fixtures</summary>
@@ -291,6 +343,7 @@ These tests use particular images. Passing one 77° tilt doesn't guarantee detec
 | [Blurred checkerboards, binary patterns and sinusoidal textures](../tests/motion_blur.cpp) | GRID, ARRAY16 | 0/120 |
 | [Surfaces, spots, checkerboards and randomized dot lattices](../tests/test_caracal_sc2.cpp) | SC2 | 0/650 |
 | [Natural clutter](../tests/test_caracal_xr.cpp) | `CARACAL_XR_ANCHOR` | 0/1,214 |
+| [Random white noise and multi-pitch checkerboards](../tests/test_caracal_data.cpp) | `CARACAL_DATA_16B`, `32B`, `64B` | 0/1,000 |
 
 The 288-image set uses eight families of 32 images plus 32 additional saddle patterns. It enables both mirrored and inverted reads.
 
@@ -303,7 +356,7 @@ Zero detections in a finite set leaves uncertainty about less common backgrounds
 
 The ordinary Linux test build links allocation hooks around selected native calls. [`integration`](../tests/integration.cpp) reported zero calls to the wrapped allocators during its watched rendering and detection sections. Input images and scratch were allocated separately.
 
-The [binary audit](../tests/audit_caracal.py) verifies all 35 exports, including the 27 functions in `CARACAL_1.0` and the eight XR functions in `CARACAL_1.1`. Both x86-64 builds have zero BSS in the core objects. The largest reported stack frame is 8,992 bytes with GCC and 10,344 bytes with Clang. The limit is 12,288 bytes **per function**. See the [SIMD guide](../simd_details.md) for instruction checks and the [usage guide](USAGE.md) for workspace sizing.
+The [binary audit](../tests/audit_caracal.py) verifies all 43 exports under the single `CARACAL_1.0` symbol version (27 fiducial and calibration functions, eight monochrome XR functions and eight printable data-tag functions, with zero leaked internal symbols). Both x86-64 builds have zero BSS in the core objects. The largest reported stack frame is 8,992 bytes with GCC, 10,344 bytes with Clang and 12,048 bytes in freestanding WebAssembly. The limit is 12,288 bytes **per function**. See the [SIMD guide](../simd_details.md) for instruction checks and the [usage guide](USAGE.md) for workspace sizing.
 
 </details>
 

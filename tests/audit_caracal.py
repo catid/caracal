@@ -1,4 +1,4 @@
-"""Audit static (.a), shared (.so), and WebAssembly (.o / .wasm) Caracal 2.0 (CARACAL_1.0 + CARACAL_1.1) artifacts."""
+"""Audit static (.a), shared (.so), and WebAssembly (.o / .wasm) Caracal 1.0 (CARACAL_1.0) artifacts."""
 import argparse
 import os
 import re
@@ -16,15 +16,24 @@ def ensure(cond, msg):
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from verify_perf_gates import (
-    EXPECTED_27_EXPORTS, EXPECTED_XR_EXPORTS, EXPECTED_EXPORTS,
-    parse_exports_list, parse_map_exports,
+    EXPECTED_27_EXPORTS,
+    EXPECTED_XR_EXPORTS,
+    EXPECTED_DATA_EXPORTS,
+    EXPECTED_EXPORTS,
+    parse_exports_list,
+    parse_map_exports,
 )
 
-ensure(len(EXPECTED_27_EXPORTS) == 27 and len(EXPECTED_XR_EXPORTS) == 8, "ABI count mismatch")
 ensure(
-    parse_map_exports((ROOT / "src/caracal.map").read_text())
-    == (EXPECTED_27_EXPORTS, EXPECTED_XR_EXPORTS),
-    "Symbol version nodes do not match the frozen 1.0 and XR 1.1 sets",
+    len(EXPECTED_27_EXPORTS) == 27
+    and len(EXPECTED_XR_EXPORTS) == 8
+    and len(EXPECTED_DATA_EXPORTS) == 8
+    and len(EXPECTED_EXPORTS) == 43,
+    "ABI count mismatch",
+)
+ensure(
+    parse_map_exports((ROOT / "src/caracal.map").read_text()) == EXPECTED_EXPORTS,
+    "src/caracal.map does not match the frozen 43-symbol single CARACAL_1.0 version node",
 )
 ensure(
     parse_exports_list((ROOT / "src/caracal.exports").read_text()) == EXPECTED_EXPORTS,
@@ -99,9 +108,12 @@ def discover_objects(target_path: Path, explicit_objects):
     for _ in range(4):
         cand = cur / "CMakeFiles/caracal_obj.dir"
         if cand.is_dir():
-            objs = sorted(map(str, cand.rglob("*.o")))
+            objs = list(map(str, cand.rglob("*.o")))
+            deps_dir = cur / "_deps/bobcat-build/CMakeFiles"
+            if deps_dir.is_dir():
+                objs.extend(map(str, deps_dir.rglob("*.o")))
             if objs:
-                return objs
+                return sorted(set(objs))
         cur = cur.parent
     return []
 
@@ -186,8 +198,6 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
             ensure(int(cols[2]) == 0, f"Non-zero BSS in {label}: {row}")
     else:
         is_wasm = True
-        # wasm-nm reports both constant data and functions as W. Check
-        # symbol kind and binding together so tables can remain shared.
         readobj, _ = pick_tool(
             ["llvm-readobj-20", "llvm-readobj-19", "llvm-readobj-18"], "llvm-readobj"
         )
@@ -212,6 +222,7 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
         member = os.path.basename(raw_path)
         fmt = parts[i + 1].lower()
         asm = parts[i + 2]
+        is_bobcat_fec = "bobcat_fec_" in member
         for leaf in ("avx2", "avx512", "neon", "wasm_simd128"):
             if f"xr_{leaf}." in member:
                 leaves.add(("xr", leaf))
@@ -223,7 +234,6 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
             for pattern in patterns:
                 ensure(re.search(pattern, asm), f"Missing XR instruction {pattern} in {member}")
 
-
         if "wasm" in fmt:
             _check_no_wasm_relaxed_simd(asm, member)
             simd_hits = WASM_SIMD_MNEMONIC_RE.findall(asm)
@@ -233,10 +243,11 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
                     require_hot([r"i16x8\.add_sat_s", r"i16x8\.min_s", r"i16x8\.sub",
                                  r"i8x16\.shuffle", r"i8x16\.popcnt"])
                 ensure(simd_hits, f"Expected WASM SIMD128 instructions in {member}, found 0")
-                ensure(
-                    any(m.startswith("i16x8.") for m in simd_hits),
-                    f"Missing i16x8.* FWHT butterflies in {member}",
-                )
+                if not is_bobcat_fec:
+                    ensure(
+                        any(m.startswith("i16x8.") for m in simd_hits),
+                        f"Missing i16x8.* FWHT butterflies in {member}",
+                    )
             else:
                 ensure(
                     not simd_hits,
@@ -274,33 +285,57 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
                     f"AVX/VEX leak in baseline {member}",
                 )
             elif "avx512" in member:
-                ensure(
-                    re.search(r"vpaddw[^\n]*%zmm", asm)
-                    and re.search(r"vpsubw[^\n]*%zmm", asm),
-                    f"Missing AVX-512BW vpaddw/vpsubw in {member}",
-                )
-                spills = re.findall(
-                    r"^[^\n]*(?:%[xyz]mm\d+[^\n]*%(?:rsp|rbp)|%(?:rsp|rbp)[^\n]*%[xyz]mm\d+)[^\n]*$",
-                    asm,
-                    re.M,
-                )
-                ensure(not spills, f"ZMM stack spill in {member}:\n" + "\n".join(spills[:5]))
+                if is_bobcat_fec:
+                    ensure(
+                        re.search(r"%zmm|%k[1-7]|^\s*[0-9a-f]+:\s+62\s+[0-9a-f]{2}\s", asm, re.M),
+                        f"Missing AVX-512 EVEX instructions in {member}",
+                    )
+                    raw_zmm_stack = re.findall(
+                        r"^[^\n]*%zmm\d+[^\n]*(?:-?(?:0x[0-9a-fA-F]+|\d+)?\(\s*%rsp\s*\)|-(?:0x[0-9a-fA-F]+|\d+)\(\s*%rbp\s*\))[^\n]*$|"
+                        r"^[^\n]*(?:-?(?:0x[0-9a-fA-F]+|\d+)?\(\s*%rsp\s*\)|-(?:0x[0-9a-fA-F]+|\d+)\(\s*%rbp\s*\))[^\n]*%zmm\d+[^\n]*$",
+                        asm,
+                        re.M,
+                    )
+                    zmm_spills = [
+                        ln
+                        for ln in raw_zmm_stack
+                        if not re.search(
+                            r"\b(?:vpbroadcast[bwdq]|vbroadcast[isf](?:32x[24]|64x2)|vpmov[sz]x|vmovddup|vinsert|vextract)\b|\{1to\d+\}",
+                            ln,
+                        )
+                    ]
+                    ensure(not zmm_spills, f"ZMM stack spill in {member}:\n" + "\n".join(zmm_spills[:5]))
+                else:
+                    ensure(
+                        re.search(r"vpaddw[^\n]*%zmm", asm)
+                        and re.search(r"vpsubw[^\n]*%zmm", asm),
+                        f"Missing AVX-512BW vpaddw/vpsubw in {member}",
+                    )
+                    spills = re.findall(
+                        r"^[^\n]*(?:%[xyz]mm\d+[^\n]*%(?:rsp|rbp)|%(?:rsp|rbp)[^\n]*%[xyz]mm\d+)[^\n]*$",
+                        asm,
+                        re.M,
+                    )
+                    ensure(not spills, f"ZMM stack spill in {member}:\n" + "\n".join(spills[:5]))
             else:
-                ensure(
-                    re.search(r"vpaddw[^\n]*%ymm", asm)
-                    and re.search(r"vpsubw[^\n]*%ymm", asm),
-                    f"Missing AVX2 vpaddw/vpsubw in {member}",
-                )
-                spills = re.findall(
-                    r"^[^\n]*(?:%[xy]mm\d+[^\n]*%(?:rsp|rbp)|%(?:rsp|rbp)[^\n]*%[xy]mm\d+)[^\n]*$",
-                    asm,
-                    re.M,
-                )
-                ensure(not spills, f"YMM stack spill in {member}:\n" + "\n".join(spills[:5]))
+                if is_bobcat_fec:
+                    ensure(re.search(r"%ymm", asm), f"Missing AVX2 YMM instructions in {member}")
+                else:
+                    ensure(
+                        re.search(r"vpaddw[^\n]*%ymm", asm)
+                        and re.search(r"vpsubw[^\n]*%ymm", asm),
+                        f"Missing AVX2 vpaddw/vpsubw in {member}",
+                    )
+                    spills = re.findall(
+                        r"^[^\n]*(?:%[xy]mm\d+[^\n]*%(?:rsp|rbp)|%(?:rsp|rbp)[^\n]*%[xy]mm\d+)[^\n]*$",
+                        asm,
+                        re.M,
+                    )
+                    ensure(not spills, f"YMM stack spill in {member}:\n" + "\n".join(spills[:5]))
 
         elif "aarch64" in fmt or "arm64" in fmt:
             leaks = re.findall(
-                r"^[^\n]*(?:\b(?:crc32c?[bhwx]|ldadd[a-z0-9]*|stadd[a-z0-9]*|swp[a-z0-9]*|cas[abhl]*|[us]dot|usdot|sudot|bfdot|smmla|ummla|fmmla|bfmmla|eor3|rax1|xar|bcax|pmull2?|aese|aesd|sha1[a-z0-9]*|sha256[a-z0-9]*|sha512[a-z0-9]*)\b|\bz(?:[0-9]|[12][0-9]|3[01])\.[bhsdq])[^\n]*$",
+                r"^[^\n]*(?:\b(?:crc32c?[bhwx]|ldadd[a-z0-9]*|stadd[a-z0-9]*|swp[a-z0-9]*|cas[abhl]*|[us]dot|usdot|sudot|bfdot|smmla|ummla|fmmla|bfmmla|eor3|rax1|xar|bcax|aese|aesd|sha1[a-z0-9]*|sha256[a-z0-9]*|sha512[a-z0-9]*)\b|\bpmull2?(?:\.1q\b|\s+v\d+\.1q\b)|\bz(?:[0-9]|[12][0-9]|3[01])\.[bhsdq])[^\n]*$",
                 asm,
                 re.M,
             )
@@ -312,11 +347,14 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
                 if xr:
                     require_hot([r"\bsqadd\s+v\d+\.8h", r"\bsmin\s+v\d+\.8h",
                                  r"\bcnt\s+v\d+\.16b"])
-                ensure(
-                    re.search(r"\badd\s+v\d+\.8h\b", asm)
-                    and re.search(r"\bsub\s+v\d+\.8h\b", asm),
-                    f"Missing NEON v.8h add/sub in {member}",
-                )
+                if not is_bobcat_fec:
+                    ensure(
+                        re.search(r"\badd\s+v\d+\.8h\b", asm)
+                        and re.search(r"\bsub\s+v\d+\.8h\b", asm),
+                        f"Missing NEON v.8h add/sub in {member}",
+                    )
+                else:
+                    ensure(re.search(r"\bv\d+\.(?:16b|8h|4s)\b", asm), f"Missing NEON vector ops in {member}")
                 q_spills = re.findall(
                     r"^[^\n]*(?:\b(?:str|ldr|stp|ldp|stur|ldur|stnp|ldnp)\s+q\d+\b[^\n]*\[(?:sp|x29|fp)\b|\b(?:st|ld)[1-4]\b[^\n]*(?:16b|8h|4s|2d|1q)[^\n]*\[(?:sp|x29|fp)\b)[^\n]*$",
                     asm,
@@ -328,7 +366,7 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
                 )
 
         elif "arm" in fmt:
-            if "neon" in member:
+            if "neon" in member and not is_bobcat_fec:
                 ensure(
                     re.search(r"\bvadd\.i16\s+q\d+", asm)
                     and re.search(r"\bvsub\.i16\s+q\d+", asm),
@@ -390,19 +428,20 @@ def audit_shared_library(so_path: Path, explicit_objects=None):
         if ndx == "UND":
             imported.add(sym)
         elif ndx == "ABS":
+            ensure(not sym.startswith("BOBCAT_"), f"Leaked Bobcat version node {sym} in {so_path}")
             if sym.startswith("CARACAL_"):
-                ensure(sym in {"CARACAL_1.0", "CARACAL_1.1"}, f"Unexpected version {sym}")
+                ensure(sym == "CARACAL_1.0", f"Unexpected version {sym} (only CARACAL_1.0 allowed)")
         elif bind in ("GLOBAL", "WEAK") and sym not in LINKER_MARKER_SYMS:
-            expected_ver = "CARACAL_1.1" if sym in EXPECTED_XR_EXPORTS else "CARACAL_1.0"
+            ensure(not sym.startswith("bobcat_"), f"Leaked private Bobcat symbol {sym} in {so_path}")
             ensure(sym not in exported and bind == "GLOBAL", f"Duplicate or weak export {sym}")
             ensure(
-                raw_name == sym + "@@" + expected_ver,
-                f"Exported symbol missing default version @@{expected_ver}: {raw_name}",
+                raw_name == sym + "@@CARACAL_1.0",
+                f"Exported symbol missing default version @@CARACAL_1.0: {raw_name}",
             )
-            versions.add(expected_ver)
+            versions.add("CARACAL_1.0")
             exported.add(sym)
 
-    ensure(versions == {"CARACAL_1.0", "CARACAL_1.1"}, f"Missing symbol version in {so_path}")
+    ensure(versions == {"CARACAL_1.0"}, f"Missing or extra symbol versions {versions} in {so_path}")
     ensure(
         exported == expected_exports,
         f"Exported dynamic symbols mismatch in {so_path}:\n"
@@ -424,6 +463,7 @@ def audit_shared_library(so_path: Path, explicit_objects=None):
             "_ZdlPv",
             "_ZdaPv",
         }
+        or s.startswith("bobcat_")
         or s.startswith("__cxa_throw")
         or s.startswith("__cxa_allocate_exception")
         or s.startswith(("_Z", "__gxx", "_Unwind"))
@@ -435,7 +475,7 @@ def audit_shared_library(so_path: Path, explicit_objects=None):
     audit_object_units(objs, f"{so_path.name} object TUs")
     print(
         f"Verified shared library {so_path.name}: PT_LOAD={[hex(a) for a in loads]} (>= {hex(min_align)}), "
-        f"exports={len(exported)}/{len(expected_exports)}"
+        f"exports={len(exported)}/{len(expected_exports)} (CARACAL_1.0, 0 leaked bobcat_* symbols)"
     )
 
 
@@ -473,7 +513,7 @@ def _wasm_linking_init_funcs(raw: bytes) -> int:
                     p += 1
                     sub_len, p = _read_uleb128(raw, p)
                     sub_end = p + sub_len
-                    if sub_id == 6:  # WASM_INIT_FUNCS
+                    if sub_id == 6:
                         cnt, _ = _read_uleb128(raw, p)
                         init_cnt += cnt
                     p = sub_end
@@ -493,7 +533,7 @@ def parse_wasm_imports_exports(wasm_path: Path):
         pos += 1
         sec_len, pos = _read_uleb128(raw, pos)
         end = pos + sec_len
-        if sec_id == 2:  # Import section
+        if sec_id == 2:
             cnt, p = _read_uleb128(raw, pos)
             for _ in range(cnt):
                 mlen, p = _read_uleb128(raw, p)
@@ -509,7 +549,7 @@ def parse_wasm_imports_exports(wasm_path: Path):
                 else:
                     raise RuntimeError(f"Unexpected non-func import {mod}.{fld} (kind={kind})")
                 imports.append(f"{mod}.{fld}")
-        elif sec_id == 7:  # Export section
+        elif sec_id == 7:
             cnt, p = _read_uleb128(raw, pos)
             for _ in range(cnt):
                 nlen, p = _read_uleb128(raw, p)

@@ -15,6 +15,7 @@ If a cropped marker returns the right ID but its center seems to jump, there are
 | [3 · Projection and pose](docs/math/03-distortion-pose-and-rig.md) | Which image points support a pose? | Lens maps, subpixel measurements, planar ambiguity, covariance, rigs and rolling shutter |
 | [4 · Calibration](docs/math/04-calibration-handeye-and-lean4.md) | What must several views agree on? | Camera parameters, stereo across disjoint patches, hand-eye transforms and conditioning |
 | [5 · SC2](docs/math/05-scale-continuous-sc2.md) | How can a small patch locate the pad center? | Frame and ring codes, bullseye addresses, print cutoffs and perspective bias |
+| [6 · Toroidal XR and data tags](docs/math/06-printable-data-tags.md) | How do occluded tags recover 15-bit IDs or 16–64 B payloads? | Modular torus walks, inverse-stride composition, 3-side square completion, 5-tap 2D ISI equalization and 40-bit `SipHash-2-4` bounds |
 
 ## Which constants describe the prints?
 
@@ -28,6 +29,15 @@ If a cropped marker returns the right ID but its center seems to jump, there are
 For the first three profiles the width counts cell pitches across the whole print. For SC2 the return value is an API convention.
 
 SC2 has no single cell pitch. Use width 0 in `caracal_ink` to select the standard design.
+
+For monochrome XR and printable optical data tags (`caracal_xr_*` and `caracal_data_*`), `side_m` always measures the active or outer-frame square **excluding** the white quiet zone:
+
+| Family / Size | Payload | Coded `(N, K)` | Active grid | Measured `side_m` span | Padded print (with quiet zone) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `CARACAL_XR_ANCHOR` | 15 bits | `(160, 55)` | 16 × 16 | 16 × 16 borderless square | 18 × 18 (`1`-cell margin) |
+| `CARACAL_DATA_16B` | 16 B | `(336, 168)` | 20 × 20 | 22 × 22 outer dark frame | 26 × 26 (`2`-cell margin) |
+| `CARACAL_DATA_32B` | 32 B | `(592, 296)` | 26 × 26 | 28 × 28 outer dark frame | 32 × 32 (`2`-cell margin) |
+| `CARACAL_DATA_64B` | 64 B | `(1024, 552)` | 34 × 34 | 36 × 36 outer dark frame | 40 × 40 (`2`-cell margin) |
 
 ## Which coordinate system does a formula use?
 
@@ -62,6 +72,7 @@ For the coarse code, bit $`j=x+8y`$ represents a light cell when zero and a dark
 - Kannala and Brandt, *A Generic Camera Model and Calibration Method for Conventional, Wide-Angle, and Fish-Eye Lenses* (2006), for angle-based projection.
 - Collins and Bartoli, *Infinitesimal Plane-Based Pose Estimation* (2014), for two planar pose seeds.
 - Park and Martin's 1994 work on solving $`AX=XB`$ on the Euclidean group, for the rotation-logarithm hand-eye initializer.
+- Lucky, *Automatic Equalization for Digital Communication* (1965), and Korf, *Depth-First Iterative-Deepening: An Optimal Admissible Tree Search* (1985), for the pilot-calibrated 5-tap 2D spatial equalizer and [`Bobcat 1.0`](https://github.com/catid/bobcat)'s projected-syndrome `IDA*` Zero-Tail trellis decoder (`10.5281/zenodo.25764168`).
 
 The chapters describe the particular conventions, approximations and tests in this implementation.
 

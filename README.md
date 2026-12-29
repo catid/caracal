@@ -1,12 +1,10 @@
 # <img src="docs/logo.svg" alt="Caracal logo" width="64" height="64" align="absmiddle">&nbsp; Caracal
 
-Caracal finds printed fiducial markers in grayscale images and returns each marker's ID and four corners. With a calibrated camera and a measured print, it also estimates position in meters and orientation.
+Caracal finds printed fiducial markers and authenticated optical data tags in grayscale images, returning each target's ID or verified payload and four corners. With a calibrated camera and a measured print, it also estimates 3D position in meters, 3D orientation and a 6 × 6 pose covariance.
 
-Move a camera toward a GRID print. First you see a square with a dark frame.
+Move a camera toward a GRID print. First you see a square with a dark frame. Up close, each cell has a tiny contrasting square in its rim that tells Caracal **which part of the print you're looking at**, even when all four corners have left the picture.
 
-Up close, each cell has a tiny contrasting square in its rim. Those squares can tell Caracal **which part of the print you're looking at**, even when all four corners have left the picture.
-
-[Print a marker](docs/printables/README.md) · [Run a C99 example](docs/USAGE.md) · [Track a covered marker](#how-does-monochrome-xr-read-through-an-occlusion) · [How the marker works](codec_details.md) · [How SIMD speeds up decoding](simd_details.md)
+[Print a marker](docs/printables/README.md) · [Run a C99 example](docs/USAGE.md) · [Track a covered marker](#how-does-monochrome-xr-read-through-an-occlusion) · [Printable data tags](#how-do-printable-data-tags-carry-16-to-64-bytes) · [How the marker works](codec_details.md) · [How SIMD speeds up decoding](simd_details.md)
 
 ## How Caracal Compares
 
@@ -46,19 +44,20 @@ GRID and ARRAY16 can locate the print from its interior when corners disappear. 
 
 ### Why aim for a patent-free design?
 
-Specific [multi-scale landing markers](https://patents.google.com/patent/EP4273748B1/en) and [short-block error correction methods](https://patents.google.com/patent/EP3955482B1/en) are patented. Caracal targets state-of-the-art accuracy with classic decoding methods (Walsh–Hadamard transforms, Reed–Solomon and Golay codes) and projective geometry (pole–polar conic debiasing). You can ship it without a proprietary SDK under [BSD-3-Clause](License.md), with a [royalty-free patent pledge](PATENTS.md) covering necessary claims the author controls.
+Specific [multi-scale landing markers](https://patents.google.com/patent/EP4273748B1/en) and [short-block error correction methods](https://patents.google.com/patent/EP3955482B1/en) are patented. Caracal targets state-of-the-art accuracy with classic decoding methods (Walsh–Hadamard transforms, Reed–Solomon, Golay and Reed–Muller codes, and Zero-Tail convolutional trellises via [`Bobcat 1.0`](https://github.com/catid/bobcat) · Zenodo [`10.5281/zenodo.25764168`](https://doi.org/10.5281/zenodo.25764168)) and projective geometry (pole–polar conic debiasing and three-side calibrated square completion). You can ship it without a proprietary SDK under [BSD-3-Clause](License.md), with a [royalty-free patent pledge](PATENTS.md) covering necessary claims the author controls.
 
 ## Which marker should I use?
 
-| Profile | Start here if… | What the camera needs to see | IDs |
+| Profile or family | Start here if… | What the camera needs to see | IDs or payload |
 | --- | --- | --- | --- |
-| **FAR** | The marker will be small in the image | A framed square with 8 × 8 solid cells | 0–3663 |
-| **GRID** | You want a framed marker that also works close up | The frame and body colors, or a resolved patch of patterned cells | 0–3663 |
-| **ARRAY16** | You're measuring a work surface or calibrating a lens | Part of a borderless 16 × 16 array with up to 225 interior crossings | 0–4095 |
-| **SC2** | You're approaching a landing pad | A coded frame, rings of dots or a patch of small bullseyes | 0–4095 |
-| **`CARACAL_XR_ANCHOR`** | A hand may cover much of the marker | Internal checkers and coded cells in a borderless 16 × 16 square | 0–32767 (15 bits) |
+| **FAR** | The marker will be small in the image | A framed square with 8 × 8 solid cells | IDs 0–3663 |
+| **GRID** | You want a framed marker that also works close up | The frame and body colors, or a resolved patch of patterned cells | IDs 0–3663 |
+| **ARRAY16** | You're measuring a work surface or calibrating a lens | Part of a borderless 16 × 16 array with up to 225 interior crossings | IDs 0–4095 |
+| **SC2** | You're approaching a landing pad | A coded frame, rings of dots or a patch of small bullseyes | IDs 0–4095 |
+| **`CARACAL_XR_ANCHOR`** | A hand may cover much of the marker | Internal checkers and coded cells in a borderless 16 × 16 square | IDs 0–32767 (15 bits) |
+| **`CARACAL_DATA_16B` / `32B` / `64B`** | The label itself must carry an authenticated record and 6-DoF pose | At least three sides of the dark outer square (`22×22`, `28×28` or `36×36`) and interior pilots | **16, 32 or 64 bytes** + 40-bit `SipHash-2-4` |
 
-One call searches one profile. `caracal_detect` can return multiple FAR, GRID, ARRAY16 or SC2 markers, including copies of the same ID. [`caracal_xr_detect`](docs/USAGE.md#how-do-i-print-and-track-a-monochrome-xr-marker) returns one verified marker and its pose, or no hit. A crop needs enough visible detail to distinguish the ID and locate the patch.
+One call searches one family. `caracal_detect` can return multiple FAR, GRID, ARRAY16 or SC2 markers, including copies of the same ID. [`caracal_xr_detect`](docs/USAGE.md#how-do-i-print-and-track-a-monochrome-xr-marker) and [`caracal_data_detect`](docs/USAGE.md#how-do-i-print-and-decode-an-optical-data-tag) each return one verified target and its 6-DoF pose, or leave the output untouched on a miss.
 
 ![Examples of Caracal prints and camera views](docs/images/00_caracal_showcase_contact_sheet.png)
 
@@ -76,14 +75,28 @@ The [timing test](docs/BENCHMARKS.md#single-core-latency) compares a clean `CARA
 
 | Backend | Decode, clean | Decode, 56% | Track, clean | Track, 56% |
 | --- | ---: | ---: | ---: | ---: |
-| AVX-512BW | 0.59 µs (Clang 20)<br>0.67 µs (GCC 13) | **0.60 µs** (Clang 20)<br>0.79 µs (GCC 13) | 65.4 µs | **45.8 µs** |
-| AVX2 | 0.68 µs | 0.69 µs | 65.6 µs | **45.8 µs** |
-| ARMv8.0-A NEON (`gemini2`) | 0.88 µs | 0.91 µs | 90.8 µs | 60.7 µs |
-| V8 WASM SIMD128 | 1.02 µs | **0.90 µs** | 77.2 µs | **54.7 µs** |
+| x86-64 AVX-512BW (GCC 13.3) | 0.628 µs | 0.744 µs | 70.7 µs | **49.5 µs** |
+| x86-64 AVX2 (GCC 13.3) | 0.698 µs | 0.802 µs | 70.8 µs | **49.5 µs** |
+| ARMv8.0-A NEON (GCC 13.3) | 0.883 µs | 0.914 µs | 90.9 µs | 60.7 µs |
+| V8 WASM SIMD128 (Node 24) | 0.880 µs | **0.797 µs** | **69.4 µs** | **49.1 µs** |
 
 Anchor records **0 / 1,214** false accepts on natural clutter. ASan+UBSan+LSan report **0 leaks**.
 
-The [five-way SHA-256 comparison](docs/BENCHMARKS.md#detection-records-and-module-sizes) confirms byte-identical detection records across x86-64 GCC and Clang, ARMv8.0-A GCC and both WASM modules. With Brotli-11, SIMD128 measures **378.0 KiB** and Scalar **371.2 KiB**. Both have **0 host imports**.
+The [five-way SHA-256 comparison](docs/BENCHMARKS.md#detection-records-and-module-sizes) confirms byte-identical detection records across x86-64 GCC and Clang, ARMv8.0-A GCC and both WASM modules. Across all 43 unified `CARACAL_1.0` exports, freestanding WASM SIMD128 measures **441.3 KiB** with Brotli-11 (`1,386.9 KiB` raw) and Scalar **426.4 KiB** (`1,322.7 KiB` raw), each with **0 host imports**.
+
+### How do printable data tags carry 16 to 64 bytes?
+
+![Caracal 1.0 printable optical data tags (16 B, 32 B, 64 B), 3D projective stress recovery rates, and 3-ISA single-core latencies](docs/images/09_caracal_data_tags.png)
+
+When a printed label needs to carry a self-contained record—a 16-byte device serial and calibration nonce, a 32-byte cryptographic digest or a 64-byte offline parcel—`CARACAL_DATA_16B`, `CARACAL_DATA_32B` and `CARACAL_DATA_64B` combine a `[16, 5, 8]` Reed–Muller format ring, asymmetric chiral pilots and [three-side calibrated square completion](codec_details.md#8-how-do-printable-optical-data-tags-carry-16-to-64-bytes) with [`Bobcat 1.0`](https://github.com/catid/bobcat) (`10.5281/zenodo.25764168`) spatial 2 × 2 glare conditioning, 32 KiB L1 Zero-Tail trellis list decoding and 40-bit `SipHash-2-4` authentication.
+
+Across **2,400** 3D projective stress frames and **1,000** random-noise and multi-pitch checkerboard decoys, all three tag sizes recorded **0 wrong deliveries**, **0 false accepts** and **0 heap allocations** inside a 1.02 MiB `384×384` caller workspace:
+
+| Size & code `(N, K)` | Padded print | Clean detect + 6-DoF pose `p50` (AVX-512BW / WASM128 / NEON) | Clean, defocus, 40° tilt & 6 dB SNR | 25% occlusion / 10% glare | Combined 25° tilt + 28.6% crop + defocus + glare |
+| --- | :---: | ---: | ---: | ---: | ---: |
+| **`CARACAL_DATA_16B`** `(336, 168)` | `26×26` | **0.495 ms** / 0.886 ms / 1.025 ms | **100%** (400/400) | 98% / 99% | **83%** (0.23 mm, 0.10°) |
+| **`CARACAL_DATA_32B`** `(592, 296)` | `32×32` | **0.663 ms** / 1.342 ms / 1.557 ms | **100%** (400/400) | **100%** / **100%** | **73%** (0.10 mm, 0.07°) |
+| **`CARACAL_DATA_64B`** `(1024, 552)` | `40×40` | **0.976 ms** / 2.296 ms / 2.705 ms | **100%** (400/400) | **100%** / 99% | **62%** (0.14 mm, 0.06°) |
 
 ## How do I try it?
 
@@ -112,9 +125,25 @@ Expect `ID 195 at 0.491 m depth`. The extra light margin leaves 220 pixels for t
 
 Use your own lens parameters on camera images. Include the built-in rim in the measured side and exclude any extra margin. A 5% error in that measurement gives about a 5% error in distance.
 
+To encode and read an authenticated 32-byte printable data tag with the same module, use `DataPrint` and `DataDetector`:
+
+```python
+import caracal
+
+tag = caracal.DataPrint(caracal.DATA_32B, side_m=0.140)
+payload = b"Caracal-1.0-optical-data-tag-32B"
+gray = caracal.data_render(tag, payload, pixels=384)
+
+reader = caracal.DataDetector(384, 384, tag)
+reader.config.camera.fx = reader.config.camera.fy = 1200
+reader.config.camera.cx = reader.config.camera.cy = 191.5
+hit = reader.detect(gray)
+print(hit.payload_data(), f"{hit.pose.pose.translation[2]:.3f} m")
+```
+
 ### How do I build the native library?
 
-Use CMake 3.20 or later and a C++20 compiler. These commands build a shared library, run the tests and create an A4 sheet with a different ID.
+Use CMake 3.22 or later and a C++20 compiler. These commands build a shared library, run the tests and create an A4 sheet with a different ID.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON
@@ -123,7 +152,7 @@ ctest --test-dir build --output-on-failure
 build/caracal_gen --sheet a4 --profile GRID --id 42 --side-mm 180 grid-42.svg
 ```
 
-All five profiles ship in one `libcaracal`. The [C99 header](include/caracal/caracal.h) declares [35 exported functions](src/caracal.map), including eight for monochrome XR.
+All six marker families ship in one `libcaracal` (`1.0.0`). The [C99 header](include/caracal/caracal.h) declares [43 exported functions](src/caracal.map) under the single `CARACAL_1.0` symbol version: 27 for fiducials, geometry and calibration, eight for monochrome XR and eight for printable optical data tags.
 
 Allocate a workspace once per concurrent reader and supply the output storage. The native detector makes no heap allocations during a read.
 
@@ -154,19 +183,21 @@ Fit a pinhole, Brown–Conrady or Kannala–Brandt lens from varied views. For s
 
 ## How fast is a read?
 
-On one AMD Ryzen Threadripper PRO 9985WX logical CPU, the [480 × 480 benchmark](tests/bench.cpp) measured these median times for a centered marker, including pose. The build used GCC 13.3 and automatic AVX-512BW dispatch.
+On one pinned core (`GCC 13.3` Release builds and Node 24 V8), the [480 × 480 benchmark](tests/bench.cpp) measured these median times for a centered marker, including 6-DoF pose and zero heap allocations:
 
-| FAR | GRID | ARRAY16 | SC2 |
-| ---: | ---: | ---: | ---: |
-| 2.983 ms | 4.181 ms | 0.257 ms | 1.571 ms |
+| Backend | FAR | GRID | ARRAY16 | SC2 |
+| --- | ---: | ---: | ---: | ---: |
+| **x86-64 AVX-512BW** | **2.888 ms** | **4.035 ms** | **0.231 ms** | **1.495 ms** |
+| **ARMv8.0-A NEON** | 3.429 ms | 4.786 ms | 0.462 ms | 1.814 ms |
+| **V8 WASM SIMD128** | 3.475 ms | 4.380 ms | 0.543 ms | 2.408 ms |
 
 An aligned print is a favorable case. A miss, multiple markers, lens correction and blur recovery can change the cost substantially. See [how to repeat the timing and read the error tables](docs/BENCHMARKS.md).
 
 ## How does it work?
 
-- [**Marker design and decoding**](codec_details.md) starts with four votes you can add by hand, then follows a crop through decoding, subpixel measurement and pose.
-- [**SIMD and hardware**](simd_details.md) shows which loops use vector instructions, which stay scalar and how Caracal chooses a kernel.
-- [**Math overview**](math.md) connects soft scores to geometry. The [five chapters](math_details.md) derive the bounds, fits and acceptance tests.
-- [**Lean proofs**](proofs/caracal_bounds/README.md) describe 17 checked statements and the assumptions each one needs.
+- [**Marker design and decoding**](codec_details.md) opens with a dense architectural overview across all six marker families, then walks through four votes, interior crops, subpixel measurement, monochrome XR and printable data tags step by step.
+- [**SIMD and hardware**](simd_details.md) details per-TU vector kernels across SSE2, AVX2, AVX-512BW, ARMv8.0-A NEON and freestanding WebAssembly SIMD128, including how `audit_caracal.py` verifies binary isolation and stack bounds.
+- [**Math overview**](math.md) connects soft scores to projective geometry. The [six chapters](math_details.md) derive the codebooks, bounds, three-side square completion, fits and acceptance tests.
+- [**Lean proofs**](proofs/caracal_bounds/README.md) describe 17 checked Zero-Mathlib statements and the assumptions each one needs.
 
 [License](License.md) · [Patent pledge](PATENTS.md)

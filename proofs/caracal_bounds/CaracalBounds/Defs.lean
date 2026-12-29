@@ -453,7 +453,7 @@ def zhangIacBilin (K : PinholeKInt) (h1 h2 : Vec3Int) : Int :=
   vec3Dot (applyKAdjInt K h1) (applyKAdjInt K h2)
 
 
-/-! ### Pillar G (`CARACAL_2.0` / `Caracal-SC2`): Scale-Continuous `50 m -> 3 cm` Fiducial Definitions -/
+/-! ### Pillar G (`CARACAL_1.0` / `Caracal-SC2`): Scale-Continuous `50 m -> 3 cm` Fiducial Definitions -/
 
 /-- Denominator-cleared far-field antipodal macro-cell contrast `2 * num - den` for interior white fill `num / den`. -/
 def scFarContrast (num den : Int) : Int :=

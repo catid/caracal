@@ -4,7 +4,7 @@
 #include <cstring>
 using namespace caracal;
 
-const char *caracal_version_string() { return "2.0.0"; }
+const char *caracal_version_string() { return "1.0.0"; }
 uint32_t caracal_abi_version() { return CARACAL_ABI_VERSION; }
 const char *caracal_status_string(caracal_status_t s) {
   constexpr const char *names[] = {

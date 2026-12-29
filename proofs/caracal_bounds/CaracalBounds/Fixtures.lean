@@ -636,7 +636,7 @@ def kD4SelfFreeLift : Fin 8 → Fin 16 → BitVec 16 := fun g b =>
   | _, _ => 0x8000#16
 
 
-/-! ### `CARACAL_2.0` (`Caracal-SC2`) Pinned `548`-Byte Order-9 De Bruijn & `Z_3 x Z_3` L-Triomino Fixtures -/
+/-! ### `CARACAL_1.0` (`Caracal-SC2`) Pinned `548`-Byte Order-9 De Bruijn & `Z_3 x Z_3` L-Triomino Fixtures -/
 
 /-- Pinned 8 x 64-bit `BitVec 64` chunks of the 512-bit Order-9 binary De Bruijn cycle (`x^9 + x^4 + 1` + `0^9`). -/
 def kSc2Db9ChunkBv : Nat → BitVec 64

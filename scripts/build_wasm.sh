@@ -1,11 +1,34 @@
 #!/usr/bin/env bash
-# Build freestanding 0-import WebAssembly SIMD128 & Scalar modules for the unified C API.
+# Build freestanding 0-import WebAssembly SIMD128 & Scalar modules for the unified CARACAL_1.0 C API.
 # Zero sysroot archives or host imports are linked; cmake/wasm_runtime.c supplies bounded libm/mem primitives.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 out="${1:-build/wasm}"
 mkdir -p "$out/obj_simd128" "$out/obj_scalar"
+
+BOBCAT_DIR="${CARACAL_BOBCAT_DIR:-}"
+if [[ -z "$BOBCAT_DIR" ]]; then
+  for cand in \
+    "bindings/rust/caracal-sys/_csrc/bobcat" \
+    "bindings/python/_csrc/bobcat" \
+    "../bobcat" \
+    "build/_deps/bobcat-src" \
+    "$out/_bobcat_v1"; do
+    if [[ -f "$cand/include/bobcat/bobcat.h" && -f "$cand/src/fec/api.cpp" ]]; then
+      BOBCAT_DIR="$cand"
+      break
+    fi
+  done
+fi
+if [[ -z "$BOBCAT_DIR" ]]; then
+  git clone --depth 1 --branch v1.0.0 https://github.com/catid/bobcat.git "$out/_bobcat_v1"
+  BOBCAT_DIR="$out/_bobcat_v1"
+fi
+if [[ ! -f "$BOBCAT_DIR/include/bobcat/bobcat.h" || ! -f "$BOBCAT_DIR/src/fec/api.cpp" ]]; then
+  echo "ERROR: Bobcat 1.0 source directory invalid: $BOBCAT_DIR" >&2
+  exit 1
+fi
 
 CC_BIN="${CC:-}"
 if [[ -z "$CC_BIN" ]]; then
@@ -64,27 +87,60 @@ compile_variant() {
   local mode="$1" objdir="$2"
   rm -f "$objdir"/*.o "$objdir"/*.su
   local pids=() pid
-  for unit in src/*.cpp src/caracal/*.cpp src/caracal_xr/*.cpp; do
+  local common_cxx=(
+    "$CXX_BIN" --target=wasm32 ${RES_ARGS[@]+"${RES_ARGS[@]}"} -D__wasi__
+    -isystem "$CXX_INC" -isystem "$SYS_INC" -Iinclude -I"$BOBCAT_DIR/include"
+    -std=c++20 -O3 -ffreestanding -fno-exceptions -fno-rtti -fno-lto -fstack-usage -fno-math-errno
+    -fvisibility=hidden -fvisibility-inlines-hidden -ffunction-sections -fdata-sections
+    -DBOBCAT_STATIC -DBOBCAT_SLIM_ZT=1
+  )
+
+  for unit in src/*.cpp src/caracal/*.cpp src/caracal_xr/*.cpp src/caracal_data/*.cpp; do
     [[ "$unit" == *avx* || "$unit" == *neon* ]] && continue
-    local opts="-mno-simd128" defs=()
+    local opts="-mno-simd128" defs=() extra_fp=()
     if [[ "$mode" == "simd128" ]]; then
       defs+=("-DCARACAL_WASM_SIMD128_ENABLED=1")
       [[ "$unit" == *wasm_simd128* ]] && opts="-msimd128"
     else
       [[ "$unit" == *wasm_simd128* ]] && continue
     fi
+    if [[ "$unit" == src/caracal_xr/* || "$unit" == "src/caracal_data/data_api.cpp" || "$unit" == "src/caracal_data/data_vision.cpp" ]]; then
+      extra_fp+=("-ffp-contract=off")
+    fi
     local target="${unit#src/caracal/}"
-    "$CXX_BIN" --target=wasm32 ${RES_ARGS[@]+"${RES_ARGS[@]}"} -D__wasi__ \
-      -isystem "$CXX_INC" -isystem "$SYS_INC" -Iinclude \
-      -std=c++20 -O3 -ffreestanding -fno-exceptions -fno-rtti -fno-lto -fstack-usage -fno-math-errno \
-      -fvisibility=hidden -ffunction-sections -fdata-sections \
-      ${defs[@]+"${defs[@]}"} "$opts" -mno-relaxed-simd -c "$unit" -o "$objdir/${target//\//_}.o" &
+    "${common_cxx[@]}" ${defs[@]+"${defs[@]}"} ${extra_fp[@]+"${extra_fp[@]}"} \
+      "$opts" -mno-relaxed-simd -c "$unit" -o "$objdir/${target//\//_}.o" &
     pids+=("$!")
     if (( ${#pids[@]} == 8 )); then
       wait "${pids[0]}"
       pids=("${pids[@]:1}")
     fi
   done
+
+  local bc_defs=(
+    -I"$BOBCAT_DIR/src/fec"
+    -DBOBCAT_BUILDING -DBOBCAT_HAS_TU_TARGET_FLAGS=1 -DBOBCAT_HAS_WASM32=1
+  )
+  if [[ "$mode" == "simd128" ]]; then
+    "${common_cxx[@]}" "${bc_defs[@]}" -DBOBCAT_HAS_FEC_WASM_SIMD128=1 \
+      -mno-simd128 -mno-relaxed-simd -c "$BOBCAT_DIR/src/fec/api.cpp" \
+      -o "$objdir/bobcat_fec_api.o" &
+    pids+=("$!")
+    "${common_cxx[@]}" "${bc_defs[@]}" -DBOBCAT_HAS_FEC_WASM_SIMD128=1 \
+      -msimd128 -mno-relaxed-simd -x c++ -c "$BOBCAT_DIR/src/fec/bobcat_fec_wasm_simd128.inl" \
+      -o "$objdir/bobcat_fec_wasm_simd128.o" &
+    pids+=("$!")
+  else
+    "${common_cxx[@]}" "${bc_defs[@]}" \
+      -mno-simd128 -mno-relaxed-simd -c "$BOBCAT_DIR/src/fec/api.cpp" \
+      -o "$objdir/bobcat_fec_api.o" &
+    pids+=("$!")
+    "${common_cxx[@]}" "${bc_defs[@]}" \
+      -mno-simd128 -mno-relaxed-simd -c "$BOBCAT_DIR/src/fec/bobcat_fec_scalar.cpp" \
+      -o "$objdir/bobcat_fec_scalar.o" &
+    pids+=("$!")
+  fi
+
   for pid in "${pids[@]}"; do wait "$pid"; done
   "$CC_BIN" --target=wasm32 ${RES_ARGS[@]+"${RES_ARGS[@]}"} -ffreestanding -fno-math-errno -fno-lto -fstack-usage -O3 \
     -mno-simd128 -c cmake/wasm_runtime.c -o "$objdir/runtime.o"

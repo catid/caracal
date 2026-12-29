@@ -1,4 +1,29 @@
-# Where does SIMD help Caracal?
+# Caracal 1.0 · SIMD architecture and kernel design
+
+## SIMD architecture and kernel design
+
+Caracal 1.0 isolates every architecture-specialized vector kernel into dedicated per-ISA translation units (`-fno-exceptions -fno-rtti -fno-lto`, `-ffp-contract=off` on photometry and geometry units, `0 B` `.bss`, `0` baseline ISA leaks, `0` weak text COMDATs, `0` `%zmm` or ARM64 `Q`-register hot-loop spills, per-function stack `≤ 12,288 B`) behind runtime `CPUID` + `XGETBV` and platform capability dispatch ([`caracal_active_backend`](src/caracal/code.cpp#L85-L128)). Across native shared/static builds (`x86-64` SSE2 baseline + `AVX2` + `AVX-512BW`, baseline `ARMv8.0-A` NEON `+simd+nocrypto`) and `0`-import freestanding WebAssembly modules (`caracal_simd128.wasm` and `caracal_scalar.wasm`, each exporting the exact [`43` `CARACAL_1.0` C99 symbols](src/caracal.exports)), every backend executes bit-identical integer scoring and trellis algebra.
+
+### Per-TU vector kernel inventory across all six marker families
+
+| Subsystem & Hot Operation | x86-64 Baseline (`SSE2`) | `AVX2` (`256-bit`) | `AVX-512BW` (`512-bit`, `F+BW+VL`) | `ARMv8.0-A` NEON (`128-bit`) | Freestanding `WASM32 SIMD128` (`128-bit`, `0` relaxed-SIMD) | Primary Translation Units |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **1. Frame & Lattice Image Front-End** (`4×4` tile min/max/clip, scanline run skip, `30`-px flat saddle strip skip, `4×4` gradient tensor, subcell bilinear read) | `16×u8` `_mm_min_epu8` / `_mm_sad_epu8` / `_mm_movemask_epi8` | Inherits SSE2 baseline image loops | Inherits SSE2 baseline image loops | `vminvq_u8`, `vabdq_u8`, widening `vmull_s16` / `vmlal_s16` | `wasm_edges_4x4_mask`, `wasm_skip_{ge,lt}_u8`, `wasm_tile_grad_tensor`, `wasm_fine_saddle_mask8`, `f64x2` `wasm_read_cell_16` | [`detect.cpp`](src/caracal/detect.cpp), [`mesh.cpp`](src/caracal/mesh.cpp), [`fwht_wasm_simd128.cpp#L227-L600`](src/caracal/fwht_wasm_simd128.cpp#L227-L600) |
+| **2. D4 4,096-Point `int16_t` FWHT** (`FAR` / `GRID` 8-coset coarse scorer, `ARRAY16` signed window, `GRID` raw window) | Scalar 6-pass radix-4 reference ([`fwht_scalar.cpp`](src/caracal/fwht_scalar.cpp#L5-L75)) | `16×i16` fused 64-entry block seed + 3 radix-4 passes (`64 / 256 / 1024`) + runner-up mask reduction | `32×i16` (`2` `zmm` per 64-block, `__mmask32` sign blend) + 3 radix-4 passes + `cmax` early coset skip | `8×i16` (`8` `q` rows per 64-block) + 3 radix-4 passes ([`fwht_neon.cpp#L48-L214`](src/caracal/fwht_neon.cpp#L48-L214)) | `8×i16` `v128_t` 64-block seed + 3 radix-4 passes ([`fwht_wasm_simd128.cpp#L58-L225`](src/caracal/fwht_wasm_simd128.cpp#L58-L225)) | [`fwht_simd.hpp`](src/caracal/fwht_simd.hpp), [`fwht_avx2.cpp`](src/caracal/fwht_avx2.cpp), [`fwht_avx512.cpp`](src/caracal/fwht_avx512.cpp), [`fwht_neon.cpp`](src/caracal/fwht_neon.cpp) |
+| **3. Asymmetric-Mask Hi/Lo Byte-Shuffle Correlator** (`3,664` IDs × 16 4-cell nibble LUTs, exact `[-8192, +8192]` `int16_t` sum) | Scalar 16-group `int16_t` table sum | `32` IDs/iter via dual `vpshufb` (`lo` `u8`, `hi` `i8`) + even/odd widening accumulate | `64` IDs/iter via 512-bit `vpshufb` across `3,712`-padded transposed dictionary (`60,032 B` workspace) | `16` IDs/iter via `vqtbl1q_u8` (`lo` / `hi`) + `vaddw_u8` / `vaddw_s8` | `16` IDs/iter via `wasm_i8x16_swizzle` + widening `u16x8` / `i16x8` accumulators | [`code.cpp#L159-L210`](src/caracal/code.cpp#L159-L210), [`fwht_avx2.cpp#L20-L96`](src/caracal/fwht_avx2.cpp#L20-L96), [`fwht_avx512.cpp#L20-L90`](src/caracal/fwht_avx512.cpp#L20-L90), [`fwht_neon.cpp#L216-L318`](src/caracal/fwht_neon.cpp#L216-L318) |
+| **4. `CARACAL_XR_ANCHOR` `ZTCC-32` Trellis & Visible Distance** (`60`-clock 32-state `int16_t` ACS + `160`-bit masked disagreement count/weight) | Scalar 32-state `tick` & bit loop ([`xr_scalar.cpp`](src/caracal_xr/xr_scalar.cpp)) | `2×ymm` (`16×i16` each) shift/pack/permute ACS; `vpshufb` bit-expand + `vpsadbw` distance | Single `zmm` (`32×i16`) `vpermi2w` even/odd ACS; direct `__mmask64` bitmask blend + `vpsadbw` distance | `4×int16x8_t` `vuzp1q_s16` / `vuzp2q_s16` ACS ([`forward128.hpp`](src/caracal_xr/forward128.hpp)); `vcntq_u8` + `vpaddlq_u8` distance | `4×v128_t` `i16x8` shuffle ACS ([`forward128.hpp`](src/caracal_xr/forward128.hpp)); byte popcount + pairwise widening distance | [`xr_avx512.cpp`](src/caracal_xr/xr_avx512.cpp), [`xr_avx2.cpp`](src/caracal_xr/xr_avx2.cpp), [`xr_neon.cpp`](src/caracal_xr/xr_neon.cpp), [`xr_wasm_simd128.cpp`](src/caracal_xr/xr_wasm_simd128.cpp) |
+| **5. `CARACAL_DATA_16B/32B/64B` Glare & `32 KiB` L1 Zero-Tail Trellis + `IDA*`** (privately embedded [`Bobcat 1.0`](https://github.com/catid/bobcat), `-DBOBCAT_SLIM_ZT=ON`, hidden visibility) | Scalar `int8_t` clamp + Batcher `14×8` sort + Griewank L1 `v = 11` trellis | `32×i8` `vpsubsb` `0x80`-biased half-gaps, `64`-bit permute + `vpshufb` syndrome `IDA*`, AVX2 `quads224` conditioner | `64×i8` `vpsubsb` half-gaps (`32` vectors/tick at `v = 11`), `vpermi2q` + `vpshufb` `32/64/128`-syndrome min-plus DP, AVX-512BW `quads224` | `16×i8` `vqsubq_s8` half-gaps + `vqtbl1q_u8` nibble-XOR syndrome DP + NEON `quads224` (`0` Crypto/DotProd/SVE) | `16×i8` `wasm_i8x16_sub_sat` half-gaps + `wasm_i8x16_swizzle` syndrome DP + SIMD128 `quads224` | [`data_api.cpp#L85-L98`](src/caracal_data/data_api.cpp#L85-L98), [`data_vision.cpp#L1127-L1169`](src/caracal_data/data_vision.cpp#L1127-L1169), `bobcat::fec` (`BOBCAT_SLIM_ZT`) |
+
+### Key vectorization invariants and binary audit gates
+
+- **Zero-Spill Narrow-Integer Formulations:** Coarse D4 FWHT stages stay in `int16_t` (`≤ 8,192` magnitude), asymmetric 4-cell dictionary lookups split `[-512, +512]` sums into exact `hi`/`lo` byte tables widened cleanly after `vpshufb` / `vqtbl1q_u8` / `i8x16.swizzle`, `CARACAL_XR_ANCHOR` bounds all 32 trellis state metrics within `160 × 63 = 10,080 < 32,767` (`1` `zmm` register for the entire 32-state column!), and `CARACAL_DATA_*` delegates to `Bobcat 1.0`'s `0x80`-biased `int8_t` half-gap and bit-sliced 64-candidate L1 Griewank replay inside `32,768 B` of `caracal_data_workspace_size`.
+- **Mechanical ELF & WASM Verification ([`tests/audit_caracal.py`](tests/audit_caracal.py)):** Every CI and release build inspects compiled object files and linked shared/static/WASM binaries (`libcaracal.so`, `_libcaracal*.so`, `caracal_simd128.wasm`, `caracal_scalar.wasm`) to enforce: (1) `43/43` `CARACAL_1.0` exports with `local: *;` hiding all internal C++ and embedded `bobcat_*` symbols, (2) `0` AVX/AVX-512/SVE/Crypto/relaxed-SIMD leaks into baseline or scalar units, (3) `0` weak text COMDAT symbols in specialized AVX units, (4) `0` `%zmm` or ARM64 NEON `Q`-register stack spills in hot kernels, (5) `0 B` `.bss` and `0` hot-path heap allocations (`--wrap=malloc/calloc/realloc/aligned_alloc`), (6) `PT_LOAD ≥ 16 KiB` on x86-64 and `64 KiB` on AArch64, and (7) per-function stack usage `≤ 12,288 B`.
+
+The sections below walk through the same mechanics step by step with small numerical examples; skip them if the summary above is already clear.
+
+---
+
+## Walkthrough: where SIMD helps Caracal
 
 A camera row contains 16 consecutive pixels of value 235. The contour search wants the first pixel below 64. Can it skip all 16 in one step?
 
@@ -6,7 +31,7 @@ A camera row contains 16 consecutive pixels of value 235. The contour search wan
 
 This is **single instruction, multiple data** (SIMD). Caracal also uses vectors to score thousands of patterns.
 
-**`cfg.backend` selects the scorer or the [monochrome XR decoder kernels](#how-does-simd-decode-monochrome-xr).** The target and build flags determine which image loops use vectors.
+**`cfg.backend` selects the scorer, the [monochrome XR decoder kernels](#how-does-simd-decode-monochrome-xr) or the [optical data-tag FEC kernels](#how-does-simd-accelerate-printable-data-tags).** The target and build flags determine which image loops use vectors.
 
 [Scalar walkthrough](codec_details.md) · [Math overview](math.md) · [Measurements](docs/BENCHMARKS.md) · [C API](include/caracal/caracal.h)
 
@@ -23,6 +48,7 @@ These are the explicit vector paths in [detect.cpp](src/caracal/detect.cpp), [me
 | Project and interpolate a cell's 16 samples | Common C++ loop | Common C++ loop | Two positions per `f64x2` vector |
 | Walsh transforms and masked codeword scores | Scalar, AVX2 or AVX-512BW | Scalar or NEON | Scalar or SIMD128 |
 | XR Anchor Viterbi states and distance sums | Scalar, AVX2 or AVX-512BW | Scalar or NEON | Scalar or SIMD128 |
+| Data-tag 2 × 2 glare filter and L1 Zero-Tail trellis (`Bobcat 1.0`) | Scalar, AVX2 or AVX-512BW | Scalar or NEON | Scalar or SIMD128 |
 
 The frame and lattice searches use different subsets of this work. FAR and GRID can start from a quadrilateral.
 
@@ -185,8 +211,8 @@ The reader populates the rows when a nonzero mask changes under rotation or refl
 | --- | --- |
 | Can I request `b`? | `caracal_available(b)` accepts AUTO and supported kernels. |
 | Which kernels are present? | `caracal_available_backends()` has bit `1u << b` for each available concrete backend. AUTO has no bit. |
-| What if a named kernel is unavailable? | `caracal_active_backend(b)` returns `CARACAL_AUTO` as a sentinel. An explicit request in `caracal_detect` or `caracal_xr_detect` returns `CARACAL_UNSUPPORTED_BACKEND` and `caracal_score` returns −1. |
-| Will `CARACAL_SCALAR` turn off every vector instruction? | It selects scalar scoring and XR decoding kernels. Baseline image loops and compiler optimizations still apply. |
+| What if a named kernel is unavailable? | `caracal_active_backend(b)` returns `CARACAL_AUTO` as a sentinel. An explicit request in `caracal_detect`, `caracal_xr_detect` or `caracal_data_detect` returns `CARACAL_UNSUPPORTED_BACKEND` and `caracal_score` returns −1. |
+| Will `CARACAL_SCALAR` turn off every vector instruction? | It selects scalar scoring, XR decoding and data-tag FEC kernels. Baseline image loops and compiler optimizations still apply. |
 
 ### How does the binary stay portable?
 
@@ -204,7 +230,7 @@ AArch64 uses ARMv8-A NEON. The common native core disables exceptions, RTTI and 
 
 Use the scalar file on an engine without SIMD128. The [JS loader](bindings/wasm/caracal.mjs) instantiates the file you supply.
 
-The SIMD build enables vector instructions only for [the Walsh scorer](src/caracal/fwht_wasm_simd128.cpp) and [the XR kernels](src/caracal_xr/xr_wasm_simd128.cpp) and disables relaxed SIMD. Both modules export all 35 C functions, memory and `__heap_base` and require zero host imports.
+The SIMD build enables vector instructions only for [the Walsh scorer](src/caracal/fwht_wasm_simd128.cpp), [the XR kernels](src/caracal_xr/xr_wasm_simd128.cpp) and the privately embedded `Bobcat 1.0` data-tag kernels, and disables relaxed SIMD. Both modules export all 43 C functions, memory and `__heap_base` and require zero host imports.
 
 ### How does SIMD decode monochrome XR?
 
@@ -234,6 +260,13 @@ When a candidate passes the [40-bit check](codec_details.md#what-does-the-40-bit
 AVX-512BW uses those bits directly as byte masks. AVX2 expands them with byte shuffles. Both sum selected weights and counts with byte sums of absolute differences against zero. NEON and SIMD128 use byte population counts and widening pairwise sums. The result packs the disagreement count into the high 16 bits and the weighted sum into the low 16 bits.
 
 The [decoder](src/caracal_xr/decode.cpp) reads the high 16 bits to reject candidates with more than four visible disagreements. The [XR benchmark](docs/BENCHMARKS.md#single-core-latency) measures decoding alone and tracking on a full frame.
+
+### How does SIMD accelerate printable data tags?
+
+For `CARACAL_DATA_16B`, `CARACAL_DATA_32B` and `CARACAL_DATA_64B`, [`map_backend_to_bobcat_isa`](src/caracal_data/data_api.cpp#L85-L98) forwards the resolved Caracal backend (`SCALAR`, `AVX2`, `AVX512BW`, `NEON` or `WASM_SIMD128`) directly to the privately embedded [`Bobcat 1.0`](https://github.com/catid/bobcat) kernels (`-DBOBCAT_SLIM_ZT=ON`, linked with hidden symbol visibility so zero `bobcat_*` names enter `libcaracal`'s dynamic symbol table):
+
+1. **Spatial 2 × 2 glare conditioning (`bobcat_glare_filter_quads224_q4`):** Processes up to 56 data quads (224 `Q3` samples) per call using vectorized `14 × 8` Batcher odd-even merge sort networks and integer mixture lookup tables with zero floating-point instructions.
+2. **Biased-byte L1 Griewank trellis & projected-syndrome `IDA*` (`bobcat_decode_soft` with `BOBCAT_FLAG_LOW_RAM_32K`):** XOR-biases unsigned byte prefix metrics by `0x80` so signed saturating byte subtraction (`vpsubsb`, `vqsubq_s8`, `i8x16.sub_sat`) updates 16, 32 or 64 of the 2,048 memory-11 trellis states per vector instruction, and evaluates backward min-plus CRC syndrome lower bounds via 64-bit group permutations paired with in-lane byte XOR shuffles (`vpshufb`, `vqtbl1q_u8`, `i8x16.swizzle`) inside a fixed `32,768 B` L1 slice of `caracal_data_workspace_size`.
 
 ## 5. What speedup can I measure?
 
@@ -308,7 +341,7 @@ taskset -c 16 ./score
 From the repository root with a Linux shared build, run the [scorer comparisons](tests/caracal_tests.cpp) and the binary audit. The [XR codec tests](tests/xr_codec.cpp) compare every stored Viterbi difference against an independent 32-bit implementation and check both halves of the packed distance. The [camera tests](tests/test_caracal_xr.cpp) compare complete detection records across available backends.
 
 ```sh
-ctest --test-dir build -R 'caracal_tests|xr_codec|test_caracal_xr' --output-on-failure
+ctest --test-dir build -R 'caracal_tests|xr_codec|test_caracal_xr|test_caracal_data' --output-on-failure
 python3 -B -O tests/audit_caracal.py build/libcaracal.so
 ```
 

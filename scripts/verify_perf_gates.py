@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Machine-checked Repo Spec Anchor, 27-symbol CARACAL_1.0 ABI sync, and perf floor verifier."""
+"""Machine-checked Repo Spec Anchor, 43-symbol unified CARACAL_1.0 ABI sync, and perf floor verifier."""
 import argparse
 import csv
 import re
@@ -53,40 +53,54 @@ EXPECTED_XR_EXPORTS = {
     "caracal_xr_render_svg",
     "caracal_xr_detect",
 }
-EXPECTED_EXPORTS = EXPECTED_27_EXPORTS | EXPECTED_XR_EXPORTS
+
+EXPECTED_DATA_EXPORTS = {
+    "caracal_data_print_init",
+    "caracal_data_config_init",
+    "caracal_data_detection_init",
+    "caracal_data_workspace_size",
+    "caracal_data_encode_grid",
+    "caracal_data_render_gray",
+    "caracal_data_render_svg",
+    "caracal_data_detect",
+}
+
+EXPECTED_EXPORTS = EXPECTED_27_EXPORTS | EXPECTED_XR_EXPORTS | EXPECTED_DATA_EXPORTS
 
 BANNED_PUBLIC_SPLIT_TOKENS = [
     "libcaracal_ms",
     "CARACAL_MS_0.1",
     "CMS_M2_10",
+    "CARACAL_1.1",
+    "CARACAL_1.2",
 ]
 
 REQUIRED_ANCHOR_PHRASES = [
     "### Repo Spec Anchor",
     "CARACAL_1.0",
     "CARACAL_ABI_VERSION = 1",
+    "43",
     "12,288 B",
     "CARACAL_KANNALA_BRANDT",
     "caracal_calibrate_stereo",
     "caracal_calibrate_hand_eye",
     "caracal_localize_rig",
+    "CARACAL_DATA_16B",
 ]
 
 
-def parse_map_exports(map_text: str) -> tuple[set[str], set[str]]:
+def parse_map_exports(map_text: str) -> set[str]:
     match = re.fullmatch(
         r"\s*CARACAL_1\.0\s*\{\s*global:((?:\s*caracal_\w+\s*;)+)"
-        r"\s*local:\s*\*;\s*\};\s*"
-        r"CARACAL_1\.1\s*\{\s*global:((?:\s*caracal_\w+\s*;)+)"
-        r"\s*\}\s*CARACAL_1\.0;\s*",
+        r"\s*local:\s*\*;\s*\};\s*",
         map_text,
     )
     if not match:
-        return set(), set()
-    old, xr = [re.findall(r"caracal_\w+", group) for group in match.groups()]
-    if len(old + xr) != len(set(old + xr)):
-        return set(), set()
-    return set(old), set(xr)
+        return set()
+    syms = re.findall(r"caracal_\w+", match.group(1))
+    if len(syms) != len(set(syms)):
+        return set()
+    return set(syms)
 
 
 def parse_exports_list(txt: str) -> set[str]:
@@ -118,7 +132,6 @@ def check_source_tree(repo: Path) -> list[str]:
             if phrase not in atxt:
                 errs.append(f"AGENTS.md Spec Anchor missing required phrase: {phrase!r}")
 
-    # Retired split files must stay deleted
     for retired in [
         "include/caracal_ms/caracal_ms.h",
         "include/caracal/caracal_ms.h",
@@ -131,7 +144,6 @@ def check_source_tree(repo: Path) -> list[str]:
         if (repo / retired).exists():
             errs.append(f"Retired legacy split path reintroduced: {retired}")
 
-    # Keep the original 27 and the additive XR node independently frozen.
     hdr_path = repo / "include" / "caracal" / "caracal.h"
     map_path = repo / "src" / "caracal.map"
     exp_path = repo / "src" / "caracal.exports"
@@ -139,13 +151,15 @@ def check_source_tree(repo: Path) -> list[str]:
         if not p.is_file():
             errs.append(f"Missing ABI manifest/header: {p}")
     if not errs:
-        hdr_syms = parse_header_api_exports(hdr_path.read_text(encoding="utf-8"))
-        base, xr = parse_map_exports(map_path.read_text(encoding="utf-8"))
+        hdr_txt = hdr_path.read_text(encoding="utf-8")
+        if "#define CARACAL_VERSION_MAJOR 1" not in hdr_txt:
+            errs.append("CARACAL_VERSION_MAJOR must be 1 in include/caracal/caracal.h")
+        hdr_syms = parse_header_api_exports(hdr_txt)
+        map_syms = parse_map_exports(map_path.read_text(encoding="utf-8"))
         exp_syms = parse_exports_list(exp_path.read_text(encoding="utf-8"))
         for label, syms, expected in [
             ("include/caracal/caracal.h", hdr_syms, EXPECTED_EXPORTS),
-            ("src/caracal.map CARACAL_1.0", base, EXPECTED_27_EXPORTS),
-            ("src/caracal.map CARACAL_1.1", xr, EXPECTED_XR_EXPORTS),
+            ("src/caracal.map CARACAL_1.0", map_syms, EXPECTED_EXPORTS),
             ("src/caracal.exports", exp_syms, EXPECTED_EXPORTS),
         ]:
             if syms != expected:
@@ -153,7 +167,7 @@ def check_source_tree(repo: Path) -> list[str]:
                 extra = sorted(syms - expected)
                 errs.append(f"{label} export mismatch: missing={missing}, extra={extra}")
 
-    # Check every expected symbol has a non-test production definition under src/
+    re_caracal_v2 = re.compile(r"\bCaracal\s+2\.[0-9]\b")
     src_concat = ""
     for sp in sorted((repo / "src").rglob("*.cpp")) + sorted((repo / "include").rglob("*.h*")):
         txt = sp.read_text(encoding="utf-8")
@@ -161,12 +175,13 @@ def check_source_tree(repo: Path) -> list[str]:
             src_concat += "\n" + txt
         for tok in BANNED_PUBLIC_SPLIT_TOKENS:
             if tok in txt:
-                errs.append(f"Banned legacy split symbol {tok!r} found in {sp.relative_to(repo)}")
+                errs.append(f"Banned legacy split/version symbol {tok!r} found in {sp.relative_to(repo)}")
+        if re_caracal_v2.search(txt):
+            errs.append(f"Banned 'Caracal 2.x' version string found in {sp.relative_to(repo)}")
     for sym in sorted(EXPECTED_EXPORTS):
         if sym not in src_concat:
             errs.append(f"Exported symbol {sym} missing production definition under src/")
 
-    # Check all 12 standard printable SVG sheets exist and carry the 100 mm verification ruler
     pdir = repo / "docs" / "printables"
     svgs = sorted(pdir.glob("*.svg")) if pdir.is_dir() else []
     if len(svgs) != 12:
@@ -175,13 +190,16 @@ def check_source_tree(repo: Path) -> list[str]:
         head_tail = svg.read_text(encoding="utf-8")
         if "100 mm" not in head_tail or "Print at 100% Actual Size" not in head_tail:
             errs.append(f"Printable SVG missing 100 mm verification ruler: {svg.name}")
+    tdir = repo / "targets"
+    all_svgs = svgs + (sorted(tdir.glob("*.svg")) if tdir.is_dir() else [])
+    for svg in all_svgs:
+        if re_caracal_v2.search(svg.read_text(encoding="utf-8")):
+            errs.append(f"Banned 'Caracal 2.x' version string found in {svg.relative_to(repo)}")
 
-    # Check 13 Zero-Mathlib Lean 4 proof package exists
     lean_chal = repo / "proofs" / "caracal_bounds" / "Challenge.lean"
     if not lean_chal.is_file():
         errs.append("Missing proofs/caracal_bounds/Challenge.lean")
 
-    # Check zero '$' math tokens in README.md & docs/USAGE.md (Chris's plain-Unicode policy)
     for doc_rel in ["README.md", "docs/USAGE.md"]:
         dp = repo / doc_rel
         if dp.is_file():
@@ -189,7 +207,6 @@ def check_source_tree(repo: Path) -> list[str]:
             if "$" in dtxt:
                 errs.append(f"Forbidden '$' token in {doc_rel} (Chris's plain-Unicode README/USAGE policy)")
 
-    # Check math.md < 18 KiB and docs/math/*.md < 22 KiB
     mp = repo / "math.md"
     if mp.is_file() and mp.stat().st_size >= 18 * 1024:
         errs.append(f"math.md ({mp.stat().st_size} B) exceeds 18 KiB cap")
@@ -220,18 +237,17 @@ def verify_csv_floors(csv_path: Path, max_drop_pct: float = 5.0) -> list[str]:
 
 def run_self_test() -> None:
     ensure(len(EXPECTED_27_EXPORTS) == 27, f"Expected 27 exports, got {len(EXPECTED_27_EXPORTS)}")
-    sample_map = "CARACAL_1.0 { global: " + "; ".join(sorted(EXPECTED_27_EXPORTS)) + "; local: *; };"
-    ensure(len(EXPECTED_XR_EXPORTS) == 8 and len(EXPECTED_EXPORTS) == 35, "XR export count")
-    sample_map += "CARACAL_1.1 { global: " + "; ".join(sorted(EXPECTED_XR_EXPORTS)) + "; } CARACAL_1.0;"
-    expected = EXPECTED_27_EXPORTS, EXPECTED_XR_EXPORTS
-    ensure(parse_map_exports(sample_map) == expected, "parse_map_exports self-test failed")
+    ensure(len(EXPECTED_XR_EXPORTS) == 8, f"Expected 8 XR exports, got {len(EXPECTED_XR_EXPORTS)}")
+    ensure(len(EXPECTED_DATA_EXPORTS) == 8, f"Expected 8 DATA exports, got {len(EXPECTED_DATA_EXPORTS)}")
+    ensure(len(EXPECTED_EXPORTS) == 43, f"Expected 43 unified exports, got {len(EXPECTED_EXPORTS)}")
+    sample_map = "CARACAL_1.0 { global: " + "; ".join(sorted(EXPECTED_EXPORTS)) + "; local: *; };"
+    ensure(parse_map_exports(sample_map) == EXPECTED_EXPORTS, "parse_map_exports self-test failed")
     for bad in (
-        sample_map.replace("} CARACAL_1.0;", "};"),
-        sample_map.replace("caracal_xr_detect;", "caracal_xr_detect; caracal_xr_detect;"),
-        sample_map.replace("caracal_xr_detect;", "caracal_detect;"),
-        sample_map + "EXTRA { global: *; };",
+        sample_map.replace("local: *;", ""),
+        sample_map.replace("caracal_data_detect;", "caracal_data_detect; caracal_data_detect;"),
+        sample_map + "CARACAL_1.1 { global: *; } CARACAL_1.0;",
     ):
-        ensure(parse_map_exports(bad) != expected, "unexpected version map accepted")
+        ensure(parse_map_exports(bad) != EXPECTED_EXPORTS, "unexpected version map accepted")
     with tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False) as tf:
         tf.write("case,throughput,floor\nfar_480p,80.0,100.0\n")
         tmp_csv = Path(tf.name)
@@ -264,7 +280,7 @@ def main() -> int:
         else:
             print(
                 "PASS: verify_perf_gates.py --check-source clean "
-                "(27/27 CARACAL_1.0 and 8/8 CARACAL_1.1 exports, 12/12 printables, 17/17 Lean 4 proofs, 0 legacy leaks)"
+                "(43/43 unified CARACAL_1.0 exports, 12/12 printables, 17/17 Lean 4 proofs, 0 legacy leaks)"
             )
 
     if args.csv:

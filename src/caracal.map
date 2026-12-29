@@ -11,6 +11,14 @@ CARACAL_1.0 {
     caracal_calibration_workspace_size;
     caracal_camera_init;
     caracal_config_init;
+    caracal_data_config_init;
+    caracal_data_detect;
+    caracal_data_detection_init;
+    caracal_data_encode_grid;
+    caracal_data_print_init;
+    caracal_data_render_gray;
+    caracal_data_render_svg;
+    caracal_data_workspace_size;
     caracal_detect;
     caracal_detection_init;
     caracal_estimate_pose;
@@ -27,10 +35,6 @@ CARACAL_1.0 {
     caracal_undistort_point;
     caracal_version_string;
     caracal_workspace_size;
-  local: *;
-};
-CARACAL_1.1 {
-  global:
     caracal_xr_config_init;
     caracal_xr_detect;
     caracal_xr_detection_init;
@@ -39,4 +43,5 @@ CARACAL_1.1 {
     caracal_xr_render_gray;
     caracal_xr_render_svg;
     caracal_xr_workspace_size;
-} CARACAL_1.0;
+  local: *;
+};

@@ -4,7 +4,7 @@ A `Detector` owns the scratch space for one image size. Give it a borrowed grays
 
 It returns the number of detections written. You can reuse both the detector and the slice on the next frame.
 
-For a borderless Anchor, use [`xr::Detector`](#how-do-i-print-and-track-a-monochrome-xr-marker).
+For a borderless Anchor, use [`xr::Detector`](#how-do-i-print-and-track-a-monochrome-xr-marker). For 16, 32 or 64-byte payloads, use [`data::Detector`](#how-do-i-print-and-decode-an-optical-data-tag).
 
 ## How do I read a real marker?
 
@@ -137,6 +137,36 @@ Measure the 16-cell side of the borderless Anchor. The one-cell white margin on 
 `reader.detect(&gray, stride)` reuses scratch and returns `Result<Option<xr::Detection>, Error>`. A miss returns `Ok(None)`. The detector's `xr::Config` holds the camera and pose options. Use calibrated intrinsics on real frames and clear `has_prior_pose` when you lose the association.
 
 Use `&hit.points[..hit.point_count as usize]` for measured points. `hit.extrapolated_mask` flags projected `corners`. Inspect `visible_cells`, `hard_errors` (at most four) and `tests` (at most 64 exact 40-bit checks). See the [XR print and result contract](../../docs/USAGE.md#how-do-i-print-and-track-a-monochrome-xr-marker).
+
+## How do I print and decode an optical data tag?
+
+Pass `data::Size::Data16B`, `Data32B` or `Data64B` and the outer-frame `side_m` (excluding the 2-cell white quiet zone) to `data::marker`. Supply an exact 16, 32 or 64-byte payload slice and at least 8 whole pixels per padded cell (`26`, `32` or `40` cells).
+
+```rust
+use purrfec_caracal::{data, Error};
+
+fn main() -> Result<(), Error> {
+    let marker = data::marker(data::Size::Data32B, 0.140);
+    let payload = b"Caracal-1.0-rust-data-tag-32B!!!";
+    let (cells, _ink) = data::encode_grid(&marker, payload)?;
+    let _svg = data::render_svg(&marker, payload)?;
+    let n = cells as i32 * 12;
+    let gray = data::render(&marker, payload, n)?;
+
+    let mut reader = data::Detector::new(n, n, marker)?;
+    let camera = &mut reader.config.camera;
+    camera.fx = 1200.0;
+    camera.fy = 1200.0;
+    camera.cx = f64::from(n - 1) / 2.0;
+    camera.cy = camera.cx;
+    let hit = reader.detect(&gray, n)?.expect("expected verified 32 B tag");
+    assert_eq!(data::payload_slice(&hit), payload);
+    println!("Depth {:.3} m", hit.pose.pose.translation[2]);
+    Ok(())
+}
+```
+
+For private tenant tags, set `marker.tenant`, `marker.key_mode = data::KeyMode::Secret as u32` and a nonzero 16-byte `marker.key` before encoding and detecting. Adjust `reader.config.effort` (`data::Effort::UltraFast` through `Deep`) to bound list-search effort. See the [data-tag contract](../../docs/USAGE.md#how-do-i-print-and-decode-an-optical-data-tag).
 
 <details>
 <summary>How does Cargo build the native library?</summary>

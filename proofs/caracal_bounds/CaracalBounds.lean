@@ -1,6 +1,6 @@
 /-
   CaracalBounds.lean
-  Top-level Zero-Mathlib (`Init`-only) formal verification library for `CARACAL_1.0` & `CARACAL_2.0`
+  Top-level Zero-Mathlib (`Init`-only) formal verification library for `CARACAL_1.0`
   (`Caracal-SC2`, `16/16` theorems).
 -/
 

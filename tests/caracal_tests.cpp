@@ -1102,7 +1102,7 @@ static void auditClassRegressionChecks() {
 }
 
 static void round2RegressionChecks() {
-  // 1. RC2-1: Single 70-degree perspective-tilted CARACAL_FAR & CARACAL_GRID
+  // 1. Single 70-degree perspective-tilted CARACAL_FAR & CARACAL_GRID
   //    marker with capacity = 4 must emit EXACTLY 1
   //    detection (never duplicating due to projective centroid vs corner-mean shift).
   for (caracal_profile_t prof : {CARACAL_FAR, CARACAL_GRID}) {
@@ -1148,12 +1148,12 @@ static void round2RegressionChecks() {
     int n = 0;
     check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray.data(),
                          W, H, W, dets, 4, &n) == CARACAL_OK,
-          "RC2-1 tilted multitag caracal_detect OK");
+          "tilted multitag caracal_detect OK");
     check(n == 1 && dets[0].id == 195 && dets[0].pose_valid == 1,
-          "RC2-1 70-deg tilted marker with capacity=4 emits exactly 1 deduplicated hit");
+          "70-deg tilted marker with capacity=4 emits exactly 1 deduplicated hit");
   }
 
-  // 2. RC2-7: Border-touching clutter / cropped ARRAY16 frame never fabricates
+  // 2. Border-touching clutter / cropped ARRAY16 frame never fabricates
   //    false border saddles from -1.0 OOB sentinel arithmetic.
   {
     constexpr int W = 96, H = 96;
@@ -1172,7 +1172,7 @@ static void round2RegressionChecks() {
     int n = 0;
     check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray.data(),
                          W, H, W, &det, 1, &n) == CARACAL_OK && n == 0,
-          "RC2-7 border-touching stripes produce 0 false OOB saddle locks");
+          "border-touching stripes produce 0 false OOB saddle locks");
   }
 
   // 3. C2-01 [P0]: Mirrored + inverted multi-tag mesh passes MUST strictly stop

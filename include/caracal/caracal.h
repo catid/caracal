@@ -2,7 +2,7 @@
 #define CARACAL_H
 #include <stddef.h>
 #include <stdint.h>
-#define CARACAL_VERSION_MAJOR 2
+#define CARACAL_VERSION_MAJOR 1
 #define CARACAL_VERSION_MINOR 0
 #define CARACAL_VERSION_PATCH 0
 #define CARACAL_ABI_VERSION 1u
@@ -302,6 +302,68 @@ CARACAL_API caracal_status_t caracal_xr_render_svg(
 CARACAL_API caracal_status_t caracal_xr_detect(
     const caracal_xr_config_t *, caracal_workspace_t, const uint8_t *gray,
     int width, int height, int stride, caracal_xr_detection_t *, int *count);
+
+/* Printable optical data tags (16 / 32 / 64 B) with RM(1,4) format ring,
+   spatial 2x2-quad glare conditioning, 2D toroidal Zero-Tail FEC, and
+   40-bit SipHash-2-4 authentication. */
+typedef enum {
+  CARACAL_DATA_16B = 1, /* 16 B payload, 22x22 outer frame, 26x26 padded print */
+  CARACAL_DATA_32B = 2, /* 32 B payload, 28x28 outer frame, 32x32 padded print */
+  CARACAL_DATA_64B = 3  /* 64 B payload, 36x36 outer frame, 40x40 padded print */
+} caracal_data_size_t;
+typedef enum {
+  CARACAL_DATA_PUBLIC = 1, /* leave key zero for the reproducible check */
+  CARACAL_DATA_SECRET = 2  /* supply a private, nonzero 16-byte tenant key */
+} caracal_data_key_mode_t;
+typedef enum {
+  CARACAL_DATA_ULTRA_FAST = 0,
+  CARACAL_DATA_FAST = 1,
+  CARACAL_DATA_BALANCED = 2,
+  CARACAL_DATA_DEEP = 3
+} caracal_data_effort_t;
+typedef struct {
+  uint32_t abi_version, struct_size, size, tenant, key_mode, reserved;
+  uint8_t key[16];
+  double side_m; /* measured outer-frame side, excludes the 2-cell quiet zone */
+} caracal_data_print_t;
+typedef struct {
+  uint32_t abi_version, struct_size, backend, effort;
+  uint32_t max_verify_calls, reserved;
+  caracal_data_print_t marker;
+  caracal_camera_t camera;
+  caracal_pose_options_t pose_options;
+} caracal_data_config_t;
+typedef struct {
+  uint32_t abi_version, struct_size, size, tenant;
+  uint32_t payload_bytes, verify_calls, mask_id, reserved;
+  uint8_t payload[64];
+  /* Canonical outer-frame corners in sensor pixels, TL TR BR BL. */
+  double corners[8];
+  caracal_pose_t pose;
+} caracal_data_detection_t;
+CARACAL_API void caracal_data_print_init(caracal_data_print_t *);
+CARACAL_API void caracal_data_config_init(caracal_data_config_t *);
+CARACAL_API void caracal_data_detection_init(caracal_data_detection_t *);
+CARACAL_API size_t caracal_data_workspace_size(int width, int height);
+/* payload_bytes must match size (16, 32, or 64). Grid bytes are row-major,
+   1 for ink and 0 for paper, including the 2-cell white quiet zone. Pass
+   NULL ink and zero ink_bytes to query the padded side (26, 32, or 40). */
+CARACAL_API caracal_status_t caracal_data_encode_grid(
+    const caracal_data_print_t *, const uint8_t *payload, size_t payload_bytes,
+    uint8_t *ink, size_t ink_bytes, int *cells);
+/* Use an integral pitch of at least 8 pixels per padded grid cell. */
+CARACAL_API caracal_status_t caracal_data_render_gray(
+    const caracal_data_print_t *, const uint8_t *payload, size_t payload_bytes,
+    int pixels, uint8_t *gray, int stride, size_t gray_bytes);
+/* Pass NULL buf and zero bytes for the required size including trailing NUL. */
+CARACAL_API caracal_status_t caracal_data_render_svg(
+    const caracal_data_print_t *, const uint8_t *payload, size_t payload_bytes,
+    char *buf, size_t bytes, size_t *required);
+/* One initialized output, disjoint buffers, one unaligned workspace per call.
+   Only count=1 writes the output; rejected or unmatched frames leave it untouched. */
+CARACAL_API caracal_status_t caracal_data_detect(
+    const caracal_data_config_t *, caracal_workspace_t, const uint8_t *gray,
+    int width, int height, int stride, caracal_data_detection_t *, int *count);
 #ifdef __cplusplus
 }
 #endif

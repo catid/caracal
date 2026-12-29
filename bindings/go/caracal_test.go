@@ -57,9 +57,21 @@ func parseCEnum(t *testing.T, hdr, typeName string) map[string]int {
 		t.Fatalf("missing enum %s", typeName)
 	}
 	start := strings.LastIndex(hdr[:end], "{")
+	body := hdr[start+1 : end]
+	for {
+		cs := strings.Index(body, "/*")
+		if cs < 0 {
+			break
+		}
+		ce := strings.Index(body[cs+2:], "*/")
+		if ce < 0 {
+			t.Fatal("unclosed comment in caracal.h")
+		}
+		body = body[:cs] + body[cs+2+ce+2:]
+	}
 	out := map[string]int{}
 	next := 0
-	for _, raw := range strings.Split(hdr[start+1:end], ",") {
+	for _, raw := range strings.Split(body, ",") {
 		tok := strings.TrimSpace(raw)
 		if tok == "" {
 			continue
@@ -102,6 +114,27 @@ func TestEnumAndStatusParityWithCHeader(t *testing.T) {
 		fl["CARACAL_FLAG_FAST"] != FlagFast || fl["CARACAL_FLAG_UNDISTORT"] != FlagUndistort ||
 		fl["CARACAL_FLAG_MOTION_BLUR"] != FlagMotionBlur || FlagDefault != (FlagPose|FlagRefine|FlagUndistort) {
 		t.Fatalf("flags mismatch: %v", fl)
+	}
+	xrp := parseCEnum(t, hdr, "caracal_xr_profile_t")
+	if xrp["CARACAL_XR_ANCHOR"] != XRAnchor || len(xrp) != 1 {
+		t.Fatalf("xr profile mismatch: %v", xrp)
+	}
+	xrk := parseCEnum(t, hdr, "caracal_xr_key_mode_t")
+	if xrk["CARACAL_XR_PUBLIC"] != XRPublic || xrk["CARACAL_XR_SECRET"] != XRSecret || len(xrk) != 2 {
+		t.Fatalf("xr key mode mismatch: %v", xrk)
+	}
+	dsz := parseCEnum(t, hdr, "caracal_data_size_t")
+	if dsz["CARACAL_DATA_16B"] != Data16B || dsz["CARACAL_DATA_32B"] != Data32B || dsz["CARACAL_DATA_64B"] != Data64B || len(dsz) != 3 {
+		t.Fatalf("data size mismatch: %v", dsz)
+	}
+	dkm := parseCEnum(t, hdr, "caracal_data_key_mode_t")
+	if dkm["CARACAL_DATA_PUBLIC"] != DataPublic || dkm["CARACAL_DATA_SECRET"] != DataSecret || len(dkm) != 2 {
+		t.Fatalf("data key mode mismatch: %v", dkm)
+	}
+	def := parseCEnum(t, hdr, "caracal_data_effort_t")
+	if def["CARACAL_DATA_ULTRA_FAST"] != DataUltraFast || def["CARACAL_DATA_FAST"] != DataFast ||
+		def["CARACAL_DATA_BALANCED"] != DataBalanced || def["CARACAL_DATA_DEEP"] != DataDeep || len(def) != 4 {
+		t.Fatalf("data effort mismatch: %v", def)
 	}
 	for s := StatusOK; s <= StatusNoConvergence; s++ {
 		if StatusString(s) == "unknown status" {

@@ -1,6 +1,6 @@
 /-
   CaracalBounds/ScaleContinuousSc2.lean
-  Pillar G (`CARACAL_2.0` / `Caracal-SC2`, Theorems `14..16`).
+  Pillar G (`CARACAL_1.0` / `Caracal-SC2`, Theorems `14..17`).
 -/
 
 import CaracalBounds.Defs

@@ -10,6 +10,14 @@ export const Status = Object.freeze({
 export const Profile = Object.freeze({FAR: 0, GRID: 1, ARRAY16: 2, SC2: 3});
 export const XRProfile = Object.freeze({ANCHOR: 1});
 export const XRKeyMode = Object.freeze({PUBLIC: 1, SECRET: 2});
+export const DataSize = Object.freeze({DATA_16B: 1, DATA_32B: 2, DATA_64B: 3});
+export const DataKeyMode = Object.freeze({PUBLIC: 1, SECRET: 2});
+export const DataEffort = Object.freeze({
+  ULTRA_FAST: 0,
+  FAST: 1,
+  BALANCED: 2,
+  DEEP: 3,
+});
 export const Backend = Object.freeze({
   AUTO: 0,
   SCALAR: 1,
@@ -82,7 +90,7 @@ export async function createCaracal(binary) {
   let destroyed = false;
   const heapBase = ((Number(e.__heap_base.value) >>> 0) + 63) & ~63;
   const config = heapBase >>> 0;
-  const ws = (config + 328) >>> 0;
+  const ws = (config + 336) >>> 0;
   const countPtr = (ws + 8) >>> 0;
   const auxPtr = (countPtr + 8) >>> 0;
   const arenaStart = (heapBase + 448) >>> 0;
@@ -206,6 +214,49 @@ export async function createCaracal(binary) {
 
   function xrBytes(end) {
     if (end > MAX_WASM_ALLOC) throw new RangeError('XR arena overflow');
+    return ensureBytes(end);
+  }
+
+  function dataPayloadLength(size) {
+    return size === 1 ? 16 : size === 2 ? 32 : 64;
+  }
+
+  function withData(marker, payload, call) {
+    ensureAlive();
+    if (!marker || typeof marker !== 'object') {
+      throw new TypeError('marker object required');
+    }
+    const v = ensureBytes(userBump);
+    e.caracal_data_config_init(config);
+    const m = config + 24;
+    const size = integer(marker.size, 1, 3, 'marker.size');
+    const needLen = dataPayloadLength(size);
+    if (payload !== null) {
+      if (!(payload instanceof Uint8Array) || payload.length !== needLen) {
+        throw new TypeError(`payload must be a ${needLen}-byte Uint8Array`);
+      }
+    }
+    v.setUint32(m + 8, size, true);
+    v.setUint32(m + 12, integer(marker.tenant ?? 0, 0, 0xffffffff, 'tenant'), true);
+    const mode = integer(marker.keyMode ?? DataKeyMode.PUBLIC, 1, 2, 'keyMode');
+    v.setUint32(m + 16, mode, true);
+    v.setFloat64(m + 40, finite(marker.side_m ?? 0.1, 'side_m'), true);
+    try {
+      if (payload !== null) {
+        new Uint8Array(v.buffer, auxPtr, needLen).set(payload);
+      }
+      if (marker.key !== undefined) {
+        new Uint8Array(v.buffer, m + 24, 16).set(bytes16(marker.key, 'key'));
+      }
+      return call(m, needLen, userBump);
+    } finally {
+      new Uint8Array(e.memory.buffer, m + 24, 16).fill(0);
+      new Uint8Array(e.memory.buffer, auxPtr, 64).fill(0);
+    }
+  }
+
+  function dataBytes(end) {
+    if (end > MAX_WASM_ALLOC) throw new RangeError('Data tag arena overflow');
     return ensureBytes(end);
   }
 
@@ -438,6 +489,93 @@ export async function createCaracal(binary) {
             return {obj_x, obj_y, img_x, img_y};
           }),
           visible_cells: field(2608), hard_errors: field(2612),
+        };
+      });
+    },
+    dataEncodeGrid(marker, payload) {
+      return withData(marker, payload, (m, payLen, dst) => {
+        const v = dataBytes(dst + 1600);
+        check(e.caracal_data_encode_grid(m, auxPtr, payLen, dst, 1600, countPtr));
+        const cells = v.getInt32(countPtr, true);
+        return {cells, ink: new Uint8Array(v.buffer, dst, cells * cells).slice()};
+      });
+    },
+    dataRender(marker, payload, pixels) {
+      integer(pixels, 1, 16384, 'pixels');
+      return withData(marker, payload, (m, payLen, dst) => {
+        const n = pixels * pixels;
+        const v = dataBytes(dst + n);
+        check(e.caracal_data_render_gray(m, auxPtr, payLen, pixels, dst, pixels, n));
+        return new Uint8Array(v.buffer, dst, n).slice();
+      });
+    },
+    dataRenderSvg(marker, payload) {
+      return withData(marker, payload, (m, payLen, dst) => {
+        check(e.caracal_data_render_svg(m, auxPtr, payLen, 0, 0, countPtr));
+        const n = new DataView(e.memory.buffer).getUint32(countPtr, true);
+        const v = dataBytes(dst + n);
+        check(e.caracal_data_render_svg(m, auxPtr, payLen, dst, n, countPtr));
+        return new TextDecoder().decode(new Uint8Array(v.buffer, dst, n - 1));
+      });
+    },
+    dataDetect(gray, width, height, options) {
+      if (!options || typeof options !== 'object') {
+        throw new TypeError('options object required');
+      }
+      return withData(options.marker, null, (_, __, out) => {
+        integer(width, 32, 16384, 'width');
+        integer(height, 32, 16384, 'height');
+        const stride = integer(options.stride ?? width, width, MAX_WASM_ALLOC, 'stride');
+        const length = (height - 1) * stride + width;
+        if (
+          !(gray instanceof Uint8Array) ||
+          gray.length < length ||
+          gray.length > height * stride ||
+          height * stride > MAX_WASM_ALLOC
+        ) {
+          throw new RangeError('invalid Data tag grayscale frame or stride');
+        }
+        const src = out + 576;
+        const scratch = Math.ceil((src + length) / 64) * 64;
+        const size = e.caracal_data_workspace_size(width, height) >>> 0;
+        const inWasm = gray.buffer === e.memory.buffer;
+        const offset = gray.byteOffset;
+        const v = dataBytes(scratch + size);
+        const input = inWasm ? new Uint8Array(v.buffer, offset, length) : gray.subarray(0, length);
+        new Uint8Array(v.buffer, src, length).set(input);
+        v.setUint32(config + 8, integer(options.backend ?? 0, 0, 5, 'backend'), true);
+        v.setUint32(config + 12, integer(options.effort ?? DataEffort.DEEP, 0, 3, 'effort'), true);
+        const maxVerify = options.maxVerifyCalls ?? options.max_verify_calls ?? 64;
+        v.setUint32(config + 16, integer(maxVerify, 1, 64, 'maxVerifyCalls'), true);
+        writeCamera(v, config + 72, options.camera);
+        writePoseOptions(v, config + 168, options);
+        v.setUint32(ws, scratch, true);
+        v.setUint32(ws + 4, size, true);
+        e.caracal_data_detection_init(out);
+        check(e.caracal_data_detect(config, ws, src, width, height, stride, out, countPtr));
+        if (v.getInt32(countPtr, true) === 0) return null;
+        const field = i => v.getUint32(out + i, true);
+        const sfield = i => v.getInt32(out + i, true);
+        const number = i => v.getFloat64(out + i, true);
+        const values = (pos, n) => Array.from({length: n}, (___, j) => number(pos + 8 * j));
+        const payBytes = field(16);
+        return {
+          size: field(8),
+          tenant: field(12),
+          payload_bytes: payBytes,
+          verify_calls: field(20),
+          mask_id: field(24),
+          payload: new Uint8Array(v.buffer, out + 32, payBytes).slice(),
+          corners: values(96, 8),
+          rotation: values(160, 9),
+          translation: values(232, 3),
+          reproj_err_px: number(256),
+          pose_ambiguity: number(264),
+          pose_cov: values(272, 36),
+          covariance_valid: sfield(560) !== 0,
+          matched_markers: sfield(564),
+          inliers: sfield(568),
+          iterations: sfield(572),
         };
       });
     },

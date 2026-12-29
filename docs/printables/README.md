@@ -2,7 +2,7 @@
 
 For a first camera test, print **[GRID on A4](caracal_grid_a4.svg)** or **[GRID on US Letter](caracal_grid_us_letter.svg)**. Both encode ID 195 on a 180 mm square. Set `profile = CARACAL_GRID` and `side_m = 0.180`.
 
-Use FAR for a simple framed target, ARRAY16 for more calibration points, or SC2 for a camera that approaches the target until the frame disappears from view.
+Use FAR for a simple framed target, ARRAY16 for more calibration points, or SC2 for a camera that approaches the target until the frame disappears from view. To generate a borderless monochrome XR print or a 16, 32 or 64-byte printable optical data tag as SVG, use [`caracal_xr_render_svg`](../USAGE.md#how-do-i-print-and-track-a-monochrome-xr-marker) or [`caracal_data_render_svg`](../USAGE.md#how-do-i-print-and-decode-an-optical-data-tag).
 
 ## What size goes into the detector?
 

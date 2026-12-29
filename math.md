@@ -15,7 +15,7 @@ Pair its 60 pixels with the full 120 mm and the same calculation gives **1.2 m**
 
 We need to know what was printed, which part we can see and how the camera projects it. Here's the short route through those three problems.
 
-[Worked example without algebra](codec_details.md) · [Five detailed chapters](math_details.md) · [Implementation and SIMD](simd_details.md) · [Using the API](docs/USAGE.md)
+[Worked example without algebra](codec_details.md) · [Six detailed chapters](math_details.md) · [Implementation and SIMD](simd_details.md) · [Using the API](docs/USAGE.md)
 
 ## 1. What does a gray cell tell us?
 
@@ -217,3 +217,22 @@ The physical SVG omits dot fields that would be too small to print under its siz
 A 4 m marker has both. A successful read still requires enough visible features.
 
 [Chapter 5 works through the nine symbols, addresses and perspective correction.](docs/math/05-scale-continuous-sc2.md) · [Synthetic descent results](docs/DRONE_LANDING_SHOOTOUT.md)
+
+## 6. How do toroidal codes and three-side geometry carry authenticated payloads?
+
+`CARACAL_XR_ANCHOR` (`15`-bit ID on `16 × 16`) and `CARACAL_DATA_16B / 32B / 64B` (`16, 32, 64 B` payloads on `20 × 20`, `26 × 26`, `34 × 34` active grids) interleave coded cells across the square via an invertible modular affine map
+
+```math
+\begin{pmatrix}x\\y\end{pmatrix}
+\equiv
+\begin{pmatrix}a & b\\c & d\end{pmatrix}
+\begin{pmatrix}u\\v\end{pmatrix}
+\pmod{S},
+\qquad \gcd(ad-bc, S)=1,
+```
+
+pre-composed in `CARACAL_DATA_*` with the modular inverse $`s^{-1}\bmod N`$ of [`Bobcat 1.0`](https://github.com/catid/bobcat)'s wire stride so sequential Zero-Tail trellis steps jump across both axes of the print.
+
+When one side of a data tag's dark outer frame is hidden, three calibrated boundary planes $`N_{\mathrm{prev}}, N_{\mathrm{mid}}, N_{\mathrm{next}}`$ determine the parallel 3D edge direction $`d_{\parallel} = \mathrm{unit}(N_{\mathrm{prev}}\times N_{\mathrm{next}})`$, the perpendicular edge $`d_{\mathrm{mid}} = \mathrm{unit}(d_{\parallel}\times N_{\mathrm{mid}})`$, and the exact relative corner depth $`z_2`$ and side length $`L`$, reconstructing the missing fourth side before subpixel homography polish, Lucky 5-tap 2D ISI equalization, `2 × 2`-quad glare conditioning, and `40`-bit `SipHash-2-4`-gated list decoding ($`B \le 64 \implies B\cdot 2^{-40} = 2^{-34}`$).
+
+[Chapter 6 derives the toroidal bijections, three-side square reconstruction, 5-tap ISI equalizer and 40-bit check bounds.](docs/math/06-printable-data-tags.md)
