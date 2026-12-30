@@ -1,3 +1,7 @@
 @PACKAGE_INIT@
+if(@CARACAL_NEEDS_BOBCAT@ AND NOT TARGET bobcat::bobcat)
+    include(CMakeFindDependencyMacro)
+    find_dependency(Bobcat CONFIG)
+endif()
 include("${CMAKE_CURRENT_LIST_DIR}/caracalTargets.cmake")
 check_required_components(caracal)

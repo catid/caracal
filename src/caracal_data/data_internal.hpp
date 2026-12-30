@@ -535,6 +535,7 @@ bool detect_rectify_and_condition(
     double fy,
     double cx,
     double cy,
+    uint32_t expected_size,
     DataFixedWorkspace &fws,
     float *sm_buf,
     float *lo_buf,

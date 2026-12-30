@@ -6,6 +6,7 @@
 
 #include "data_internal.hpp"
 #include <string.h>
+#include <new>
 
 namespace caracal::data {
 namespace {
@@ -340,7 +341,10 @@ __attribute__((noinline)) void polish_homography_subpixel(
       const double nx = vx / vlen, ny = vy / vlen;
 
       const double local_mid = 0.5 * (dark + light);
-      const double disp_px = clampd(((local_mid - mid) / contrast) * (0.85 * vlen), -0.45 * vlen, 0.45 * vlen);
+      // Sharp, high-pitch edges saturate the contrast estimate. Bound the
+      // update so the fit cannot oscillate across a narrow pixel transition.
+      const double scale = clampd(0.85 * vlen, 0.0, 3.0);
+      const double disp_px = clampd(((local_mid - mid) / contrast) * scale, -0.45 * vlen, 0.45 * vlen);
       const double wt = clampd((contrast - 24.0) / 60.0, 0.05, 1.0) / (1.0 + disp_px * disp_px);
 
       const double J[8] = {
@@ -752,6 +756,7 @@ __attribute__((noinline)) bool sample_and_equalize_grid(
     const DataSizeSpec &sp,
     const double H[9],
     uint8_t &io_mask_id,
+    int &blanked,
     DataFixedWorkspace &ws) noexcept {
   const int S = sp.active_side;
   const int E = S + 2;
@@ -1112,6 +1117,7 @@ __attribute__((noinline)) bool sample_and_equalize_grid(
           }
         }
         if (same_nb >= min_same_nb) {
+          blanked += 4;
           for (int dy = 0; dy < 2; ++dy) {
             for (int dx = 0; dx < 2; ++dx) {
               ws.active_raw_q3[(2 * qy + dy) * S + (2 * qx + dx)] = 0;
@@ -1124,7 +1130,65 @@ __attribute__((noinline)) bool sample_and_equalize_grid(
   return true;
 }
 
-__attribute__((noinline)) void condition_active_grid_bobcat(
+// A flat opaque patch can erase hundreds of symbols at once. For the 64-byte
+// tag, try to extend the reliable signs to a unique codeword before decoding.
+// Use the public linear encoder so that placement and coding stay independent.
+// The smoothed image is dead here. Reuse its storage only when it fits.
+__attribute__((noinline)) void complete_occlusion(
+    int8_t *llr, void *storage, size_t bytes) noexcept {
+  constexpr int n = 1024, k = 552, words = n / 64;
+  struct Row { uint64_t bits[words]; };
+  struct Basis { Row rows[k]; };
+  if (bytes < sizeof(Basis)) return;
+
+  Row strong{}, residual{};
+  int count = 0;
+  for (int i = 0; i < n; ++i) {
+    if (llr[i] > -6 && llr[i] < 6) continue;
+    const uint64_t bit = uint64_t(1) << (i % 64);
+    strong.bits[i / 64] |= bit;
+    if (llr[i] < 0) residual.bits[i / 64] |= bit;
+    ++count;
+  }
+  if (count < k + 32) return;
+
+  auto &basis = *new (storage) Basis;
+  uint8_t unit[k / 8] = {};
+  for (int j = 0; j < k; ++j) {
+    unit[j / 8] = uint8_t(1u << (j % 8));
+    if (bobcat_encode(n, k, unit, reinterpret_cast<uint8_t *>(&basis.rows[j])) != BOBCAT_OK) return;
+    unit[j / 8] = 0;
+  }
+
+  // Eliminate each reliable pivot in all subsequent rows and in the received
+  // signs. The erased part of the residual accumulates the missing symbols.
+  for (int j = 0; j < k; ++j) {
+    const Row &pivot = basis.rows[j];
+    int w = 0;
+    while (w < words && !(pivot.bits[w] & strong.bits[w])) ++w;
+    if (w == words) return;  // Insufficient independent observations.
+    const uint64_t mask = pivot.bits[w] & strong.bits[w];
+    const uint64_t bit = mask & (0ULL - mask);
+    auto eliminate = [&](Row &row) {
+      if (row.bits[w] & bit) {
+        for (int a = 0; a < words; ++a) row.bits[a] ^= pivot.bits[a];
+      }
+    };
+    eliminate(residual);
+    for (int r = j + 1; r < k; ++r) eliminate(basis.rows[r]);
+  }
+  for (int w = 0; w < words; ++w) {
+    if (residual.bits[w] & strong.bits[w]) return;  // Inconsistent signs.
+  }
+  for (int i = 0; i < n; ++i) {
+    const uint64_t bit = uint64_t(1) << (i % 64);
+    if (!(strong.bits[i / 64] & bit)) {
+      llr[i] = (residual.bits[i / 64] & bit) ? -1 : 1;
+    }
+  }
+}
+
+__attribute__((noinline)) bool condition_active_grid_bobcat(
     const DataSizeSpec &sp,
     uint8_t mask_id,
     DataFixedWorkspace &ws) noexcept {
@@ -1145,11 +1209,11 @@ __attribute__((noinline)) void condition_active_grid_bobcat(
 
   for (int base = 0; base < total_data; base += 224) {
     const int rem = (total_data - base < 224) ? (total_data - base) : 224;
-    (void)bobcat_glare_filter_quads224_q4(
+    if (bobcat_glare_filter_quads224_q4(
         ws.spatial_q3 + base,
         ws.spatial_sat_lsb + (base >> 3),
         static_cast<uint32_t>(rem),
-        ws.spatial_q4 + base);
+        ws.spatial_q4 + base) != BOBCAT_OK) return false;
   }
 
   memset(ws.grid_llr_q4, 0, static_cast<size_t>(S * S));
@@ -1166,6 +1230,7 @@ __attribute__((noinline)) void condition_active_grid_bobcat(
   for (int j = 0; j < sp.n_bits; ++j) {
     ws.codeword_llr_q4[j] = ws.grid_llr_q4[sp.place_torus[j]];
   }
+  return true;
 }
 
 } // namespace
@@ -1179,6 +1244,7 @@ __attribute__((noinline)) bool detect_rectify_and_condition(
     double fy,
     double cx,
     double cy,
+    uint32_t expected_size,
     DataFixedWorkspace &fws,
     float *sm_buf,
     float *lo_buf,
@@ -1213,6 +1279,7 @@ __attribute__((noinline)) bool detect_rectify_and_condition(
     return false;
   }
 
+  if (best_lock.size_id != expected_size) return false;
   const DataSizeSpec &sp = get_data_spec(best_lock.size_id);
   double H[9];
   for (int i = 0; i < 9; ++i) H[i] = best_lock.H_frame[i];
@@ -1227,12 +1294,16 @@ __attribute__((noinline)) bool detect_rectify_and_condition(
     rep_out.corners[i][1] = (H[3] * u_c[i] + H[4] * v_c[i] + H[5]) / den;
   }
 
+  int blanked = 0;
   uint8_t polished_mask = best_lock.mask_id;
-  if (!sample_and_equalize_grid(gray_img, width, height, stride, sp, H, polished_mask, fws)) {
+  if (!sample_and_equalize_grid(gray_img, width, height, stride, sp, H, polished_mask, blanked, fws)) {
     return false;
   }
 
-  condition_active_grid_bobcat(sp, polished_mask, fws);
+  if (!condition_active_grid_bobcat(sp, polished_mask, fws)) return false;
+  if (sp.n_bits == 1024 && sp.k_bits == 552 && blanked >= 128) {
+    complete_occlusion(fws.codeword_llr_q4, sm_buf, size_t(width) * height * sizeof(float));
+  }
 
   rep_out.detected = true;
   rep_out.size_id  = best_lock.size_id;

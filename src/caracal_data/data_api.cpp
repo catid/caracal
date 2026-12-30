@@ -40,6 +40,12 @@ constexpr uint64_t align_up64(uint64_t x, uint64_t a) noexcept {
   return (x + (a - 1ULL)) & ~(a - 1ULL);
 }
 
+static_assert(BOBCAT_WORKSPACE_ALIGN == 64);
+static_assert(int(CARACAL_DATA_ULTRA_FAST) == int(BOBCAT_EFFORT_ULTRA_FAST) &&
+              int(CARACAL_DATA_FAST) == int(BOBCAT_EFFORT_FAST) &&
+              int(CARACAL_DATA_BALANCED) == int(BOBCAT_EFFORT_BALANCED) &&
+              int(CARACAL_DATA_DEEP) == int(BOBCAT_EFFORT_DEEP));
+
 struct WorkspaceLayout {
   uint64_t total_bytes;
   size_t   off_fixed;
@@ -86,10 +92,6 @@ bool compute_layout(int w, int h, WorkspaceLayout &out) noexcept {
 }
 
 bobcat_isa_t map_backend_to_bobcat_isa(caracal_backend_t active) noexcept {
-#if defined(__wasm__) && defined(BOBCAT_SLIM_ZT) && defined(CARACAL_WASM_SIMD128_ENABLED)
-  (void)active;
-  return BOBCAT_ISA_AUTO;
-#else
   switch (active) {
     case CARACAL_SCALAR:       return BOBCAT_ISA_SCALAR;
     case CARACAL_AVX2:         return BOBCAT_ISA_AVX2;
@@ -98,7 +100,6 @@ bobcat_isa_t map_backend_to_bobcat_isa(caracal_backend_t active) noexcept {
     case CARACAL_WASM_SIMD128: return BOBCAT_ISA_WASM_SIMD128;
     default:                   return BOBCAT_ISA_AUTO;
   }
-#endif
 }
 
 struct Sip40VerifyCtx {
@@ -244,14 +245,16 @@ caracal_status_t caracal_data_detect(
   if (!detect_rectify_and_condition(
           pin_gray, w, h, pin_stride,
           cfg->camera.fx, cfg->camera.fy, cfg->camera.cx, cfg->camera.cy,
-          fws, sm_buf, lo_buf, vrep)) {
-    return CARACAL_OK;
-  }
-  if (vrep.size_id != cfg->marker.size) {
+          cfg->marker.size, fws, sm_buf, lo_buf, vrep)) {
     return CARACAL_OK;
   }
 
   const DataSizeSpec &sp = get_data_spec(vrep.size_id);
+  const auto effort = static_cast<bobcat_effort_t>(cfg->effort);
+  constexpr uint32_t flags = BOBCAT_FLAG_LOW_RAM_32K;
+  const size_t need = bobcat_scratch_bytes(sp.n_bits, sp.k_bits, effort, flags);
+  if (!need || need > kBobcat32KScratch) return CARACAL_ABI_MISMATCH;
+
   uint8_t mac_key[16];
   uint8_t wht_key[16];
   uint32_t frame_id = 0u;
@@ -266,9 +269,9 @@ caracal_status_t caracal_data_detect(
       fws.hit.payload};
 
   bobcat_decode_opts_t bopts = bobcat_decode_opts_default();
-  bopts.effort = static_cast<bobcat_effort_t>(cfg->effort);
-  bopts.flags = BOBCAT_FLAG_LOW_RAM_32K;
-  bopts.isa = map_backend_to_bobcat_isa(active_be);
+  bopts.effort = effort;
+  bopts.flags = flags;
+  bopts.isa = cfg->backend == CARACAL_AUTO ? BOBCAT_ISA_AUTO : map_backend_to_bobcat_isa(active_be);
   bopts.max_verify_calls = cfg->max_verify_calls;
   bopts.verify_cb = &sip40_verify_cb;
   bopts.verify_ctx = &vctx;
@@ -281,14 +284,23 @@ caracal_status_t caracal_data_detect(
       fws.codeword_llr_q4,
       &bopts,
       scratch_buf,
-      kBobcat32KScratch,
+      need,
       framed_tmp,
       &bdiag);
   secure_clear(mac_key, sizeof(mac_key));
   secure_clear(wht_key, sizeof(wht_key));
   secure_clear(framed_tmp, sizeof(framed_tmp));
-  if (dst != BOBCAT_OK) {
-    return CARACAL_OK;
+  switch (dst) {
+    case BOBCAT_OK:
+      break;
+    case BOBCAT_ERR_REJECTED_UNVERIFIED:
+    case BOBCAT_ERR_UNCORRECTABLE:
+    case BOBCAT_ERR_BUDGET_EXHAUSTED:
+      return CARACAL_OK;
+    case BOBCAT_ERR_UNSUPPORTED_ISA:
+      return CARACAL_UNSUPPORTED_BACKEND;
+    default:
+      return CARACAL_ABI_MISMATCH;
   }
 
   // Map polished outer-frame homography back to sensor pixels (if distorted) and estimate 6-DoF pose.
