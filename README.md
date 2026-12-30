@@ -46,7 +46,7 @@ GRID and ARRAY16 can locate the print from its interior when corners disappear. 
 
 ### Why aim for a patent-free design?
 
-Specific [multi-scale landing markers](https://patents.google.com/patent/EP4273748B1/en) and [short-block error correction methods](https://patents.google.com/patent/EP3955482B1/en) are patented. Caracal targets state-of-the-art accuracy with classic decoding methods (Walsh–Hadamard transforms, Reed–Solomon, Golay and Reed–Muller codes, and Zero-Tail convolutional trellises via [`Bobcat 1.0`](https://github.com/catid/bobcat) · Zenodo [`10.5281/zenodo.25764168`](https://doi.org/10.5281/zenodo.25764168)) and projective geometry (pole–polar conic debiasing and three-side calibrated square completion). You can ship it without a proprietary SDK under [BSD-3-Clause](License.md), with a [royalty-free patent pledge](PATENTS.md) covering necessary claims the author controls.
+Specific [multi-scale landing markers](https://patents.google.com/patent/EP4273748B1/en) and [short-block error correction methods](https://patents.google.com/patent/EP3955482B1/en) are patented. Caracal targets state-of-the-art accuracy with classic decoding methods (Walsh–Hadamard transforms, Reed–Solomon, Golay and Reed–Muller codes, and tail-biting convolutional and Plotkin codes via [`Bobcat 1.0`](https://github.com/catid/bobcat) · Zenodo [`10.5281/zenodo.25764168`](https://doi.org/10.5281/zenodo.25764168)) and projective geometry (pole–polar conic debiasing and three-side calibrated square completion). You can ship it without a proprietary SDK under [BSD-3-Clause](License.md), with a [royalty-free patent pledge](PATENTS.md) covering necessary claims the author controls.
 
 ## Which marker should I use?
 
@@ -90,9 +90,11 @@ The [five-way SHA-256 comparison](docs/BENCHMARKS.md#detection-records-and-modul
 
 ![Caracal 1.0 printable optical data tags (16 B, 32 B, 64 B), 3D projective stress recovery rates, and 3-ISA single-core latencies](docs/images/09_caracal_data_tags.png)
 
-When a printed label needs to carry a self-contained record—a 16-byte device serial and calibration nonce, a 32-byte cryptographic digest or a 64-byte offline parcel—`CARACAL_DATA_16B`, `CARACAL_DATA_32B` and `CARACAL_DATA_64B` combine a `[16, 5, 8]` Reed–Muller format ring, asymmetric chiral pilots and [three-side calibrated square completion](codec_details.md#8-how-do-printable-optical-data-tags-carry-16-to-64-bytes) with [`Bobcat 1.0`](https://github.com/catid/bobcat) (`10.5281/zenodo.25764168`) spatial 2 × 2 glare conditioning, 32 KiB L1 Zero-Tail trellis list decoding and 40-bit `SipHash-2-4` authentication.
+When a printed label needs to carry a self-contained record—a 16-byte device serial and calibration nonce, a 32-byte cryptographic digest or a 64-byte offline parcel—`CARACAL_DATA_16B`, `CARACAL_DATA_32B` and `CARACAL_DATA_64B` combine a `[16, 5, 8]` Reed–Muller format ring, asymmetric chiral pilots and [three-side calibrated square completion](codec_details.md#8-how-do-printable-optical-data-tags-carry-16-to-64-bytes) with [`Bobcat 1.0`](https://github.com/catid/bobcat) (`10.5281/zenodo.25764168`) spatial 2 × 2 glare conditioning, soft decoding with 32 KiB of scratch and 40-bit `SipHash-2-4` authentication.
 
-Across **2,400** 3D projective stress frames and **1,000** random-noise and multi-pitch checkerboard decoys, all three tag sizes recorded **0 wrong deliveries**, **0 false accepts** and **0 heap allocations** inside a 1.02 MiB `384×384` caller workspace:
+The printer and reader must agree on the DATA wire. Use [the matching Bobcat source](docs/USAGE.md#how-do-i-print-and-decode-an-optical-data-tag) for both. The 16 and 32-byte tags use tail-biting convolutional coding. The 64-byte tag uses a Plotkin code.
+
+The figure above and table below summarize a historical camera study. For the current decoder, run the [DATA tests](docs/BENCHMARKS.md#printable-optical-data-tag-benchmarks-16--32--64-b) on the target hardware.
 
 | Size & code `(N, K)` | Padded print | Clean detect + 6-DoF pose `p50` (AVX-512BW / WASM128 / NEON) | Clean, defocus, 40° tilt & 6 dB SNR | 25% occlusion / 10% glare | Combined 25° tilt + 28.6% crop + defocus + glare |
 | --- | :---: | ---: | ---: | ---: | ---: |

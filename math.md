@@ -231,7 +231,7 @@ A 4 m marker has both. A successful read still requires enough visible features.
 \qquad \gcd(ad-bc, S)=1,
 ```
 
-pre-composed in `CARACAL_DATA_*` with the modular inverse $`s^{-1}\bmod N`$ of [`Bobcat 1.0`](https://github.com/catid/bobcat)'s wire stride so sequential Zero-Tail trellis steps jump across both axes of the print.
+pre-composed in `CARACAL_DATA_*` with the modular inverse $`s^{-1}\bmod N`$ of the Caracal placement stride. This permutation maps Bobcat wire coordinates to printable cells.
 
 When one side of a data tag's dark outer frame is hidden, three calibrated boundary planes $`N_{\mathrm{prev}}, N_{\mathrm{mid}}, N_{\mathrm{next}}`$ determine the parallel 3D edge direction $`d_{\parallel} = \mathrm{unit}(N_{\mathrm{prev}}\times N_{\mathrm{next}})`$, the perpendicular edge $`d_{\mathrm{mid}} = \mathrm{unit}(d_{\parallel}\times N_{\mathrm{mid}})`$, and the exact relative corner depth $`z_2`$ and side length $`L`$, reconstructing the missing fourth side before subpixel homography polish, Lucky 5-tap 2D ISI equalization, `2 × 2`-quad glare conditioning, and `40`-bit `SipHash-2-4`-gated list decoding ($`B \le 64 \implies B\cdot 2^{-40} = 2^{-34}`$).
 

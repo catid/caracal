@@ -58,11 +58,11 @@ For just the codebook search, see the [separate scorer timing](../simd_details.m
 
 ![Caracal 1.0 printable optical data tags, 3D projective stress recovery, and 3-ISA single-core latencies](images/09_caracal_data_tags.png)
 
-`CARACAL_DATA_16B`, `CARACAL_DATA_32B` and `CARACAL_DATA_64B` pair 144-ray outer-frame acquisition, calibrated three-side projective square completion, subpixel step-edge homography polish and Lucky 5-tap 2D spatial ISI equalization with privately embedded [`Bobcat 1.0`](https://github.com/catid/bobcat) (`10.5281/zenodo.25764168`, `-DBOBCAT_SLIM_ZT=ON`) `bobcat_glare_filter_quads224_q4` spatial glare conditioning, `BOBCAT_FLAG_LOW_RAM_32K` (`32,768 B` L1) Zero-Tail `v = 11` trellis + projected-syndrome `IDA*` list search, `Sip40` 40-bit `SipHash-2-4` authentication, and 9-point `caracal_estimate_pose` (`6×6` pose covariance).
+Caracal 1.0 embeds Bobcat 1.0 for glare conditioning, low-memory soft decoding and candidate verification. In the current native test with `CARACAL_DATA_FULL_BENCH=1`, the combined crop, blur, glare and tilt fixture recovered **82, 70 and 57 of 100** frames for 16, 32 and 64-byte tags respectively on both x86-64 and ARM. The image above and the timing, SVG and camera tables below record a historical study. Reproduce results with the same printer and reader sources.
 
 ### Geometry, code parameters and caller-owned workspace footprint
 
-| Size | Payload | Zero-Tail Code `(N, K)` | Active Grid | Outer Frame | Padded Print | Format Ring | `D4` Pilots | `2×2` Data Quads | SVG Bytes | Workspace (`384²` / `640×480` / `1280×720`) |
+| Size | Payload | Bobcat Code `(N, K)` | Active Grid | Outer Frame | Padded Print | Format Ring | `D4` Pilots | `2×2` Data Quads | SVG Bytes | Workspace (`384²` / `640×480` / `1280×720`) |
 | --- | ---: | --- | :---: | :---: | :---: | :---: | ---: | ---: | ---: | ---: |
 | `CARACAL_DATA_16B` | **16 B** (128 b) | **(336, 168)** (`+40b` Sip40) | `20×20` | `22×22` | `26×26` (676) | 16 `RM(1,4)` | 48 | 84 | 1,987 B | `1,068,799 B` (`1.02 MiB`) / `1.82 MiB` / `4.90 MiB` |
 | `CARACAL_DATA_32B` | **32 B** (256 b) | **(592, 296)** (`+40b` Sip40) | `26×26` | `28×28` | `32×32` (1,024) | 16 `RM(1,4)` | 68 | 148 | 3,230 B | `1,068,799 B` (`1.02 MiB`) / `1.82 MiB` / `4.90 MiB` |
@@ -105,7 +105,7 @@ On `1,000` marker-free `384 × 384` decoy frames (`500` random white-noise frame
 
 ```sh
 CARACAL_DATA_FULL_BENCH=1 build/test_caracal_data
-node bindings/wasm/test_data.mjs
+node bindings/wasm/test_node.mjs
 ```
 
 ## Monochrome XR & 2D Toroidal ZTCC-32 Benchmarks

@@ -442,7 +442,9 @@ Use one `caracal_xr_detection_t` initialized by `caracal_xr_detection_init` and 
 
 ### How do I print and decode an optical data tag?
 
-Use `CARACAL_DATA_16B`, `CARACAL_DATA_32B` or `CARACAL_DATA_64B` with the `caracal_data_*` functions to embed an authenticated 16, 32 or 64-byte payload directly on paper while recovering a 6-DoF pose. Error correction, spatial 2 × 2 glare conditioning and 40-bit `SipHash-2-4` authentication are powered privately by [`Bobcat 1.0`](https://github.com/catid/bobcat) (Zenodo [`10.5281/zenodo.25764168`](https://doi.org/10.5281/zenodo.25764168)) with zero leaked symbols or extra build steps.
+Use `CARACAL_DATA_16B`, `CARACAL_DATA_32B` or `CARACAL_DATA_64B` with the `caracal_data_*` functions to embed an authenticated 16, 32 or 64-byte payload directly on paper while recovering a 6-DoF pose. Error correction, spatial 2 × 2 glare conditioning and 40-bit `SipHash-2-4` authentication are powered privately by [`Bobcat 1.0`](https://github.com/catid/bobcat).
+
+Use the same unified Bobcat 1.0 source (commit `a7cca25`) on the printing and reading sides. Set `CARACAL_BOBCAT_DIR` to its absolute path, or pass `-DCARACAL_BOBCAT_DIR=/path/to/bobcat` to CMake. This also supports offline builds while that revision is unavailable from the remote. For SwiftPM, set the environment variable when resolving the package. If a parent supplies `bobcat::bobcat`, verify its wire with the Linux `data_bobcat` test. A matching ABI alone cannot establish print compatibility.
 
 Try the same workflow in [Python](../bindings/python/README.md#how-do-i-print-and-decode-an-optical-data-tag), [Rust](../bindings/rust/README.md#how-do-i-print-and-decode-an-optical-data-tag), [Go](../bindings/go/README.md#how-do-i-print-and-decode-an-optical-data-tag) or [JavaScript](../bindings/wasm/README.md#how-do-i-print-and-decode-an-optical-data-tag).
 
@@ -460,7 +462,7 @@ Initialize `caracal_data_print_t` with `caracal_data_print_init(&marker)` (defau
 
 - **`CARACAL_DATA_PUBLIC`** uses a deterministic public check key (`key` must be all zeros).
 - **`CARACAL_DATA_SECRET`** binds the tag to a private, nonzero 16-byte `key` and 32-bit `tenant`. The library rejects an all-zero key or the public key constant in secret mode.
-- **`cfg.effort`** selects the decoder search ceiling (`CARACAL_DATA_ULTRA_FAST`, `CARACAL_DATA_FAST`, `CARACAL_DATA_BALANCED` or `CARACAL_DATA_DEEP`) inside a fixed 32 KiB L1 slice of the caller workspace. Clean views clear on the fast greedy pass regardless of the ceiling.
+- **`cfg.effort`** accepts `CARACAL_DATA_ULTRA_FAST`, `CARACAL_DATA_FAST`, `CARACAL_DATA_BALANCED` and `CARACAL_DATA_DEEP`. Bobcat 1.0 currently uses a single low-memory search profile for all four requests at these dimensions. Set `max_verify_calls` from 1 through 64 to bound the number of candidate checks. The bound does not limit image processing or erasure completion time.
 
 #### Render and decode a 32-byte payload in C
 

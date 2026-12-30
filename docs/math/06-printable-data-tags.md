@@ -32,13 +32,13 @@ Skipping the fixed pilot and format cells during that walk produces a sequence $
 
 ### Why compose the torus walk with an inverse stride?
 
-For `CARACAL_DATA_*`, the underlying Zero-Tail convolutional encoder in [`Bobcat 1.0`](https://github.com/catid/bobcat) (`10.5281/zenodo.25764168`) already applies a 1D coprime golden-ratio stride $`s`$ ($`\gcd(s,N)=1`$, with $`s \in \{209, 365, 633\}`$), writing chronological trellis emission $`j \in \{0,\dots,N-1\}`$ to wire coordinate
+Caracal assigns a coprime placement stride $`s`$ ($`\gcd(s,N)=1`$, with $`s \in \{209,365,633\}`$). For the ordered data cells $`T[j]`$, the corresponding Bobcat wire coordinate is
 
 ```math
 w \equiv s\cdot j \pmod{N}.
 ```
 
-If wire coordinate $`w`$ were placed directly at $`T[w]`$, consecutive trellis emissions $`j`$ and $`j+1`$ would land at $`T[(sj)\bmod N]`$ and $`T[(s(j+1))\bmod N]`$, scrambling the designed 2D step vector $`(a,c)\bmod S`$. Instead, [`make_spec`](../../src/caracal_data/data_internal.hpp#L397-L413) pre-composes $`T`$ with the modular inverse $`s^{-1}\bmod N`$ ($`209, 133, 969`$):
+[The layout builder](../../src/caracal_data/data_internal.hpp) computes the inverse stride ($`209,133,969`$ respectively) so both printer and reader can index the same table in wire order.
 
 ```math
 \mathrm{place\_torus}[w] = T\bigl((w\cdot s^{-1})\bmod N\bigr)
@@ -46,7 +46,7 @@ If wire coordinate $`w`$ were placed directly at $`T[w]`$, consecutive trellis e
 \mathrm{place\_torus}\bigl[(s\cdot j)\bmod N\bigr] = T[j].
 ```
 
-Every chronological trellis step $`j`$ therefore lands directly at its unscrambled 2D toroidal slot $`T[j]`$.
+This bijection holds independently of the code family selected by Bobcat 1.0.
 
 ## 2. How do chiral pilots, format words and coset masks lock the grid?
 
@@ -143,7 +143,7 @@ and applies the zero-forcing inverse filter across every active cell whose four 
 
 ## 5. Why do bounded check budgets prevent false deliveries?
 
-Both occluded families pair soft trellis list decoding with a 40-bit `SipHash-2-4` verification tag, but enforce non-ambiguity in complementary ways:
+Both occluded families pair soft decoding with a 40-bit `SipHash-2-4` verification tag, but enforce non-ambiguity in complementary ways:
 
 - **Adaptive `B`-call verification bound (`CARACAL_DATA_*` and `CARACAL_XR_ANCHOR`):** Model any deterministic or adaptive list decoder (`IDA*` or differential `SLVA`) making at most $`B \le 64`$ calls to the 40-bit `SipHash-2-4` verifier on wrong candidate messages $`\hat m_1, \dots, \hat m_\tau`$ ($`\tau \le B`$). Under a keyed PRF (or over random 40-bit tag assignments where each distinct wrong candidate has acceptance mass at most $`2^{-40}`$ conditioned on its query point), summing the probability of a first false accept at step $`r \in \{1,\dots,B\}`$ yields
 
