@@ -1,4 +1,4 @@
-//! Printable optical data tags (16 / 32 / 64 B) with Zero-Tail FEC and 40-bit SipHash-2-4.
+//! Printable optical data tags (16 / 32 / 64 B) with Bobcat 1.0 FEC and 40-bit SipHash-2-4.
 use super::{ffi, Error, Status};
 pub use ffi::{DataConfig as Config, DataDetection as Detection, DataPrint as Print};
 

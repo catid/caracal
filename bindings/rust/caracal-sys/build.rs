@@ -106,6 +106,7 @@ fn resolve_source_root(manifest_dir: &Path) -> PathBuf {
 
 fn is_bobcat_root(p: &Path) -> bool {
     p.join("include/bobcat/bobcat.h").is_file() && p.join("src/fec/api.cpp").is_file()
+        && p.join("src/fec/detail/fec_unified.inl").is_file()
 }
 
 fn resolve_bobcat_root(manifest_dir: &Path, repo_root: &Path, out_dir: &Path) -> PathBuf {
@@ -115,7 +116,7 @@ fn resolve_bobcat_root(manifest_dir: &Path, repo_root: &Path, out_dir: &Path) ->
             if is_bobcat_root(&p) {
                 return p.canonicalize().unwrap_or(p);
             }
-            panic!("CARACAL_BOBCAT_DIR={} is missing include/bobcat/bobcat.h or src/fec/api.cpp", p.display());
+            panic!("CARACAL_BOBCAT_DIR={} must point to the unified Bobcat 1.0 source tree", p.display());
         }
     }
     let mut cands = vec![
@@ -131,22 +132,19 @@ fn resolve_bobcat_root(manifest_dir: &Path, repo_root: &Path, out_dir: &Path) ->
             return cand.canonicalize().unwrap_or(cand);
         }
     }
-    let cloned = out_dir.join("bobcat_v1");
+    let revision = "a7cca251253096edcd5a01fcd73ab2c1b47e7538";
+    let cloned = out_dir.join(format!("bobcat_{revision}"));
     if !is_bobcat_root(&cloned) {
-        let _ = fs::remove_dir_all(&cloned);
-        let st = Command::new("git")
-            .args([
-                "clone",
-                "--depth",
-                "1",
-                "--branch",
-                "v1.0.0",
-                "https://github.com/catid/bobcat.git",
-            ])
-            .arg(&cloned)
-            .status()
-            .expect("spawn git clone for Bobcat v1.0.0 (or set CARACAL_BOBCAT_DIR)");
-        assert!(st.success(), "git clone Bobcat v1.0.0 failed (set CARACAL_BOBCAT_DIR for offline builds)");
+        fs::create_dir_all(&cloned).expect("create Bobcat source directory");
+        for args in [
+            &["init", "-q"][..],
+            &["fetch", "--depth", "1", "https://github.com/catid/bobcat.git", revision],
+            &["checkout", "--detach", "FETCH_HEAD"],
+        ] {
+            let st = Command::new("git").current_dir(&cloned).args(args).status()
+                .expect("run Git for Bobcat 1.0");
+            assert!(st.success(), "Bobcat 1.0 checkout failed (set CARACAL_BOBCAT_DIR for offline builds)");
+        }
     }
     cloned.canonicalize().unwrap_or(cloned)
 }
@@ -263,7 +261,6 @@ fn compile_job(
             "/Zc:__cplusplus",
             "/constexpr:steps10000000",
             "/DBOBCAT_STATIC",
-            "/DBOBCAT_SLIM_ZT=1",
         ]);
         for f in &job.flags {
             cmd.arg(f);
@@ -288,7 +285,6 @@ fn compile_job(
             "-fno-lto",
             "-fno-math-errno",
             "-DBOBCAT_STATIC",
-            "-DBOBCAT_SLIM_ZT=1",
         ]);
         for f in &job.flags {
             cmd.arg(f);
@@ -439,7 +435,7 @@ fn main() {
         }
     }
 
-    // Privately embedded Bobcat 1.0 slim Zero-Tail FEC object TUs
+    // Privately embedded Bobcat 1.0 FEC object TUs
     let bc_inc_flag = if is_msvc {
         format!("/I{}", bobcat_root.join("src/fec").display())
     } else {
@@ -450,8 +446,11 @@ fn main() {
         bc_common.push("-fPIC".to_string());
     }
     if is_msvc {
+        bc_common.push("/UNDEBUG".to_string());
         bc_common.push("/DBOBCAT_BUILDING".to_string());
     } else {
+        bc_common.extend(["-UNDEBUG", "-fno-strict-aliasing", "-fno-tree-vectorize",
+                          "-fno-tree-slp-vectorize"].into_iter().map(str::to_string));
         bc_common.push("-DBOBCAT_BUILDING".to_string());
         bc_common.push("-DBOBCAT_HAS_TU_TARGET_FLAGS=1".to_string());
         if is_wasm {
@@ -497,11 +496,21 @@ fn main() {
             "-march=x86-64", "-mavx512f", "-mavx512bw", "-mavx512vl",
             "-mprefer-vector-width=256", "-mno-avx512dq", "-mno-gfni",
         ];
+        if is_gcc && Command::new(&cxx).arg("-dumpversion").output().ok()
+            .and_then(|out| String::from_utf8(out.stdout).ok())
+            .and_then(|s| s.trim().split('.').next()?.parse::<u32>().ok())
+            .is_some_and(|major| major >= 12)
+        {
+            f_avx512.extend(["-mmove-max=256", "-mstore-max=256"]);
+        }
         f_avx512.extend(tail);
         bc_simd_tus.push(("src/fec/bobcat_fec_avx512.cpp", f_avx512, false));
     } else if !is_msvc && target_arch == "aarch64" {
         let arm_prefix = if is_apple { "-mcpu=generic" } else { "-mno-outline-atomics" };
         bc_base_isa.extend([arm_prefix, "-march=armv8-a+nosimd+nocrypto", "-mgeneral-regs-only"]);
+        if is_gcc {
+            bc_base_isa.push("-fno-inline-functions-called-once");
+        }
         bc_dispatch_defs.push("-DBOBCAT_HAS_FEC_NEON_V80=1");
         bc_simd_tus.push((
             "src/fec/bobcat_fec_neon_v80.cpp",
@@ -520,11 +529,7 @@ fn main() {
         }
     }
 
-    let mut bc_core_list = vec!["src/fec/api.cpp"];
-    if !has_wasm_simd128 {
-        bc_core_list.push("src/fec/bobcat_fec_scalar.cpp");
-    }
-    for rel in bc_core_list {
+    for rel in ["src/fec/api.cpp", "src/fec/bobcat_fec_scalar.cpp"] {
         let src = bobcat_root.join(rel);
         assert!(src.is_file(), "missing Bobcat source file {}", src.display());
         let obj_name = format!("bobcat_{}.{}", rel.replace('/', "_").trim_end_matches(".cpp"), ext);
@@ -554,6 +559,11 @@ fn main() {
         let mut flags = bc_common.clone();
         for &d in &bc_dispatch_defs {
             flags.push(d.to_string());
+        }
+        if is_gcc && target_arch == "x86_64" {
+            flags.push("-DBOBCAT_FEC_GCC_X86_RELEASE=1".to_string());
+        } else if is_gcc && target_arch == "aarch64" {
+            flags.extend((8..=15).map(|i| format!("-ffixed-v{i}")));
         }
         for f in leaf_flags {
             flags.push(f.to_string());

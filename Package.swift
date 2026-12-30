@@ -4,6 +4,15 @@
 
 import PackageDescription
 
+// A local source checkout lets the printer and reader share a wire format.
+let bobcat: Package.Dependency
+if let path = Context.environment["CARACAL_BOBCAT_DIR"], !path.isEmpty {
+    bobcat = .package(name: "bobcat", path: path)
+} else {
+    bobcat = .package(url: "https://github.com/catid/bobcat.git",
+                      revision: "a7cca251253096edcd5a01fcd73ab2c1b47e7538")
+}
+
 let package = Package(
     name: "Caracal",
     platforms: [
@@ -20,7 +29,7 @@ let package = Package(
         ),
     ],
     dependencies: [
-        .package(url: "https://github.com/catid/bobcat.git", exact: "1.0.0"),
+        bobcat,
     ],
     targets: [
         .target(

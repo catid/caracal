@@ -10,22 +10,24 @@ mkdir -p "$out/obj_simd128" "$out/obj_scalar"
 BOBCAT_DIR="${CARACAL_BOBCAT_DIR:-}"
 if [[ -z "$BOBCAT_DIR" ]]; then
   for cand in \
-    "bindings/rust/caracal-sys/_csrc/bobcat" \
-    "bindings/python/_csrc/bobcat" \
+    "bindings/rust/caracal-sys/_csrc/_bobcat" \
+    "bindings/python/_csrc/_bobcat" \
     "../bobcat" \
     "build/_deps/bobcat-src" \
-    "$out/_bobcat_v1"; do
-    if [[ -f "$cand/include/bobcat/bobcat.h" && -f "$cand/src/fec/api.cpp" ]]; then
+    "$out/_bobcat_a7cca25"; do
+    if [[ -f "$cand/include/bobcat/bobcat.h" && -f "$cand/src/fec/detail/fec_unified.inl" ]]; then
       BOBCAT_DIR="$cand"
       break
     fi
   done
 fi
 if [[ -z "$BOBCAT_DIR" ]]; then
-  git clone --depth 1 --branch v1.0.0 https://github.com/catid/bobcat.git "$out/_bobcat_v1"
-  BOBCAT_DIR="$out/_bobcat_v1"
+  BOBCAT_DIR="$out/_bobcat_a7cca25"
+  git init -q "$BOBCAT_DIR"
+  git -C "$BOBCAT_DIR" fetch --depth 1 https://github.com/catid/bobcat.git a7cca251253096edcd5a01fcd73ab2c1b47e7538
+  git -C "$BOBCAT_DIR" checkout -q --detach FETCH_HEAD
 fi
-if [[ ! -f "$BOBCAT_DIR/include/bobcat/bobcat.h" || ! -f "$BOBCAT_DIR/src/fec/api.cpp" ]]; then
+if [[ ! -f "$BOBCAT_DIR/include/bobcat/bobcat.h" || ! -f "$BOBCAT_DIR/src/fec/detail/fec_unified.inl" ]]; then
   echo "ERROR: Bobcat 1.0 source directory invalid: $BOBCAT_DIR" >&2
   exit 1
 fi
@@ -92,7 +94,7 @@ compile_variant() {
     -isystem "$CXX_INC" -isystem "$SYS_INC" -Iinclude -I"$BOBCAT_DIR/include"
     -std=c++20 -O3 -ffreestanding -fno-exceptions -fno-rtti -fno-lto -fstack-usage -fno-math-errno
     -fvisibility=hidden -fvisibility-inlines-hidden -ffunction-sections -fdata-sections
-    -DBOBCAT_STATIC -DBOBCAT_SLIM_ZT=1
+    -DBOBCAT_STATIC
   )
 
   for unit in src/*.cpp src/caracal/*.cpp src/caracal_xr/*.cpp src/caracal_data/*.cpp; do
@@ -118,28 +120,23 @@ compile_variant() {
   done
 
   local bc_defs=(
-    -I"$BOBCAT_DIR/src/fec"
+    -I"$BOBCAT_DIR/src/fec" -UNDEBUG -fno-strict-aliasing -fno-tree-vectorize -fno-tree-slp-vectorize
     -DBOBCAT_BUILDING -DBOBCAT_HAS_TU_TARGET_FLAGS=1 -DBOBCAT_HAS_WASM32=1
   )
   if [[ "$mode" == "simd128" ]]; then
-    "${common_cxx[@]}" "${bc_defs[@]}" -DBOBCAT_HAS_FEC_WASM_SIMD128=1 \
-      -mno-simd128 -mno-relaxed-simd -c "$BOBCAT_DIR/src/fec/api.cpp" \
-      -o "$objdir/bobcat_fec_api.o" &
-    pids+=("$!")
-    "${common_cxx[@]}" "${bc_defs[@]}" -DBOBCAT_HAS_FEC_WASM_SIMD128=1 \
+    bc_defs+=(-DBOBCAT_HAS_FEC_WASM_SIMD128=1)
+    "${common_cxx[@]}" "${bc_defs[@]}" \
       -msimd128 -mno-relaxed-simd -x c++ -c "$BOBCAT_DIR/src/fec/bobcat_fec_wasm_simd128.inl" \
       -o "$objdir/bobcat_fec_wasm_simd128.o" &
     pids+=("$!")
-  else
-    "${common_cxx[@]}" "${bc_defs[@]}" \
-      -mno-simd128 -mno-relaxed-simd -c "$BOBCAT_DIR/src/fec/api.cpp" \
-      -o "$objdir/bobcat_fec_api.o" &
-    pids+=("$!")
-    "${common_cxx[@]}" "${bc_defs[@]}" \
-      -mno-simd128 -mno-relaxed-simd -c "$BOBCAT_DIR/src/fec/bobcat_fec_scalar.cpp" \
-      -o "$objdir/bobcat_fec_scalar.o" &
-    pids+=("$!")
   fi
+  # Both modules support explicit scalar decode.
+  for unit in api bobcat_fec_scalar; do
+    "${common_cxx[@]}" "${bc_defs[@]}" \
+      -mno-simd128 -mno-relaxed-simd -c "$BOBCAT_DIR/src/fec/$unit.cpp" \
+      -o "$objdir/bobcat_$unit.o" &
+    pids+=("$!")
+  done
 
   for pid in "${pids[@]}"; do wait "$pid"; done
   "$CC_BIN" --target=wasm32 ${RES_ARGS[@]+"${RES_ARGS[@]}"} -ffreestanding -fno-math-errno -fno-lto -fstack-usage -O3 \

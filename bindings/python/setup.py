@@ -87,6 +87,7 @@ def _is_complete_csrc(root: Path) -> bool:
 def _is_complete_bobcat(root: Path) -> bool:
     return (
         (root / "include" / "bobcat" / "bobcat.h").is_file()
+        and (root / "src/fec/detail/fec_unified.inl").is_file()
         and all((root / rel).is_file() for rel in BOBCAT_CORE_SOURCES)
     )
 
@@ -110,7 +111,7 @@ def find_bobcat_root(caracal_root: Path, clone_fallback_dir: Path | None = None)
         p = Path(env_dir).resolve()
         if _is_complete_bobcat(p):
             return p
-        raise RuntimeError(f"CARACAL_BOBCAT_DIR={p} is missing include/bobcat/bobcat.h or src/fec/")
+        raise RuntimeError(f"CARACAL_BOBCAT_DIR={p} must point to the unified Bobcat 1.0 source tree")
     for cand in (
         caracal_root / "_bobcat",
         HERE / "_csrc" / "_bobcat",
@@ -120,23 +121,13 @@ def find_bobcat_root(caracal_root: Path, clone_fallback_dir: Path | None = None)
         if _is_complete_bobcat(cand):
             return cand.resolve()
     if clone_fallback_dir is not None:
-        dest = clone_fallback_dir / "bobcat_v1"
+        revision = "a7cca251253096edcd5a01fcd73ab2c1b47e7538"
+        dest = clone_fallback_dir / f"bobcat_{revision}"
         if not _is_complete_bobcat(dest):
-            if dest.exists():
-                shutil.rmtree(dest)
-            subprocess.run(
-                [
-                    "git",
-                    "clone",
-                    "--depth",
-                    "1",
-                    "--branch",
-                    "v1.0.0",
-                    "https://github.com/catid/bobcat.git",
-                    str(dest),
-                ],
-                check=True,
-            )
+            subprocess.run(["git", "init", "-q", str(dest)], check=True)
+            subprocess.run(["git", "fetch", "--depth", "1", "https://github.com/catid/bobcat.git", revision],
+                           cwd=dest, check=True)
+            subprocess.run(["git", "checkout", "--detach", "FETCH_HEAD"], cwd=dest, check=True)
         return dest.resolve()
     raise RuntimeError(
         "Could not locate Bobcat 1.0 sources; set CARACAL_BOBCAT_DIR or place ../bobcat alongside caracal."
@@ -205,7 +196,7 @@ class CaracalBuildExt(build_ext):
             common_cl = [
                 "/nologo", "/std:c++20", "/O2", "/DNDEBUG", "/MD",
                 "/GR-", "/EHs-c-", "/GL-", "/Zc:__cplusplus", "/constexpr:steps10000000",
-                "/DCARACAL_SHARED", "/DCARACAL_BUILD", "/DBOBCAT_STATIC", "/DBOBCAT_SLIM_ZT=1",
+                "/DCARACAL_SHARED", "/DCARACAL_BUILD", "/DBOBCAT_STATIC",
                 f"/I{src_root / 'include'}",
                 f"/I{bobcat_root / 'include'}",
             ]
@@ -222,7 +213,7 @@ class CaracalBuildExt(build_ext):
                     [
                         cl_exe,
                         *common_cl,
-                        "/DBOBCAT_BUILDING",
+                        "/UNDEBUG", "/DBOBCAT_BUILDING",
                         f"/I{bobcat_root / 'src' / 'fec'}",
                         "/c",
                         str(src),
@@ -255,7 +246,6 @@ class CaracalBuildExt(build_ext):
             "-DCARACAL_SHARED",
             "-DCARACAL_BUILD",
             "-DBOBCAT_STATIC",
-            "-DBOBCAT_SLIM_ZT=1",
             f"-I{src_root / 'include'}",
             f"-I{bobcat_root / 'include'}",
         ]
@@ -267,6 +257,7 @@ class CaracalBuildExt(build_ext):
         simd_groups: list[tuple[list[str], list[str]]] = []
 
         bc_common = [
+            "-UNDEBUG", "-fno-strict-aliasing", "-fno-tree-vectorize", "-fno-tree-slp-vectorize",
             "-DBOBCAT_BUILDING",
             "-DBOBCAT_HAS_TU_TARGET_FLAGS=1",
             f"-I{bobcat_root / 'src' / 'fec'}",
@@ -319,6 +310,9 @@ class CaracalBuildExt(build_ext):
                     "-march=x86-64", "-mavx512f", "-mavx512bw", "-mavx512vl",
                     "-mprefer-vector-width=256", "-mno-avx512dq", "-mno-gfni", *x86_tail_disables,
                 ]
+                copy_flags = ["-mmove-max=256", "-mstore-max=256"]
+                if is_gnu and _compiles_snippet(cxx_cmd, copy_flags, "int x;"):
+                    bc_avx512.extend(copy_flags)
                 if _compiles_snippet(cxx_cmd, bc_avx512, "int x;\n"):
                     bc_dispatch_defs.append("-DBOBCAT_HAS_FEC_AVX512=1")
                     bc_simd_jobs.append(("src/fec/bobcat_fec_avx512.cpp", bc_avx512))
@@ -331,6 +325,8 @@ class CaracalBuildExt(build_ext):
             cand_arm_base = [*arm_prefix, "-march=armv8-a+nosimd+nocrypto", "-mgeneral-regs-only"]
             if _compiles_snippet(cxx_cmd, cand_arm_base, "int x;\n"):
                 bc_base_isa = cand_arm_base
+                if is_gnu:
+                    bc_base_isa.append("-fno-inline-functions-called-once")
             cand_arm_neon = [*arm_prefix, "-march=armv8-a+simd+nocrypto"]
             if _compiles_snippet(cxx_cmd, cand_arm_neon, "int x;\n"):
                 bc_dispatch_defs.append("-DBOBCAT_HAS_FEC_NEON_V80=1")
@@ -357,6 +353,10 @@ class CaracalBuildExt(build_ext):
             )
 
         for rel, leaf_flags in bc_simd_jobs:
+            if is_gnu and arch == "x86_64":
+                leaf_flags = [*leaf_flags, "-DBOBCAT_FEC_GCC_X86_RELEASE=1"]
+            if is_gnu and arch in ("aarch64", "arm64"):
+                leaf_flags = [*leaf_flags, *(f"-ffixed-v{i}" for i in range(8, 16))]
             src = bobcat_root / rel
             if src.is_file():
                 obj = obj_dir / ("bobcat_" + rel.replace("/", "_") + ".o")
@@ -405,6 +405,7 @@ def _stage_caracal_csrc(src_root: Path, stage_dir: Path) -> None:
     shutil.copytree(src_root / "src", stage_dir / "src", ignore=ignore)
     shutil.copytree(bobcat_root / "include" / "bobcat", stage_dir / "_bobcat" / "include" / "bobcat", ignore=ignore)
     shutil.copytree(bobcat_root / "src" / "fec", stage_dir / "_bobcat" / "src" / "fec", ignore=ignore)
+    shutil.copyfile(bobcat_root / "LICENSE", stage_dir / "_bobcat" / "LICENSE")
     if not _is_complete_csrc(stage_dir) or not _is_complete_bobcat(stage_dir / "_bobcat"):
         raise RuntimeError(f"Staged Caracal _csrc directory {stage_dir} is incomplete")
 
