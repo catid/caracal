@@ -245,7 +245,7 @@ caracal_status_t caracal_data_detect(
   if (!detect_rectify_and_condition(
           pin_gray, w, h, pin_stride,
           cfg->camera.fx, cfg->camera.fy, cfg->camera.cx, cfg->camera.cy,
-          cfg->marker.size, fws, sm_buf, lo_buf, vrep)) {
+          cfg->marker.size, fws, sm_buf, lo_buf, vrep, active_be)) {
     return CARACAL_OK;
   }
 

@@ -149,4 +149,22 @@ caracal_score_t fwht_asym_avx2(uint8_t *asym_ws, const int8_t y_orient[8][64]);
 caracal_score_t fwht_asym_avx512(uint8_t *asym_ws, const int8_t y_orient[8][64]);
 caracal_score_t fwht_asym_neon(uint8_t *asym_ws, const int8_t y_orient[8][64]);
 caracal_score_t fwht_asym_wasm_simd128(uint8_t *asym_ws, const int8_t y_orient[8][64]);
+
+void data_blur_and_box_avx2(const uint8_t *gray, int w, int h, int stride,
+                            float *sm_buf, float *lo_buf) noexcept;
+void data_strip_extrema_avx2(const float *lo_row_m2, int lw, int count,
+                             uint32_t ceil_bits, float *vmin, float *vmax,
+                             float *mn5_out, float *mx5_out) noexcept;
+void data_blur_and_box_avx512(const uint8_t *gray, int w, int h, int stride,
+                              float *sm_buf, float *lo_buf) noexcept;
+void data_strip_extrema_avx512(const float *lo_row_m2, int lw, int count,
+                               uint32_t ceil_bits, float *vmin, float *vmax,
+                               float *mn5_out, float *mx5_out) noexcept;
+void data_blur_and_box_wasm_simd128(const uint8_t *gray, int w, int h,
+                                    int stride, float *sm_buf,
+                                    float *lo_buf) noexcept;
+void data_strip_extrema_wasm_simd128(const float *lo_row_m2, int lw, int count,
+                                     uint32_t ceil_bits, float *vmin,
+                                     float *vmax, float *mn5_out,
+                                     float *mx5_out) noexcept;
 } // namespace caracal

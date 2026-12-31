@@ -5,6 +5,7 @@
 #endif
 
 #include "data_internal.hpp"
+#include "../caracal/fwht.hpp"
 #include <string.h>
 
 namespace caracal::data {
@@ -387,44 +388,82 @@ __attribute__((noinline)) bool smooth_and_find_centroid(
     int stride,
     float *sm_buf,
     float *lo_buf,
+    DataFixedWorkspace &fws,
+    caracal_backend_t active_be,
     float &out_q_dark,
     float &out_g_span,
     float &out_g_mid,
     double &out_cx_tag,
     double &out_cy_tag) noexcept {
-  for (int y = 0; y < height; ++y) {
-    const uint8_t *r0 = gray_img + static_cast<ptrdiff_t>(y > 0 ? y - 1 : 0) * stride;
-    const uint8_t *r1 = gray_img + static_cast<ptrdiff_t>(y) * stride;
-    const uint8_t *r2 = gray_img + static_cast<ptrdiff_t>(y + 1 < height ? y + 1 : height - 1) * stride;
-    float *dst = sm_buf + static_cast<ptrdiff_t>(y) * width;
-    dst[0] = static_cast<float>(r1[0]);
-    for (int x = 1; x < width - 1; ++x) {
-      const int s0 = int(r0[x - 1]) + 2 * int(r0[x]) + int(r0[x + 1]);
-      const int s1 = int(r1[x - 1]) + 2 * int(r1[x]) + int(r1[x + 1]);
-      const int s2 = int(r2[x - 1]) + 2 * int(r2[x]) + int(r2[x + 1]);
-      dst[x] = static_cast<float>(s0 + 2 * s1 + s2) * 0.0625f;
-    }
-    dst[width - 1] = static_cast<float>(r1[width - 1]);
-  }
-
   const int lw = width >> 2, lh = height >> 2;
   const int all_cnt = lw * lh;
   if (all_cnt < 32) return false;
+
+  [[maybe_unused]] const caracal_backend_t be =
+      (active_be == CARACAL_AUTO) ? caracal_active_backend(CARACAL_AUTO) : active_be;
+  using BlurBoxFn = void (*)(const uint8_t *, int, int, int, float *, float *) noexcept;
+  using StripExtremaFn = void (*)(const float *, int, int, uint32_t, float *, float *, float *, float *) noexcept;
+  BlurBoxFn blur_box_fn = nullptr;
+  StripExtremaFn strip_fn = nullptr;
+#if defined(__x86_64__)
+  if (be == CARACAL_AVX512BW) {
+    blur_box_fn = &caracal::data_blur_and_box_avx512;
+    strip_fn    = &caracal::data_strip_extrema_avx512;
+  } else if (be == CARACAL_AVX2) {
+    blur_box_fn = &caracal::data_blur_and_box_avx2;
+    strip_fn    = &caracal::data_strip_extrema_avx2;
+  }
+#elif defined(__i386__)
+  if (be == CARACAL_AVX2) {
+    blur_box_fn = &caracal::data_blur_and_box_avx2;
+    strip_fn    = &caracal::data_strip_extrema_avx2;
+  }
+#elif defined(CARACAL_WASM_SIMD128_ENABLED) && !defined(CARACAL_TEST_LANES)
+  if (be == CARACAL_WASM_SIMD128) {
+    blur_box_fn = &caracal::data_blur_and_box_wasm_simd128;
+    strip_fn    = &caracal::data_strip_extrema_wasm_simd128;
+  }
+#endif
+
   int hist_lo[256] = {};
   int hist_all[256] = {};
   int hist_cnt = 0;
-  for (int ly = 0; ly < lh; ++ly) {
-    for (int lx = 0; lx < lw; ++lx) {
-      float acc = 0.0f;
-      for (int dy = 0; dy < 4; ++dy) {
-        const float *row = sm_buf + static_cast<ptrdiff_t>(4 * ly + dy) * width + 4 * lx;
-        acc += row[0] + row[1] + row[2] + row[3];
-      }
-      const float v = acc * 0.0625f;
-      lo_buf[ly * lw + lx] = v;
-      const int bi = clampi(round_i32(v), 0, 255);
+
+  if (blur_box_fn) {
+    blur_box_fn(gray_img, width, height, stride, sm_buf, lo_buf);
+    for (int idx = 0; idx < all_cnt; ++idx) {
+      const int bi = clampi(round_i32(lo_buf[idx]), 0, 255);
       ++hist_all[bi];
       if (bi > 1 && bi < 248) { ++hist_lo[bi]; ++hist_cnt; }
+    }
+  } else {
+    for (int y = 0; y < height; ++y) {
+      const uint8_t *r0 = gray_img + static_cast<ptrdiff_t>(y > 0 ? y - 1 : 0) * stride;
+      const uint8_t *r1 = gray_img + static_cast<ptrdiff_t>(y) * stride;
+      const uint8_t *r2 = gray_img + static_cast<ptrdiff_t>(y + 1 < height ? y + 1 : height - 1) * stride;
+      float *dst = sm_buf + static_cast<ptrdiff_t>(y) * width;
+      dst[0] = static_cast<float>(r1[0]);
+      for (int x = 1; x < width - 1; ++x) {
+        const int s0 = int(r0[x - 1]) + 2 * int(r0[x]) + int(r0[x + 1]);
+        const int s1 = int(r1[x - 1]) + 2 * int(r1[x]) + int(r1[x + 1]);
+        const int s2 = int(r2[x - 1]) + 2 * int(r2[x]) + int(r2[x + 1]);
+        dst[x] = static_cast<float>(s0 + 2 * s1 + s2) * 0.0625f;
+      }
+      dst[width - 1] = static_cast<float>(r1[width - 1]);
+    }
+    for (int ly = 0; ly < lh; ++ly) {
+      for (int lx = 0; lx < lw; ++lx) {
+        float acc = 0.0f;
+        for (int dy = 0; dy < 4; ++dy) {
+          const float *row = sm_buf + static_cast<ptrdiff_t>(4 * ly + dy) * width + 4 * lx;
+          acc += row[0] + row[1] + row[2] + row[3];
+        }
+        const float v = acc * 0.0625f;
+        lo_buf[ly * lw + lx] = v;
+        const int bi = clampi(round_i32(v), 0, 255);
+        ++hist_all[bi];
+        if (bi > 1 && bi < 248) { ++hist_lo[bi]; ++hist_cnt; }
+      }
     }
   }
 
@@ -458,23 +497,59 @@ __attribute__((noinline)) bool smooth_and_find_centroid(
   double sum_wx = 0.0, sum_wy = 0.0, sum_w = 0.0;
   for (int pass = 0; pass < 2; ++pass) {
     const float ceil_p = (pass == 0) ? v_ceil : 256.0f;
-    for (int ly = 2; ly < lh - 2; ++ly) {
-      for (int lx = 2; lx < lw - 2; ++lx) {
-        float mn5 = 255.0f, mx5 = 0.0f;
-        for (int dy = -2; dy <= 2; ++dy) {
-          for (int dx = -2; dx <= 2; ++dx) {
-            const float v = lo_buf[(ly + dy) * lw + (lx + dx)];
-            if (v < ceil_p) {
-              if (v < mn5) mn5 = v;
-              if (v > mx5) mx5 = v;
+    if (strip_fn) {
+      const uint32_t ceil_bits = __builtin_bit_cast(uint32_t, ceil_p);
+      float *vmin_ws = fws.ext_luma;
+      float *vmax_ws = fws.ext_max;
+      float *mn5_ws  = fws.ext_luma + 256;
+      float *mx5_ws  = fws.ext_max + 256;
+      for (int ly = 2; ly < lh - 2; ++ly) {
+        for (int left = 2; left < lw - 2; left += 128) {
+          const int count = (lw - 2 - left < 128) ? (lw - 2 - left) : 128;
+          strip_fn(lo_buf + (ly - 2) * lw + (left - 2), lw, count, ceil_bits,
+                   vmin_ws, vmax_ws, mn5_ws, mx5_ws);
+          for (int i = 0; i < count; ++i) {
+            const float mn5 = mn5_ws[i], mx5 = mx5_ws[i];
+            if (mx5 >= mn5 && mn5 < q_paper - 0.34f * g_span && (mx5 - mn5) > 0.28f * g_span) {
+              const int lx = left + i;
+              const double wt = static_cast<double>(mx5 - mn5);
+              sum_wx += wt * (4.0 * lx + 2.0);
+              sum_wy += wt * (4.0 * ly + 2.0);
+              sum_w  += wt;
             }
           }
         }
-        if (mx5 >= mn5 && mn5 < q_paper - 0.34f * g_span && (mx5 - mn5) > 0.28f * g_span) {
-          const double wt = static_cast<double>(mx5 - mn5);
-          sum_wx += wt * (4.0 * lx + 2.0);
-          sum_wy += wt * (4.0 * ly + 2.0);
-          sum_w  += wt;
+      }
+    } else {
+      for (int ly = 2; ly < lh - 2; ++ly) {
+        // Vertical extrema include the two-pixel halo on both sides of each strip.
+        for (int left = 2; left < lw - 2; left += 128) {
+          const int count = (lw - 2 - left < 128) ? (lw - 2 - left) : 128;
+          alignas(64) float vmin[132], vmax[132];
+          for (int i = 0; i < count + 4; ++i) {
+            float mn = 255.0f, mx = 0.0f;
+            for (int dy = -2; dy <= 2; ++dy) {
+              const float v = lo_buf[(ly + dy) * lw + left - 2 + i];
+              mn = (v < ceil_p && v < mn) ? v : mn;
+              mx = (v < ceil_p && v > mx) ? v : mx;
+            }
+            vmin[i] = mn;
+            vmax[i] = mx;
+          }
+          for (int i = 0; i < count; ++i) {
+            const int lx = left + i;
+            float mn5 = vmin[i], mx5 = vmax[i];
+            for (int j = 1; j < 5; ++j) {
+              mn5 = vmin[i + j] < mn5 ? vmin[i + j] : mn5;
+              mx5 = vmax[i + j] > mx5 ? vmax[i + j] : mx5;
+            }
+            if (mx5 >= mn5 && mn5 < q_paper - 0.34f * g_span && (mx5 - mn5) > 0.28f * g_span) {
+              const double wt = static_cast<double>(mx5 - mn5);
+              sum_wx += wt * (4.0 * lx + 2.0);
+              sum_wy += wt * (4.0 * ly + 2.0);
+              sum_w  += wt;
+            }
+          }
         }
       }
     }
@@ -1189,7 +1264,8 @@ __attribute__((noinline)) bool detect_rectify_and_condition(
     DataFixedWorkspace &fws,
     float *sm_buf,
     float *lo_buf,
-    VisionReport &rep_out) noexcept {
+    VisionReport &rep_out,
+    caracal_backend_t active_be) noexcept {
   rep_out = {};
   if (!gray_img || width < 64 || height < 64 || stride < width) {
     return false;
@@ -1198,7 +1274,7 @@ __attribute__((noinline)) bool detect_rectify_and_condition(
   float q_dark = 0.0f, g_span = 0.0f, g_mid = 0.0f;
   double cx_tag = 0.0, cy_tag = 0.0;
   if (!smooth_and_find_centroid(gray_img, width, height, stride, sm_buf, lo_buf,
-                                q_dark, g_span, g_mid, cx_tag, cy_tag)) {
+                                fws, active_be, q_dark, g_span, g_mid, cx_tag, cy_tag)) {
     return false;
   }
 

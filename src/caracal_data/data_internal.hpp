@@ -541,6 +541,7 @@ bool detect_rectify_and_condition(
     DataFixedWorkspace &fws,
     float *sm_buf,
     float *lo_buf,
-    VisionReport &rep_out) noexcept;
+    VisionReport &rep_out,
+    caracal_backend_t active_be = CARACAL_SCALAR) noexcept;
 
 } // namespace caracal::data

@@ -545,6 +545,143 @@ int16_t wasm_max_s16_4096(const int16_t *t) {
   return hmax_s16_wasm(wasm_i16x8_max(wasm_i16x8_max(m0, m1),
                                       wasm_i16x8_max(m2, m3)));
 }
+
+void data_blur_and_box_wasm_simd128(const uint8_t *gray, int w, int h,
+                                    int stride, float *sm_buf,
+                                    float *lo_buf) noexcept {
+  const v128_t v0625 = wasm_f32x4_const_splat(0.0625f);
+  for (int y = 0; y < h; ++y) {
+    const uint8_t *r0 = gray + static_cast<ptrdiff_t>(y > 0 ? y - 1 : 0) * stride;
+    const uint8_t *r1 = gray + static_cast<ptrdiff_t>(y) * stride;
+    const uint8_t *r2 = gray + static_cast<ptrdiff_t>(y + 1 < h ? y + 1 : h - 1) * stride;
+    float *dst = sm_buf + static_cast<ptrdiff_t>(y) * w;
+    dst[0] = static_cast<float>(r1[0]);
+    int x = 1;
+    for (; x + 8 <= w - 1; x += 8) {
+      const v128_t a0 = wasm_u16x8_load8x8(r0 + x - 1);
+      const v128_t b0 = wasm_u16x8_load8x8(r0 + x);
+      const v128_t c0 = wasm_u16x8_load8x8(r0 + x + 1);
+      const v128_t s0 = wasm_i16x8_add(wasm_i16x8_add(a0, c0), wasm_i16x8_add(b0, b0));
+
+      const v128_t a1 = wasm_u16x8_load8x8(r1 + x - 1);
+      const v128_t b1 = wasm_u16x8_load8x8(r1 + x);
+      const v128_t c1 = wasm_u16x8_load8x8(r1 + x + 1);
+      const v128_t s1 = wasm_i16x8_add(wasm_i16x8_add(a1, c1), wasm_i16x8_add(b1, b1));
+
+      const v128_t a2 = wasm_u16x8_load8x8(r2 + x - 1);
+      const v128_t b2 = wasm_u16x8_load8x8(r2 + x);
+      const v128_t c2 = wasm_u16x8_load8x8(r2 + x + 1);
+      const v128_t s2 = wasm_i16x8_add(wasm_i16x8_add(a2, c2), wasm_i16x8_add(b2, b2));
+
+      const v128_t tot = wasm_i16x8_add(wasm_i16x8_add(s0, s2), wasm_i16x8_add(s1, s1));
+      wasm_v128_store(dst + x, wasm_f32x4_mul(wasm_f32x4_convert_i32x4(wasm_u32x4_extend_low_u16x8(tot)), v0625));
+      wasm_v128_store(dst + x + 4, wasm_f32x4_mul(wasm_f32x4_convert_i32x4(wasm_u32x4_extend_high_u16x8(tot)), v0625));
+    }
+    for (; x < w - 1; ++x) {
+      const int s0 = int(r0[x - 1]) + 2 * int(r0[x]) + int(r0[x + 1]);
+      const int s1 = int(r1[x - 1]) + 2 * int(r1[x]) + int(r1[x + 1]);
+      const int s2 = int(r2[x - 1]) + 2 * int(r2[x]) + int(r2[x + 1]);
+      dst[x] = static_cast<float>(s0 + 2 * s1 + s2) * 0.0625f;
+    }
+    dst[w - 1] = static_cast<float>(r1[w - 1]);
+  }
+
+  const int lw = w >> 2, lh = h >> 2;
+  for (int ly = 0; ly < lh; ++ly) {
+    const float *p0 = sm_buf + static_cast<ptrdiff_t>(4 * ly) * w;
+    const float *p1 = p0 + w;
+    const float *p2 = p1 + w;
+    const float *p3 = p2 + w;
+    float *lrow = lo_buf + static_cast<ptrdiff_t>(ly) * lw;
+    int lx = 0;
+    for (; lx + 4 <= lw; lx += 4) {
+      auto vsum4 = [&](int off) {
+        return wasm_f32x4_add(
+            wasm_f32x4_add(wasm_v128_load(p0 + off), wasm_v128_load(p1 + off)),
+            wasm_f32x4_add(wasm_v128_load(p2 + off), wasm_v128_load(p3 + off)));
+      };
+      const v128_t v0 = vsum4(4 * lx + 0);
+      const v128_t v1 = vsum4(4 * lx + 4);
+      const v128_t v2 = vsum4(4 * lx + 8);
+      const v128_t v3 = vsum4(4 * lx + 12);
+      const v128_t p01 = wasm_f32x4_add(wasm_i32x4_shuffle(v0, v1, 0, 2, 4, 6),
+                                        wasm_i32x4_shuffle(v0, v1, 1, 3, 5, 7));
+      const v128_t p23 = wasm_f32x4_add(wasm_i32x4_shuffle(v2, v3, 0, 2, 4, 6),
+                                        wasm_i32x4_shuffle(v2, v3, 1, 3, 5, 7));
+      const v128_t q = wasm_f32x4_add(wasm_i32x4_shuffle(p01, p23, 0, 2, 4, 6),
+                                      wasm_i32x4_shuffle(p01, p23, 1, 3, 5, 7));
+      wasm_v128_store(lrow + lx, wasm_f32x4_mul(q, v0625));
+    }
+    for (; lx < lw; ++lx) {
+      const int off = 4 * lx;
+      const v128_t s4 = wasm_f32x4_add(
+          wasm_f32x4_add(wasm_v128_load(p0 + off), wasm_v128_load(p1 + off)),
+          wasm_f32x4_add(wasm_v128_load(p2 + off), wasm_v128_load(p3 + off)));
+      const v128_t p4 = wasm_f32x4_add(s4, wasm_i32x4_shuffle(s4, s4, 2, 3, 0, 1));
+      const v128_t q4 = wasm_f32x4_add(p4, wasm_i32x4_shuffle(p4, p4, 1, 0, 3, 2));
+      lrow[lx] = wasm_f32x4_extract_lane(wasm_f32x4_mul(q4, v0625), 0);
+    }
+  }
+}
+
+void data_strip_extrema_wasm_simd128(const float *lo_row_m2, int lw, int count,
+                                     uint32_t ceil_bits, float *vmin,
+                                     float *vmax, float *mn5_out,
+                                     float *mx5_out) noexcept {
+  const float ceil_p = __builtin_bit_cast(float, ceil_bits);
+  const v128_t vceil = wasm_f32x4_splat(ceil_p);
+  const v128_t v255  = wasm_f32x4_const_splat(255.0f);
+  const v128_t vzero = wasm_f32x4_const_splat(0.0f);
+  const float *r0 = lo_row_m2;
+  const float *r1 = r0 + lw;
+  const float *r2 = r1 + lw;
+  const float *r3 = r2 + lw;
+  const float *r4 = r3 + lw;
+  const int n_vert = count + 4;
+  int i = 0;
+  for (; i + 4 <= n_vert; i += 4) {
+    v128_t mn = v255, mx = vzero;
+    auto acc_row = [&](const float *rp) {
+      const v128_t v = wasm_v128_load(rp + i);
+      const v128_t m = wasm_f32x4_lt(v, vceil);
+      mn = wasm_f32x4_min(mn, wasm_v128_bitselect(v, v255, m));
+      mx = wasm_f32x4_max(mx, wasm_v128_bitselect(v, vzero, m));
+    };
+    acc_row(r0); acc_row(r1); acc_row(r2); acc_row(r3); acc_row(r4);
+    wasm_v128_store(vmin + i, mn);
+    wasm_v128_store(vmax + i, mx);
+  }
+  for (; i < n_vert; ++i) {
+    float mn = 255.0f, mx = 0.0f;
+    for (int dy = 0; dy < 5; ++dy) {
+      const float v = lo_row_m2[dy * lw + i];
+      mn = (v < ceil_p && v < mn) ? v : mn;
+      mx = (v < ceil_p && v > mx) ? v : mx;
+    }
+    vmin[i] = mn;
+    vmax[i] = mx;
+  }
+
+  i = 0;
+  for (; i + 4 <= count; i += 4) {
+    const v128_t mn01 = wasm_f32x4_min(wasm_v128_load(vmin + i), wasm_v128_load(vmin + i + 1));
+    const v128_t mn23 = wasm_f32x4_min(wasm_v128_load(vmin + i + 2), wasm_v128_load(vmin + i + 3));
+    wasm_v128_store(mn5_out + i, wasm_f32x4_min(wasm_f32x4_min(mn01, mn23), wasm_v128_load(vmin + i + 4)));
+
+    const v128_t mx01 = wasm_f32x4_max(wasm_v128_load(vmax + i), wasm_v128_load(vmax + i + 1));
+    const v128_t mx23 = wasm_f32x4_max(wasm_v128_load(vmax + i + 2), wasm_v128_load(vmax + i + 3));
+    wasm_v128_store(mx5_out + i, wasm_f32x4_max(wasm_f32x4_max(mx01, mx23), wasm_v128_load(vmax + i + 4)));
+  }
+  for (; i < count; ++i) {
+    float mn5 = vmin[i], mx5 = vmax[i];
+    for (int j = 1; j < 5; ++j) {
+      mn5 = vmin[i + j] < mn5 ? vmin[i + j] : mn5;
+      mx5 = vmax[i + j] > mx5 ? vmax[i + j] : mx5;
+    }
+    mn5_out[i] = mn5;
+    mx5_out[i] = mx5;
+  }
+}
 #endif
 
 caracal_score_t fwht_asym_wasm_simd128(uint8_t *asym_lut,
