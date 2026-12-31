@@ -41,7 +41,7 @@ The JSON stores the requested family and the actual read. A manual `--mode-label
 
 [The scene](drone_landing.py) puts a **450 mm SC2 marker, ID 93**, on a 500 mm pad. It produces a 1,320 × 1,328 downward view and a 942 × 948 chase view. Only the downward camera feeds the detector.
 
-Use a Blender build with Cycles and its bundled Python. [The shared setup](common.py) requests CPU rendering.
+Use a Blender build with path tracing and its bundled Python. [The shared setup](common.py) requests CPU rendering.
 
 The commands below put generated textures and output under `build/showcase`. Keep the environment from the first example.
 

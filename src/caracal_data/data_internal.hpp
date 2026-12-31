@@ -12,7 +12,9 @@ static constexpr int     kMaxActiveCells   = kMaxActiveSide * kMaxActiveSide; //
 static constexpr int     kMaxPrintedSide   = 40;
 static constexpr int     kMaxPrintedCells  = kMaxPrintedSide * kMaxPrintedSide; // 1600
 static constexpr int     kMaxCodedBits     = 1024;
-static constexpr size_t  kBobcat32KScratch = 32768u;
+static constexpr size_t  kBobcat32KScratch = BOBCAT_SCRATCH_MAX_LOW_RAM_32K_BYTES;
+static_assert(kBobcat32KScratch == 32u * 1024u);
+static_assert(BOBCAT_WORKSPACE_ALIGN == 64u);
 
 static constexpr uint8_t kPublicKey[16] = {
     'C', 'A', 'R', 'A', 'C', 'A', 'L', '_',

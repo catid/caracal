@@ -232,7 +232,7 @@ theorem witness_15 :
 theorem witness_16 :
     sc2RingInAnnulus 18 225 50000 (sc2SelectRingPair 50000).1 ∧
     sc2RingInAnnulus 18 225 30 (sc2SelectRingPair 30).2 ∧
-    588 ≤ sc2CyclicDistMdeg 36000 (sc2GoldenPhase10Mdeg ⟨0, by decide⟩) (sc2GoldenPhase10Mdeg ⟨13, by decide⟩) := by
+    588 ≤ sc2CyclicDistMdeg 36000 (sc2GoldenAngle10Mdeg ⟨0, by decide⟩) (sc2GoldenAngle10Mdeg ⟨13, by decide⟩) := by
   have h := CaracalBounds.golden_angle_concentric_16ring_scale_coverage
   have h50 := h.2.1 50000 (by decide) (by decide)
   have h03 := h.2.1 30 (by decide) (by decide)

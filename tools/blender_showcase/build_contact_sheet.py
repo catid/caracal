@@ -124,7 +124,7 @@ def footer(hits, total, rate, wrong, zero):
         (f'{hits}/{total} hits  ·  {rate:g}%', GREEN),
         (f'{wrong} wrong IDs', GREEN),
         (f'{zero} zero-corner locks', GREEN),
-        ('CPU-only Blender Cycles', MUTED),
+        ('CPU-only Blender path tracing', MUTED),
     ]
     face = font(26)
     x = 42

@@ -201,11 +201,11 @@ def hadamard4 (a0 a1 a2 a3 : Int) : Int × Int × Int × Int :=
 def tuple4L1 (h : Int × Int × Int × Int) : Nat :=
   h.1.natAbs + h.2.1.natAbs + h.2.2.1.natAbs + h.2.2.2.natAbs
 
-/-- Per-cell rank-1 Kronecker character maximum `c.ub[sneg] = max(|v0|, |v1|, |v2|, |v3|)`
+/-- Per-cell rank-1 Kronecker character maximum `c.ub[sneg] = max(|coef0|, |coef1|, |coef2|, |coef3|)`
     where `v_p = sum_k (-1)^(p & k) h_k` (`src/caracal/mesh.cpp:664-668`). -/
 def cellWalshKronUb (h0 h1 h2 h3 : Int) : Nat :=
-  let (v0, v1, v2, v3) := hadamard4 h0 h1 h2 h3
-  max (max v0.natAbs v1.natAbs) (max v2.natAbs v3.natAbs)
+  let (coef0, coef1, coef2, coef3) := hadamard4 h0 h1 h2 h3
+  max (max coef0.natAbs coef1.natAbs) (max coef2.natAbs coef3.natAbs)
 
 /-- One rank-1 Kronecker character evaluation `s0 * (h0 + e2 * h1 + e1 * h2 + (e1 * e2) * h3)`
     contributed by a cell to FWHT output lane `u` (`src/caracal/mesh.cpp:708-711, 736-739`),
@@ -587,7 +587,7 @@ def sc2CyclicDistMdeg (period a b : Nat) : Nat :=
   if d ≤ period - d then d else period - d
 
 /-- Golden-angle ring phase `(j * 137.508 deg) mod 36.000 deg` in millidegrees. -/
-def sc2GoldenPhase10Mdeg (j : Fin 16) : Nat :=
+def sc2GoldenAngle10Mdeg (j : Fin 16) : Nat :=
   (j.val * 137508) % 36000
 
 

@@ -714,6 +714,25 @@ void render_projective_scene(const uint8_t *printed_ink, int P_side,
   }
 }
 
+// A flat patch leaves a mix of erasures and weak signs at the boundary.
+void test_occlusion_boundary() {
+  DataHarness h;
+  const auto &si = kSizes[2];
+  h.cfg.marker.size = CARACAL_DATA_64B;
+  h.cfg.marker.side_m = 0.14 * si.frame_side / si.printed_side;
+  uint64_t seed = 98032500ULL;
+  uint8_t payload[64], grid[40 * 40];
+  for (auto &byte : payload) byte = static_cast<uint8_t>(splitmix64(seed));
+  int side = 0;
+  REQUIRE(caracal_data_encode_grid(&h.cfg.marker, payload, sizeof(payload), grid,
+                                   sizeof(grid), &side) == CARACAL_OK);
+  render_projective_scene(grid, side, kSceneOcc25, seed, h.image.data(), h.stride);
+  REQUIRE(h.run() == CARACAL_OK && h.count == 1);
+  REQUIRE(h.hit.verify_calls == 1 && h.hit.payload_bytes == sizeof(payload));
+  REQUIRE(std::memcmp(h.hit.payload, payload, sizeof(payload)) == 0);
+  check_pose_valid(h.hit.pose);
+}
+
 void test_projective_torture_and_noise() {
   DataHarness h(384, 384, 392);
   h.cfg.camera.fx = 900.0;
@@ -752,8 +771,9 @@ void test_projective_torture_and_noise() {
           ++passed;
         }
       }
-      if (core_scenes[s_idx] != kSceneOcc25 &&
-          core_scenes[s_idx] != kSceneGlare10) {
+      const bool allow_miss = core_scenes[s_idx] == kSceneGlare10 ||
+                              (core_scenes[s_idx] == kSceneOcc25 && si.size != CARACAL_DATA_64B);
+      if (!allow_miss) {
         REQUIRE(passed == kTrials);
       } else {
         REQUIRE(passed >= 3);
@@ -828,6 +848,7 @@ int main() {
   test_contract_and_abi();
   test_digital_roundtrip_and_backends();
   test_distorted_camera();
+  test_occlusion_boundary();
   test_projective_torture_and_noise();
   return 0;
 }

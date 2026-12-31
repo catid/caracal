@@ -105,7 +105,7 @@ The first frame missed. At 18 cm it read the ID and measured 108 points with all
 
 In that render the detector returned the correct ID with a valid pose in **73 of 84** independent calls, with 11 misses and no wrong IDs. The showcase counts IDs and pose flags. It doesn't apply the depth and lateral error checks above.
 
-To [render the descent](../tools/blender_showcase/README.md#how-do-i-render-the-descent) on Linux, point `CARACAL_LIBRARY` at the shared build's `libcaracal.so`. Use Blender with Cycles, Python with Pillow and the DejaVu fonts. The full video also needs FFmpeg with `libx264`. Start with an empty `CARACAL_TEXTURES_DIR` to regenerate the ID 93 texture. The scene reuses an existing `caracal_sc2_id93.png`.
+To [render the descent](../tools/blender_showcase/README.md#how-do-i-render-the-descent) on Linux, point `CARACAL_LIBRARY` at the shared build's `libcaracal.so`. Use Blender with path tracing, Python with Pillow and the DejaVu fonts. The full video also needs FFmpeg with `libx264`. Start with an empty `CARACAL_TEXTURES_DIR` to regenerate the ID 93 texture. The scene reuses an existing `caracal_sc2_id93.png`.
 
 The [contact sheet](../tools/blender_showcase/README.md#how-do-i-assemble-the-contact-sheet) also needs the full sequence metrics, all 84 detection files, two keyframes, Nimbus Sans and the seven finished stills in `docs/images/`. Recreating those stills from scratch requires additional textures and a local scene layout that the repository doesn't include.
 

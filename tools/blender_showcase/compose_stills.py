@@ -29,7 +29,7 @@ CARDS = [
     ('array16',7,GREEN,'CARACAL_ARRAY16 — FRAMELESS CLOSE-UP TRACKING',
      '16×16 Borderless 64×64 Microgrid (225 X-Saddles)  ·  Zero Frame Needed  ·  198–200/200 (2.0 m → 0.16 m)'),
     ('dpm',17,GOLD,'CARACAL_DPM — POLARITY-INVARIANT BRUSHED METAL',
-     'D4 × {±1} 16-State Signed Orbit (3,664 IDs, d = 24)  ·  600/600 on Inverted Metal (AprilTag / Legacy: 0/600)'),
+     'D4 × {±1} 16-State Signed Orbit (3,664 IDs, d = 24)  ·  600/600 on Inverted Metal (AprilTag 0/600)'),
     ('board',None,GREEN,'CARACAL_CAL — 158° FISHEYE MULTI-CAMERA CALIBRATION',
      'C2 Seam-Linear Local X-Saddles (588 Crossings)  ·  80.3% Outer-20% 170° Recall (2.5× ChArUco)  ·  0 Wrong Labels'),
     ('far',77,VIOLET,'KNOWN-ERASURE LOGO MASK — SOFT ML PUNCTURED DECODE',

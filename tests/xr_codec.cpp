@@ -79,8 +79,8 @@ void compare(const Kernels &ops) {
 // to the 64-check limit. State is the encoder register in forward order.
 int pathCount(const Profile &p, const Channel &c, int cost) {
   using Counts = std::array<int, 32>;
-  std::vector<Counts> old(cost + 1), next(cost + 1);
-  old[0][0] = 1;
+  std::vector<Counts> current(cost + 1), next(cost + 1);
+  current[0][0] = 1;
   int col = 0;
   for (int t = 0; t < p.k() + 5; ++t) {
     std::fill(next.begin(), next.end(), Counts{});
@@ -97,15 +97,15 @@ int pathCount(const Profile &p, const Channel &c, int cost) {
       }
       for (int d = extra; d <= cost; ++d) {
         int &q = next[d][r & 31];
-        q = std::min(q + old[d - extra][r >> 1], kMaxChecks + 1);
+        q = std::min(q + current[d - extra][r >> 1], kMaxChecks + 1);
       }
     }
     col += n;
-    old.swap(next);
+    current.swap(next);
   }
   REQUIRE(col == p.coded);
   int total = 0;
-  for (const auto &d : old)
+  for (const auto &d : current)
     total += d[0];
   return total;
 }

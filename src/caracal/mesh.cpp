@@ -733,11 +733,11 @@ Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
       c.hat[sneg][1] = h1;
       c.hat[sneg][2] = h2;
       c.hat[sneg][3] = h3;
-      const int v0 = abs(int(h0) + int(h1) + int(h2) + int(h3));
-      const int v1 = abs(int(h0) - int(h1) + int(h2) - int(h3));
-      const int v2 = abs(int(h0) + int(h1) - int(h2) - int(h3));
-      const int v3 = abs(int(h0) - int(h1) - int(h2) + int(h3));
-      c.ub[sneg] = max({v0, v1, v2, v3});
+      const int coef0 = abs(int(h0) + int(h1) + int(h2) + int(h3));
+      const int coef1 = abs(int(h0) - int(h1) + int(h2) - int(h3));
+      const int coef2 = abs(int(h0) + int(h1) - int(h2) - int(h3));
+      const int coef3 = abs(int(h0) - int(h1) - int(h2) + int(h3));
+      c.ub[sneg] = max({coef0, coef1, coef2, coef3});
     }
   }
 
@@ -802,9 +802,9 @@ Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
           const int c0 = column(false, 0, B);
           const int c1 = column(false, 1, B);
           const int c2 = column(false, 2, B);
-          const int s0 = cosetPhase(q, 0, B);
-          const int s1 = cosetPhase(q, 1, B) * (a.r ? -1 : 1);
-          const int s2 = cosetPhase(q, 2, B) * (a.r ? -1 : 1);
+          const int s0 = cosetOffset(q, 0, B);
+          const int s1 = cosetOffset(q, 1, B) * (a.r ? -1 : 1);
+          const int s2 = cosetOffset(q, 2, B) * (a.r ? -1 : 1);
           const auto *ht = cells[i].hat[sneg];
           t[c0] = int16_t(t[c0] + ht[0] * s0);
           t[c0 ^ c2] = int16_t(t[c0 ^ c2] + ht[1] * s0 * s2);

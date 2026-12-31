@@ -166,7 +166,7 @@ inline int column(bool sheet, int plane, int i) {
     return columns[plane][(i & 3) + ((i >> 1) & 24)];
   return plane == 0 ? kD4Col[i] : gridFineColumns[plane - 1][i];
 }
-inline int cosetPhase(int q, int plane, int i) {
+inline int cosetOffset(int q, int plane, int i) {
   if (plane == 3)
     return sign(syncMask, i);
   if (plane == 0)
@@ -176,7 +176,7 @@ inline int cosetPhase(int q, int plane, int i) {
 static inline int phase(bool sheet, int plane, int i) {
   if (sheet)
     return sign(offsets[plane][i / 64], i % 64);
-  return cosetPhase(0, plane, i);
+  return cosetOffset(0, plane, i);
 }
 static inline int symbol(bool sheet, int id, int plane, int i) {
   if (sheet) {
@@ -192,7 +192,7 @@ static inline int symbol(bool sheet, int id, int plane, int i) {
   unsigned u15 = kD4IdU15[id];
   int q = int(u15 >> 12);
   unsigned u12 = u15 & 4095u;
-  int s = cosetPhase(q, plane, i);
+  int s = cosetOffset(q, plane, i);
   return (popcount(u12 & unsigned(gridFineColumns[plane - 1][i])) & 1) ? -s : s;
 }
 inline int rotCell8(int i) { return (i % 8) * 8 + 7 - (i / 8); }

@@ -1,4 +1,4 @@
-"""Metre-scale geometry and Cycles materials for the Caracal scenes (Blender 4.3+)."""
+"""Metre-scale geometry and path tracing materials for the Caracal scenes (Blender 4.3+)."""
 import math
 import os
 from pathlib import Path
@@ -46,7 +46,7 @@ def setup_cycles_cpu(scene, width, height, samples=32, view_transform='Standard'
 
 
 def setup_flat_cycles_cpu(scene, width, height, samples=16, exposure=0.0):
-    """Zero-bounce, zero-noise deterministic CPU Cycles setup for crisp flat/cel GIF compression."""
+    """Zero-bounce, zero-noise deterministic CPU path tracing setup for crisp flat/cel GIF compression."""
     setup_cycles_cpu(
         scene, width, height,
         samples=samples,

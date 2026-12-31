@@ -41,12 +41,12 @@ inline int16_t hmax_s16_wasm(v128_t m) {
 template <int d> inline void radix4_wasm(int16_t *t) {
   for (int j = 0; j < 4096; j += 4 * d) {
     for (int i = j; i < j + d; i += 8) {
-      v128_t v0 = wasm_v128_load(t + i);
-      v128_t v1 = wasm_v128_load(t + i + d);
-      v128_t v2 = wasm_v128_load(t + i + 2 * d);
-      v128_t v3 = wasm_v128_load(t + i + 3 * d);
-      v128_t a = wasm_i16x8_add(v0, v1), b = wasm_i16x8_sub(v0, v1);
-      v128_t c = wasm_i16x8_add(v2, v3), e = wasm_i16x8_sub(v2, v3);
+      v128_t lane0 = wasm_v128_load(t + i);
+      v128_t lane1 = wasm_v128_load(t + i + d);
+      v128_t lane2 = wasm_v128_load(t + i + 2 * d);
+      v128_t lane3 = wasm_v128_load(t + i + 3 * d);
+      v128_t a = wasm_i16x8_add(lane0, lane1), b = wasm_i16x8_sub(lane0, lane1);
+      v128_t c = wasm_i16x8_add(lane2, lane3), e = wasm_i16x8_sub(lane2, lane3);
       wasm_v128_store(t + i, wasm_i16x8_add(a, c));
       wasm_v128_store(t + i + d, wasm_i16x8_add(b, e));
       wasm_v128_store(t + i + 2 * d, wasm_i16x8_sub(a, c));
@@ -107,8 +107,8 @@ __attribute__((noinline)) void run_d4_coset_wasm_core(int16_t *t,
   uint64_t cm = kD4Coset[q];
   int16_t *yq = t + 4032;
   for (int j = 0; j < 64; ++j) {
-    int v0 = y[j];
-    yq[j] = int16_t(((cm >> j) & 1ULL) ? -v0 : v0);
+    int lane0 = y[j];
+    yq[j] = int16_t(((cm >> j) & 1ULL) ? -lane0 : lane0);
   }
   [&]<size_t... blk>(std::index_sequence<blk...>) {
     (init_d4_block64_0_wasm<int(blk)>(t + 64 * blk, yq), ...);
@@ -120,12 +120,12 @@ __attribute__((noinline)) void run_d4_coset_wasm_core(int16_t *t,
 
   v128_t m0 = wasm_i16x8_const_splat(0), m1 = m0, m2 = m0, m3 = m0;
   for (int i = 0; i < 1024; i += 8) {
-    v128_t v0 = wasm_v128_load(t + i);
-    v128_t v1 = wasm_v128_load(t + i + 1024);
-    v128_t v2 = wasm_v128_load(t + i + 2048);
-    v128_t v3 = wasm_v128_load(t + i + 3072);
-    v128_t a = wasm_i16x8_add(v0, v1), b = wasm_i16x8_sub(v0, v1);
-    v128_t c = wasm_i16x8_add(v2, v3), e = wasm_i16x8_sub(v2, v3);
+    v128_t lane0 = wasm_v128_load(t + i);
+    v128_t lane1 = wasm_v128_load(t + i + 1024);
+    v128_t lane2 = wasm_v128_load(t + i + 2048);
+    v128_t lane3 = wasm_v128_load(t + i + 3072);
+    v128_t a = wasm_i16x8_add(lane0, lane1), b = wasm_i16x8_sub(lane0, lane1);
+    v128_t c = wasm_i16x8_add(lane2, lane3), e = wasm_i16x8_sub(lane2, lane3);
     v128_t o0 = wasm_i16x8_add(a, c), o1 = wasm_i16x8_add(b, e);
     v128_t o2 = wasm_i16x8_sub(a, c), o3 = wasm_i16x8_sub(b, e);
     wasm_v128_store(t + i, o0);
@@ -228,20 +228,20 @@ void wasm_segment_4tiles(const uint8_t *r0, const uint8_t *r1,
                          const uint8_t *r2, const uint8_t *r3,
                          bool invert, uint32_t &lo_pack, uint32_t &hi_pack,
                          uint32_t &sat_mask4) {
-  v128_t v0 = wasm_v128_load(r0);
-  v128_t v1 = wasm_v128_load(r1);
-  v128_t v2 = wasm_v128_load(r2);
-  v128_t v3 = wasm_v128_load(r3);
+  v128_t lane0 = wasm_v128_load(r0);
+  v128_t lane1 = wasm_v128_load(r1);
+  v128_t lane2 = wasm_v128_load(r2);
+  v128_t lane3 = wasm_v128_load(r3);
   if (invert) {
     const v128_t v255 = wasm_u8x16_const_splat(255);
     const v128_t v245 = wasm_u8x16_const_splat(245);
-    v0 = wasm_u8x16_min(v245, wasm_i8x16_sub(v255, v0));
-    v1 = wasm_u8x16_min(v245, wasm_i8x16_sub(v255, v1));
-    v2 = wasm_u8x16_min(v245, wasm_i8x16_sub(v255, v2));
-    v3 = wasm_u8x16_min(v245, wasm_i8x16_sub(v255, v3));
+    lane0 = wasm_u8x16_min(v245, wasm_i8x16_sub(v255, lane0));
+    lane1 = wasm_u8x16_min(v245, wasm_i8x16_sub(v255, lane1));
+    lane2 = wasm_u8x16_min(v245, wasm_i8x16_sub(v255, lane2));
+    lane3 = wasm_u8x16_min(v245, wasm_i8x16_sub(v255, lane3));
   }
-  v128_t mn = wasm_u8x16_min(wasm_u8x16_min(v0, v1), wasm_u8x16_min(v2, v3));
-  v128_t mx = wasm_u8x16_max(wasm_u8x16_max(v0, v1), wasm_u8x16_max(v2, v3));
+  v128_t mn = wasm_u8x16_min(wasm_u8x16_min(lane0, lane1), wasm_u8x16_min(lane2, lane3));
+  v128_t mx = wasm_u8x16_max(wasm_u8x16_max(lane0, lane1), wasm_u8x16_max(lane2, lane3));
 
   mn = wasm_u8x16_min(mn, wasm_u32x4_shr(mn, 16));
   mn = wasm_u8x16_min(mn, wasm_u32x4_shr(mn, 8));
@@ -255,10 +255,10 @@ void wasm_segment_4tiles(const uint8_t *r0, const uint8_t *r1,
 
   const v128_t v246 = wasm_u8x16_splat(246);
   const v128_t vz = wasm_i8x16_const_splat(0);
-  v128_t s = wasm_i8x16_sub(wasm_i8x16_sub(vz, wasm_u8x16_ge(v0, v246)),
-                            wasm_u8x16_ge(v1, v246));
-  s = wasm_i8x16_sub(wasm_i8x16_sub(s, wasm_u8x16_ge(v2, v246)),
-                     wasm_u8x16_ge(v3, v246));
+  v128_t s = wasm_i8x16_sub(wasm_i8x16_sub(vz, wasm_u8x16_ge(lane0, v246)),
+                            wasm_u8x16_ge(lane1, v246));
+  s = wasm_i8x16_sub(wasm_i8x16_sub(s, wasm_u8x16_ge(lane2, v246)),
+                     wasm_u8x16_ge(lane3, v246));
   v128_t sat4 = wasm_u32x4_extadd_pairwise_u16x8(wasm_u16x8_extadd_pairwise_u8x16(s));
   sat_mask4 = uint32_t(wasm_i32x4_bitmask(wasm_u32x4_ge(sat4, wasm_i32x4_const_splat(7))));
 }

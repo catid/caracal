@@ -16,7 +16,7 @@
 namespace caracal {
 namespace {
 
-using namespace sc2_v21;
+using namespace sc2;
 
 struct Vec2 {
   double x = 0.0;
@@ -516,7 +516,7 @@ template <class T> struct Slice {
 };
 
 // ============================================================================
-// Physical 100%-Binary V2_SC2_v21_Framed Artwork Sampler
+// Physical 100%-Binary Framed SC2 Artwork Sampler
 // ============================================================================
 inline void tier_m_cell_info(int id, int ix_m, int iy_m, bool &active,
                              double &cx_m, double &cy_m,
@@ -525,18 +525,18 @@ inline void tier_m_cell_info(int id, int ix_m, int iy_m, bool &active,
   active = false;
   if (unsigned(ix_m) >= 64u || unsigned(iy_m) >= 64u)
     return;
-  cx_m = (double(ix_m) + 0.5 - 32.0) * kV21TierMPitchU;
-  cy_m = (double(iy_m) + 0.5 - 32.0) * kV21TierMPitchU;
-  if (std::hypot(cx_m, cy_m) + 0.47 * kV21TierMPitchU > kV21TierMRadMaxU)
+  cx_m = (double(ix_m) + 0.5 - 32.0) * kSc2TierMPitchU;
+  cy_m = (double(iy_m) + 0.5 - 32.0) * kSc2TierMPitchU;
+  if (std::hypot(cx_m, cy_m) + 0.47 * kSc2TierMPitchU > kSc2TierMRadMaxU)
     return;
   active = true;
   const uint8_t symA = kAlg.address_sym(ix_m, iy_m);
   const int b = (ix_m % 3) + 3 * (iy_m % 3);
   const uint8_t symD = symA ^ kAlg.id_cw[id & 0xFFF][b];
-  ax_m = cx_m + kV21AddrOrbitR * kV21TierMPitchU * kCos8[symA];
-  ay_m = cy_m + kV21AddrOrbitR * kV21TierMPitchU * kSin8[symA];
-  dx_m = cx_m + kV21PayOrbitR  * kV21TierMPitchU * kCos8Pay[symD];
-  dy_m = cy_m + kV21PayOrbitR  * kV21TierMPitchU * kSin8Pay[symD];
+  ax_m = cx_m + kSc2AddrOrbitR * kSc2TierMPitchU * kCos8[symA];
+  ay_m = cy_m + kSc2AddrOrbitR * kSc2TierMPitchU * kSin8[symA];
+  dx_m = cx_m + kSc2PayOrbitR  * kSc2TierMPitchU * kCos8Pay[symD];
+  dy_m = cy_m + kSc2PayOrbitR  * kSc2TierMPitchU * kSin8Pay[symD];
 }
 
 inline bool tier_f_cell_punctured(int id, int ix_f, int iy_f, double cx_f,
@@ -546,18 +546,18 @@ inline bool tier_f_cell_punctured(int id, int ix_f, int iy_f, double cx_f,
   const uint8_t symDf = symAf ^ kAlg.id_cw[id & 0xFFF][bf];
   const Vec2 fc[3] = {
       {cx_f, cy_f},
-      {cx_f + kV21AddrOrbitR * kV21TierFPitchU * kCos8[symAf],
-       cy_f + kV21AddrOrbitR * kV21TierFPitchU * kSin8[symAf]},
-      {cx_f + kV21PayOrbitR  * kV21TierFPitchU * kCos8Pay[symDf],
-       cy_f + kV21PayOrbitR  * kV21TierFPitchU * kSin8Pay[symDf]}};
+      {cx_f + kSc2AddrOrbitR * kSc2TierFPitchU * kCos8[symAf],
+       cy_f + kSc2AddrOrbitR * kSc2TierFPitchU * kSin8[symAf]},
+      {cx_f + kSc2PayOrbitR  * kSc2TierFPitchU * kCos8Pay[symDf],
+       cy_f + kSc2PayOrbitR  * kSc2TierFPitchU * kSin8Pay[symDf]}};
   const double fr[3] = {
-      kV21BullRingOutR * kV21TierFPitchU,
-      kV21AddrDiscR    * kV21TierFPitchU,
-      kV21PayDiscR     * kV21TierFPitchU};
-  const double moat = 0.14 * kV21TierFPitchU;
+      kSc2BullRingOutR * kSc2TierFPitchU,
+      kSc2AddrDiscR    * kSc2TierFPitchU,
+      kSc2PayDiscR     * kSc2TierFPitchU};
+  const double moat = 0.14 * kSc2TierFPitchU;
 
-  const double fx_m = cx_f / kV21TierMPitchU + 32.0;
-  const double fy_m = cy_f / kV21TierMPitchU + 32.0;
+  const double fx_m = cx_f / kSc2TierMPitchU + 32.0;
+  const double fy_m = cy_f / kSc2TierMPitchU + 32.0;
   const int ix_m = int(std::floor(fx_m));
   const int iy_m = int(std::floor(fy_m));
   for (int dy = -1; dy <= 1; ++dy) {
@@ -569,9 +569,9 @@ inline bool tier_f_cell_punctured(int id, int ix_f, int iy_f, double cx_f,
         continue;
       const Vec2 mc[3] = {{cmx, cmy}, {amx, amy}, {dmx, dmy}};
       const double mr[3] = {
-          kV21BullRingOutR * kV21TierMPitchU,
-          kV21AddrDiscR    * kV21TierMPitchU,
-          kV21PayDiscR     * kV21TierMPitchU};
+          kSc2BullRingOutR * kSc2TierMPitchU,
+          kSc2AddrDiscR    * kSc2TierMPitchU,
+          kSc2PayDiscR     * kSc2TierMPitchU};
       for (int i = 0; i < 3; ++i)
         for (int j = 0; j < 3; ++j)
           if (std::hypot(fc[i].x - mc[j].x, fc[i].y - mc[j].y) <= fr[i] + mr[j] + moat)
@@ -586,23 +586,23 @@ inline bool sample_bullseye_cell_local(uint8_t symA, uint8_t symD, double dx,
   const double d2 = dx * dx + dy * dy;
   if (d2 > 0.465 * 0.465)
     return false;
-  if (d2 <= kV21BullCoreR * kV21BullCoreR)
+  if (d2 <= kSc2BullCoreR * kSc2BullCoreR)
     return true;
-  if (d2 >= kV21BullMoatInR * kV21BullMoatInR &&
-      d2 <= kV21BullRingOutR * kV21BullRingOutR)
+  if (d2 >= kSc2BullMoatInR * kSc2BullMoatInR &&
+      d2 <= kSc2BullRingOutR * kSc2BullRingOutR)
     return true;
-  const double dax = dx - kV21AddrOrbitR * kCos8[symA];
-  const double day = dy - kV21AddrOrbitR * kSin8[symA];
-  if (dax * dax + day * day <= kV21AddrDiscR * kV21AddrDiscR)
+  const double dax = dx - kSc2AddrOrbitR * kCos8[symA];
+  const double day = dy - kSc2AddrOrbitR * kSin8[symA];
+  if (dax * dax + day * day <= kSc2AddrDiscR * kSc2AddrDiscR)
     return true;
-  const double ddx = dx - kV21PayOrbitR * kCos8Pay[symD];
-  const double ddy = dy - kV21PayOrbitR * kSin8Pay[symD];
-  return (ddx * ddx + ddy * ddy <= kV21PayDiscR * kV21PayDiscR);
+  const double ddx = dx - kSc2PayOrbitR * kCos8Pay[symD];
+  const double ddy = dy - kSc2PayOrbitR * kSin8Pay[symD];
+  return (ddx * ddx + ddy * ddy <= kSc2PayDiscR * kSc2PayDiscR);
 }
 
 // Returns ink coverage in [0.0, 1.0]: 1.0 = pure dark ink, 0.0 = pure white background,
 // or analytical mean ink fraction in (0, 1) when foot_u exceeds micro-tier Nyquist pitch.
-inline double sample_sc2_v21_ink_frac(int id, double u, double v,
+inline double sample_sc2_ink_frac(int id, double u, double v,
                                       double foot_u) noexcept {
   const double mu = std::max(std::fabs(u), std::fabs(v));
   if (mu > 0.496)
@@ -661,17 +661,17 @@ inline double sample_sc2_v21_ink_frac(int id, double u, double v,
   }
 
   // 3. Disjoint Punctured-Moat Self-Indexing Bullseye Micro-Field (r <= 0.0785 S)
-  if (foot_u > 0.48 * kV21TierMPitchU)
-    return kV21BullMeanInk;
+  if (foot_u > 0.48 * kSc2TierMPitchU)
+    return kSc2BullMeanInk;
   {
-    const double fx_m = u / kV21TierMPitchU + 32.0;
-    const double fy_m = v / kV21TierMPitchU + 32.0;
+    const double fx_m = u / kSc2TierMPitchU + 32.0;
+    const double fy_m = v / kSc2TierMPitchU + 32.0;
     const int ix_m = int(std::floor(fx_m));
     const int iy_m = int(std::floor(fy_m));
     if (unsigned(ix_m) < 64u && unsigned(iy_m) < 64u) {
-      const double cx_m = (double(ix_m) + 0.5 - 32.0) * kV21TierMPitchU;
-      const double cy_m = (double(iy_m) + 0.5 - 32.0) * kV21TierMPitchU;
-      if (std::hypot(cx_m, cy_m) + 0.47 * kV21TierMPitchU <= kV21TierMRadMaxU) {
+      const double cx_m = (double(ix_m) + 0.5 - 32.0) * kSc2TierMPitchU;
+      const double cy_m = (double(iy_m) + 0.5 - 32.0) * kSc2TierMPitchU;
+      if (std::hypot(cx_m, cy_m) + 0.47 * kSc2TierMPitchU <= kSc2TierMRadMaxU) {
         const uint8_t symA = kAlg.address_sym(ix_m, iy_m);
         const int b = (ix_m % 3) + 3 * (iy_m % 3);
         const uint8_t symD = symA ^ kAlg.id_cw[id & 0xFFF][b];
@@ -682,17 +682,17 @@ inline double sample_sc2_v21_ink_frac(int id, double u, double v,
     }
   }
 
-  if (r <= kV21TierFRadMaxU) {
-    if (foot_u > 0.48 * kV21TierFPitchU)
-      return 0.78 * kV21BullMeanInk;
-    const double fx_f = u / kV21TierFPitchU + 128.0;
-    const double fy_f = v / kV21TierFPitchU + 128.0;
+  if (r <= kSc2TierFRadMaxU) {
+    if (foot_u > 0.48 * kSc2TierFPitchU)
+      return 0.78 * kSc2BullMeanInk;
+    const double fx_f = u / kSc2TierFPitchU + 128.0;
+    const double fy_f = v / kSc2TierFPitchU + 128.0;
     const int ix_f = int(std::floor(fx_f));
     const int iy_f = int(std::floor(fy_f));
     if (unsigned(ix_f) < 256u && unsigned(iy_f) < 256u) {
-      const double cx_f = (double(ix_f) + 0.5 - 128.0) * kV21TierFPitchU;
-      const double cy_f = (double(iy_f) + 0.5 - 128.0) * kV21TierFPitchU;
-      if (std::hypot(cx_f, cy_f) + 0.47 * kV21TierFPitchU <= kV21TierFRadMaxU &&
+      const double cx_f = (double(ix_f) + 0.5 - 128.0) * kSc2TierFPitchU;
+      const double cy_f = (double(iy_f) + 0.5 - 128.0) * kSc2TierFPitchU;
+      if (std::hypot(cx_f, cy_f) + 0.47 * kSc2TierFPitchU <= kSc2TierFRadMaxU &&
           !tier_f_cell_punctured(id, ix_f, iy_f, cx_f, cy_f)) {
         const uint8_t symA = kAlg.address_sym(64 + ix_f, iy_f);
         const int b = ((64 + ix_f) % 3) + 3 * (iy_f % 3);
@@ -1083,7 +1083,7 @@ inline bool measure_isolated_disc(const uint8_t *gray, int W, int H,
   return true;
 }
 
-inline bool decode_id_9_4_6_v21(const double sym_ll[9][8],
+inline bool decode_id_9_4_6(const double sym_ll[9][8],
                                 const int hard_votes[9][8],
                                 double total_pos_ll, int total_obs,
                                 int min_active_coords, double min_margin,
@@ -1150,7 +1150,7 @@ inline bool decode_id_9_4_6_v21(const double sym_ll[9][8],
   return true;
 }
 
-SC2_NOINLINE bool check_single_ring_primaries_v21(
+SC2_NOINLINE bool check_single_ring_primaries(
     const uint8_t *gray, int W, int H, int j, const double H_pad[3][3],
     Vec2 *out_ring_uv, Vec2 *out_ring_px, int &out_n_ring,
     int &out_prim_vis_resolved, int &out_empty_checked, int &out_empty_dark,
@@ -1274,7 +1274,7 @@ SC2_NOINLINE bool check_single_ring_primaries_v21(
   return true;
 }
 
-SC2_NOINLINE bool decode_rings_from_homography_v21(
+SC2_NOINLINE bool decode_rings_from_homography(
     const uint8_t *gray, int W, int H, const double H_pad[3][3],
     double sym_ll_accum[9][8], int hard_votes[9][8], double &out_total_pos_ll,
     int &out_valid_sectors, int &out_prim_verified, int &out_rings_verified,
@@ -1294,7 +1294,7 @@ SC2_NOINLINE bool decode_rings_from_homography_v21(
   for (int j = 0; j < kNumRings; ++j) {
     Vec2 r_uv[18], r_px[18];
     int n_r = 0, vis_res = 0, e_chk = 0, e_drk = 0;
-    if (!check_single_ring_primaries_v21(gray, W, H, j, H_pad, r_uv, r_px, n_r,
+    if (!check_single_ring_primaries(gray, W, H, j, H_pad, r_uv, r_px, n_r,
                                          vis_res, e_chk, e_drk, false)) {
       if (vis_res >= 12 && e_drk >= 2)
         ++out_resolved_failed_rings;
@@ -1531,14 +1531,14 @@ SC2_NOINLINE bool decode_bullseye_micro_from_homography(
 
     double a_val[8], a_mid[8], d_val[8], d_mid[8];
     for (int m = 0; m < 8; ++m) {
-      a_val[m] = sample_disc5(bu + kV21AddrOrbitR * kCos8[m],
-                              bv + kV21AddrOrbitR * kSin8[m], 0.022);
-      a_mid[m] = bilerp_safe(bu + kV21AddrOrbitR * kCos8Mid[m],
-                             bv + kV21AddrOrbitR * kSin8Mid[m]);
-      d_val[m] = sample_disc5(bu + kV21PayOrbitR * kCos8Pay[m],
-                              bv + kV21PayOrbitR * kSin8Pay[m], 0.024);
-      d_mid[m] = bilerp_safe(bu + kV21PayOrbitR * kCos8PayMid[m],
-                             bv + kV21PayOrbitR * kSin8PayMid[m]);
+      a_val[m] = sample_disc5(bu + kSc2AddrOrbitR * kCos8[m],
+                              bv + kSc2AddrOrbitR * kSin8[m], 0.022);
+      a_mid[m] = bilerp_safe(bu + kSc2AddrOrbitR * kCos8Mid[m],
+                             bv + kSc2AddrOrbitR * kSin8Mid[m]);
+      d_val[m] = sample_disc5(bu + kSc2PayOrbitR * kCos8Pay[m],
+                              bv + kSc2PayOrbitR * kSin8Pay[m], 0.024);
+      d_mid[m] = bilerp_safe(bu + kSc2PayOrbitR * kCos8PayMid[m],
+                             bv + kSc2PayOrbitR * kSin8PayMid[m]);
     }
 
     double a_drops[8], d_drops[8];
@@ -1788,7 +1788,7 @@ SC2_NOINLINE bool decode_bullseye_micro_from_homography(
   out_px.clear();
   int addr_agree = 0, addr_tot = 0;
   const int n_side = (win.tier == 0) ? 64 : 256;
-  const double uP = (win.tier == 0) ? kV21TierMPitchU : kV21TierFPitchU;
+  const double uP = (win.tier == 0) ? kSc2TierMPitchU : kSc2TierFPitchU;
   const int x_base = (win.tier == 0) ? 0 : 64;
   const int ang_shift = (8 - 2 * win.rot) & 7;
 
@@ -1828,7 +1828,7 @@ SC2_NOINLINE bool decode_bullseye_micro_from_homography(
 
   int best_id = -1;
   double margin = 0.0;
-  if (!decode_id_9_4_6_v21(sym_ll, pay_hard_votes, total_pos_ll, addr_tot,
+  if (!decode_id_9_4_6(sym_ll, pay_hard_votes, total_pos_ll, addr_tot,
                            (addr_tot >= 10 ? 8 : 7), 5.5, 0.61, false, best_id,
                            margin))
     return false;
@@ -2336,7 +2336,7 @@ inline bool hull_to_quad_allow_clip(const Vec2 *hull, int n, int W, int H,
   return true;
 }
 
-inline bool quad_nyquist_ok_v21(const Vec2 q[4]) noexcept {
+inline bool quad_nyquist_ok(const Vec2 q[4]) noexcept {
   double min_el = 1e9, max_el = 0.0, shoelace = 0.0;
   for (int k = 0; k < 4; ++k) {
     const int kn = (k + 1) & 3;
@@ -2350,12 +2350,12 @@ inline bool quad_nyquist_ok_v21(const Vec2 q[4]) noexcept {
   return (min_el >= 16.0 && min_perp_h >= 16.0 && max_el <= 7.6 * min_perp_h);
 }
 
-SC2_NOINLINE bool decode_v2_framed_from_quad(
+SC2_NOINLINE bool decode_framed_from_quad(
     const uint8_t *gray, int W, int H, const Vec2 quad_init[4],
     int &psf_budget, const caracal_camera_t &cam, double side_m,
     FrameDecodeWork &fw, Slice<Vec2> &out_uv, Slice<Vec2> &out_px,
     Sc2Lock &out_lock) noexcept {
-  if (!quad_nyquist_ok_v21(quad_init))
+  if (!quad_nyquist_ok(quad_init))
     return false;
 
   Vec2 quad[4] = {quad_init[0], quad_init[1], quad_init[2], quad_init[3]};
@@ -2510,7 +2510,7 @@ SC2_NOINLINE bool decode_v2_framed_from_quad(
         ref_q[e].x > W + 260 || ref_q[e].y > H + 260)
       return false;
   }
-  if (!quad_nyquist_ok_v21(ref_q))
+  if (!quad_nyquist_ok(ref_q))
     return false;
 
   const Vec2 uv4[4] = {{-0.496, -0.496}, {0.496, -0.496}, {0.496, 0.496}, {-0.496, 0.496}};
@@ -3033,11 +3033,11 @@ SC2_NOINLINE bool run_o5_tracked(const uint8_t *gray, int W, int H,
     Slice<Vec2> puv, ppx;
     puv.init(ow->puv_buf, 256);
     ppx.init(ow->ppx_buf, 256);
-    if (decode_rings_from_homography_v21(gray, W, H, Hp, sym_ll, hvotes, tot_ll,
+    if (decode_rings_from_homography(gray, W, H, Hp, sym_ll, hvotes, tot_ll,
                                          nsec, nprim, nr, nfail, puv, ppx)) {
       int bid = -1;
       double mrg = 0.0;
-      if (decode_id_9_4_6_v21(sym_ll, hvotes, tot_ll, nsec, 7, 5.4, 0.60,
+      if (decode_id_9_4_6(sym_ll, hvotes, tot_ll, nsec, 7, 5.4, 0.60,
                               (nr == 1 && nfail == 0), bid, mrg)) {
         Mat3 R_fit;
         Vec3 t_fit;
@@ -3063,7 +3063,7 @@ SC2_NOINLINE bool run_o5_tracked(const uint8_t *gray, int W, int H,
   if (invert3x3(Hp, Hinv)) {
     const double fg = hp_fg();
     for (int tier : {1, 0}) {
-      const double uP = (tier == 0) ? kV21TierMPitchU : kV21TierFPitchU;
+      const double uP = (tier == 0) ? kSc2TierMPitchU : kSc2TierFPitchU;
       const double den0 = Hinv[2][0] * (W * 0.5) + Hinv[2][1] * (H * 0.5) + Hinv[2][2];
       if (std::fabs(den0) < 1e-8)
         continue;
@@ -3112,7 +3112,7 @@ SC2_NOINLINE bool run_o5_tracked(const uint8_t *gray, int W, int H,
                 (Hp[1][0] * fuv[k].x + Hp[1][1] * fuv[k].y + Hp[1][2]) / dn};
     }
     int o5_psf = 1;
-    if (ok_f && decode_v2_framed_from_quad(gray, W, H, fpx, o5_psf, cam, side_m,
+    if (ok_f && decode_framed_from_quad(gray, W, H, fpx, o5_psf, cam, side_m,
                                            ow->fw, out_uv, out_px, out_lock))
       return true;
   }
@@ -3297,7 +3297,7 @@ SC2_NOINLINE bool run_path_a_rings(const uint8_t *gray, int W, int H,
       return false;
     Vec2 r_uv[18], r_px[18];
     int n_r = 0, vis_res = 0, e_chk = 0, e_drk = 0;
-    if (!check_single_ring_primaries_v21(gray, W, H, seed_j, H_seed, r_uv, r_px,
+    if (!check_single_ring_primaries(gray, W, H, seed_j, H_seed, r_uv, r_px,
                                          n_r, vis_res, e_chk, e_drk, true))
       return false;
 
@@ -3329,7 +3329,7 @@ SC2_NOINLINE bool run_path_a_rings(const uint8_t *gray, int W, int H,
     Slice<Vec2> puv, ppx;
     puv.init(rw->puv_buf, 256);
     ppx.init(rw->ppx_buf, 256);
-    if (!decode_rings_from_homography_v21(gray, W, H, H_cur, sym_ll, hvotes,
+    if (!decode_rings_from_homography(gray, W, H, H_cur, sym_ll, hvotes,
                                           tot_ll, nsec, nprim, nr, nfail, puv,
                                           ppx))
       return false;
@@ -3341,7 +3341,7 @@ SC2_NOINLINE bool run_path_a_rings(const uint8_t *gray, int W, int H,
       Slice<Vec2> puv2, ppx2;
       puv2.init(rw->puv2_buf, 256);
       ppx2.init(rw->ppx2_buf, 256);
-      if (decode_rings_from_homography_v21(gray, W, H, H_pol, sym_ll2, hvotes2,
+      if (decode_rings_from_homography(gray, W, H, H_pol, sym_ll2, hvotes2,
                                            tot_ll2, nsec2, nprim2, nr2, nfail2,
                                            puv2, ppx2)) {
         std::memcpy(sym_ll, sym_ll2, sizeof(sym_ll));
@@ -3373,7 +3373,7 @@ SC2_NOINLINE bool run_path_a_rings(const uint8_t *gray, int W, int H,
 
     int bid = -1;
     double mrg = 0.0;
-    if (!decode_id_9_4_6_v21(sym_ll, hvotes, tot_ll, nsec,
+    if (!decode_id_9_4_6(sym_ll, hvotes, tot_ll, nsec,
                              clipped_single ? 8 : 7,
                              subpx_far ? 4.6 : (single_res ? 11.2 : 5.5),
                              subpx_far ? 0.54 : (single_res ? 0.67 : 0.61),
@@ -3628,12 +3628,12 @@ SC2_NOINLINE bool run_path_a_rings(const uint8_t *gray, int W, int H,
             const double ar_rat = pool[cand].area / std::max(1.0, pool[chain[sc - 1]].area);
             if (ar_rat < 0.45 || ar_rat > 2.20)
               continue;
-            const Vec2 v2{rw->ppts[cand].x - pb.x, rw->ppts[cand].y - pb.y};
-            const double dc = std::hypot(v2.x, v2.y);
+            const Vec2 candidateDir{rw->ppts[cand].x - pb.x, rw->ppts[cand].y - pb.y};
+            const double dc = std::hypot(candidateDir.x, candidateDir.y);
             if (dc < 0.60 * dp || dc > 1.62 * dp)
               continue;
-            const double cross = (dir.x * v2.y - dir.y * v2.x) / (dp * dc);
-            const double dot = (dir.x * v2.x + dir.y * v2.y) / (dp * dc);
+            const double cross = (dir.x * candidateDir.y - dir.y * candidateDir.x) / (dp * dc);
+            const double dot = (dir.x * candidateDir.x + dir.y * candidateDir.y) / (dp * dc);
             if (cross < 0.06 || cross > 0.74 || dot < 0.54)
               continue;
             const double cost = std::fabs(dc - dp) / dp + 0.35 * std::fabs(cross - 0.34);
@@ -4065,7 +4065,7 @@ SC2_NOINLINE bool run_path_c_frame(const uint8_t *gray, int W, int H,
           Vec2 quad[4];
           if (hull_to_quad_allow_clip(hull_pts, nh, W, H, fcands[sl].clipped,
                                       *fw, quad) &&
-              decode_v2_framed_from_quad(gray, W, H, quad, psf_pass_budget, cam,
+              decode_framed_from_quad(gray, W, H, quad, psf_pass_budget, cam,
                                          side_m, *fw, out_uv, out_px, out_lock))
             return true;
         }
@@ -4211,7 +4211,7 @@ SC2_NOINLINE bool run_path_c_frame(const uint8_t *gray, int W, int H,
             hull_pts[k] = bpts[hull_buf[k]];
           Vec2 quad[4];
           if (hull_to_quad_allow_clip(hull_pts, nh, W, H, brd, *fw, quad) &&
-              decode_v2_framed_from_quad(gray, W, H, quad, psf_tile_budget, cam,
+              decode_framed_from_quad(gray, W, H, quad, psf_tile_budget, cam,
                                          side_m, *fw, out_uv, out_px, out_lock))
             return true;
         }
@@ -4399,9 +4399,9 @@ SC2_NOINLINE void polish_winning_correspondences(
     } else {
       const int tier = (io_lock.tier == 2) ? 0 : 1;
       const int Nc = (tier == 0) ? 64 : 256;
-      const double uP = (tier == 0) ? kV21TierMPitchU : kV21TierFPitchU;
-      const double r_max = (tier == 0) ? kV21TierMRadMaxU : kV21TierFRadMaxU;
-      const double r_disk_u = kV21BullDebiasR * uP;
+      const double uP = (tier == 0) ? kSc2TierMPitchU : kSc2TierFPitchU;
+      const double r_max = (tier == 0) ? kSc2TierMRadMaxU : kSc2TierFRadMaxU;
+      const double r_disk_u = kSc2BullDebiasR * uP;
       const double r_iso_u = 0.215 * uP;
 
       // Bound index window around camera FOV to stay O(visible cells) on 256x256 Tier F
@@ -4484,7 +4484,7 @@ SC2_NOINLINE void polish_winning_correspondences(
   }
 }
 
-SC2_NOINLINE bool detect_sc2_v21_core(
+SC2_NOINLINE bool detect_sc2_core(
     const uint8_t *gray, int W, int H, const caracal_camera_t &cam,
     double side_m, const Mat3 *prior_R, const Vec3 *prior_t, uint32_t *sat,
     RichBlob *blob_mem, Vec2 *uv_mem, Vec2 *px_mem, size_t max_runs,
@@ -4734,7 +4734,7 @@ int sc2_ink(int id, double width, double u, double v) noexcept {
       !std::isfinite(u) || !std::isfinite(v) || std::fabs(u) > 0.5 ||
       std::fabs(v) > 0.5)
     return -1;
-  return sample_sc2_v21_ink_frac(id, u, v, 0.0) >= 0.5 ? 0 : 1;
+  return sample_sc2_ink_frac(id, u, v, 0.0) >= 0.5 ? 0 : 1;
 }
 
 SC2_NOINLINE caracal_status_t sc2_render_gray(const caracal_render_options_t *o,
@@ -4764,7 +4764,7 @@ SC2_NOINLINE caracal_status_t sc2_render_gray(const caracal_render_options_t *o,
         for (int i = 0; i < 4; ++i) {
           const double u = (double(x) + (double(i) + 0.5) * 0.25 - double(n) * 0.5) * step;
           if (!logo_blank(*o, u, v))
-            ink_sum += sample_sc2_v21_ink_frac(id, u, v, step);
+            ink_sum += sample_sc2_ink_frac(id, u, v, step);
         }
       }
       const double dn = white - span * (ink_sum * 0.0625);
@@ -4833,9 +4833,9 @@ SC2_NOINLINE caracal_status_t sc2_render_svg(const caracal_render_options_t *o,
     const double u0 = -0.436 + (kCells32[cidx][0] + 0.06) * 0.109;
     const double u1 = -0.436 + (kCells32[cidx][0] + 0.94) * 0.109;
     const double v0 = -0.436 + (kCells32[cidx][1] + 0.06) * 0.109;
-    const double v1 = -0.436 + (kCells32[cidx][1] + 0.94) * 0.109;
+    const double vBottom = -0.436 + (kCells32[cidx][1] + 0.94) * 0.109;
     a.rect_path((u0 + 0.5) * side, (v0 + 0.5) * side,
-                (u1 + 0.5) * side, (v1 + 0.5) * side);
+                (u1 + 0.5) * side, (vBottom + 0.5) * side);
   }
 
   // 3. 4 Disjoint [9, 4, 6]_8 + 18-Primary concentric rings
@@ -4865,9 +4865,9 @@ SC2_NOINLINE caracal_status_t sc2_render_svg(const caracal_render_options_t *o,
   // 4. Concentric bullseye micro-field (Tier M & physical large-pad Tier F)
   for (int tier = 0; tier < 2; ++tier) {
     const int Nc = (tier == 0) ? 64 : 256;
-    const double uP = (tier == 0) ? kV21TierMPitchU : kV21TierFPitchU;
-    const double r_max = (tier == 0) ? kV21TierMRadMaxU : kV21TierFRadMaxU;
-    if (2.0 * kV21AddrDiscR * uP * o->side_mm < 0.10)
+    const double uP = (tier == 0) ? kSc2TierMPitchU : kSc2TierFPitchU;
+    const double r_max = (tier == 0) ? kSc2TierMRadMaxU : kSc2TierFRadMaxU;
+    if (2.0 * kSc2AddrDiscR * uP * o->side_mm < 0.10)
       continue;
     const int x_base = (tier == 0) ? 0 : 64;
     for (int iy = 0; iy < Nc; ++iy) {
@@ -4883,21 +4883,21 @@ SC2_NOINLINE caracal_status_t sc2_render_svg(const caracal_render_options_t *o,
         const uint8_t symA = kAlg.address_sym(x_base + ix, iy);
         const int b = ((x_base + ix) % 3) + 3 * (iy % 3);
         const uint8_t symD = symA ^ kAlg.id_cw[id & 0xFFF][b];
-        const double ax = cx + kV21AddrOrbitR * uP * kCos8[symA];
-        const double ay = cy + kV21AddrOrbitR * uP * kSin8[symA];
-        const double dx = cx + kV21PayOrbitR  * uP * kCos8Pay[symD];
-        const double dy = cy + kV21PayOrbitR  * uP * kSin8Pay[symD];
+        const double ax = cx + kSc2AddrOrbitR * uP * kCos8[symA];
+        const double ay = cy + kSc2AddrOrbitR * uP * kSin8[symA];
+        const double dx = cx + kSc2PayOrbitR  * uP * kCos8Pay[symD];
+        const double dy = cy + kSc2PayOrbitR  * uP * kSin8Pay[symD];
 
         const double sx = (cx + 0.5) * side, sy = (cy + 0.5) * side;
-        a.circle_path(sx, sy, kV21BullRingOutR * uP * side, false);
-        a.circle_path(sx, sy, kV21BullMoatInR  * uP * side, true);
-        a.circle_path(sx, sy, kV21BullCoreR    * uP * side, false);
+        a.circle_path(sx, sy, kSc2BullRingOutR * uP * side, false);
+        a.circle_path(sx, sy, kSc2BullMoatInR  * uP * side, true);
+        a.circle_path(sx, sy, kSc2BullCoreR    * uP * side, false);
         if (!logo_blank(*o, ax, ay))
           a.circle_path((ax + 0.5) * side, (ay + 0.5) * side,
-                        kV21AddrDiscR * uP * side, false);
+                        kSc2AddrDiscR * uP * side, false);
         if (!logo_blank(*o, dx, dy))
           a.circle_path((dx + 0.5) * side, (dy + 0.5) * side,
-                        kV21PayDiscR * uP * side, false);
+                        kSc2PayDiscR * uP * side, false);
       }
     }
   }
@@ -5007,7 +5007,7 @@ SC2_NOINLINE int sc2_detect_one(const caracal_config_t &cfg,
       pt = &t_pr;
     }
 
-    return detect_sc2_v21_core(img, w, h, pcam, cfg.side_m, pR, pt, sat,
+    return detect_sc2_core(img, w, h, pcam, cfg.side_m, pR, pt, sat,
                                blob_mem, uv_mem, px_mem, max_runs, phase_arena,
                                mir, inv, out, out_obj_xy);
   };
@@ -5252,15 +5252,15 @@ SC2_NOINLINE int sc2_extract_points(const caracal_config_t &cfg,
     }
   } else {
     const int max_tier =
-        (2.0 * kV21AddrDiscR * kV21TierFPitchU * (cfg.side_m * 1000.0) >= 0.10 ||
+        (2.0 * kSc2AddrDiscR * kSc2TierFPitchU * (cfg.side_m * 1000.0) >= 0.10 ||
          det.tier >= 3)
             ? 2
             : 1;
     for (int tier = 0; tier < max_tier && count < cap; ++tier) {
       const int Nc = (tier == 0) ? 64 : 256;
-      const double uP = (tier == 0) ? kV21TierMPitchU : kV21TierFPitchU;
-      const double r_max = (tier == 0) ? kV21TierMRadMaxU : kV21TierFRadMaxU;
-      const double r_disk_u = kV21BullDebiasR * uP;
+      const double uP = (tier == 0) ? kSc2TierMPitchU : kSc2TierFPitchU;
+      const double r_max = (tier == 0) ? kSc2TierMRadMaxU : kSc2TierFRadMaxU;
+      const double r_disk_u = kSc2BullDebiasR * uP;
       const double r_iso_u = 0.215 * uP;
       for (int iy = 0; iy < Nc && count < cap; ++iy) {
         const double vn = (double(iy) + 0.5 - 0.5 * Nc) * uP;

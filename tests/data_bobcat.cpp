@@ -15,11 +15,12 @@ namespace {
 struct Tag {
   unsigned size, n, k, grid_hash;
   int cells;
+  uint64_t fingerprint;
 };
 constexpr Tag tags[] = {
-    {CARACAL_DATA_16B, 336, 168, 0x18cb4937u, 26},
-    {CARACAL_DATA_32B, 592, 296, 0x37b9da14u, 32},
-    {CARACAL_DATA_64B, 1024, 552, 0x3328fffbu, 40},
+    {CARACAL_DATA_16B, 336, 168, 0x18cb4937u, 26, UINT64_C(0x2aa3289d6944939d)},
+    {CARACAL_DATA_32B, 592, 296, 0x37b9da14u, 32, UINT64_C(0x79c3b69edfda45c5)},
+    {CARACAL_DATA_64B, 1024, 552, 0x3328fffbu, 40, UINT64_C(0x64a7f174542713b4)},
 };
 enum class Channel { normal, minimum, clipped, erased };
 thread_local Channel channel;
@@ -65,6 +66,7 @@ extern "C" bobcat_status_t __wrap_bobcat_decode_soft(
 
 static void exercise(Tag spec) {
   tag = &spec;
+  CHECK(bobcat_wire_fingerprint(spec.n, spec.k) == spec.fingerprint);
   caracal_data_config_t cfg;
   caracal_data_config_init(&cfg);
   cfg.marker.size = spec.size;

@@ -3,28 +3,28 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace caracal::sc2_v21 {
+namespace caracal::sc2 {
 
 inline constexpr double kPi = 3.14159265358979323846;
 inline constexpr int kMaxSc2Id = 4096;
 inline constexpr int kNumRings = 4;
 
-inline constexpr double kV21TierMPitchU  = 0.00825;
-inline constexpr double kV21TierFPitchU  = 0.00075;
-inline constexpr double kV21TierMRadMaxU = 0.0785;
-inline constexpr double kV21TierFRadMaxU = 0.0765;
-inline constexpr double kV21BullCoreR    = 0.065;
-inline constexpr double kV21BullMoatInR  = 0.112;
-inline constexpr double kV21BullRingOutR = 0.158;
-inline constexpr double kV21BullDebiasR  = 0.1704704716888949;
-inline constexpr double kV21AddrOrbitR   = 0.296;
-inline constexpr double kV21AddrDiscR    = 0.054;
-inline constexpr double kV21PayOrbitR    = 0.405;
-inline constexpr double kV21PayDiscR     = 0.056;
-inline constexpr double kV21BullMeanInk  = kPi *
-    (kV21BullCoreR * kV21BullCoreR +
-     (kV21BullRingOutR * kV21BullRingOutR - kV21BullMoatInR * kV21BullMoatInR) +
-     kV21AddrDiscR * kV21AddrDiscR + kV21PayDiscR * kV21PayDiscR);
+inline constexpr double kSc2TierMPitchU  = 0.00825;
+inline constexpr double kSc2TierFPitchU  = 0.00075;
+inline constexpr double kSc2TierMRadMaxU = 0.0785;
+inline constexpr double kSc2TierFRadMaxU = 0.0765;
+inline constexpr double kSc2BullCoreR    = 0.065;
+inline constexpr double kSc2BullMoatInR  = 0.112;
+inline constexpr double kSc2BullRingOutR = 0.158;
+inline constexpr double kSc2BullDebiasR  = 0.1704704716888949;
+inline constexpr double kSc2AddrOrbitR   = 0.296;
+inline constexpr double kSc2AddrDiscR    = 0.054;
+inline constexpr double kSc2PayOrbitR    = 0.405;
+inline constexpr double kSc2PayDiscR     = 0.056;
+inline constexpr double kSc2BullMeanInk  = kPi *
+    (kSc2BullCoreR * kSc2BullCoreR +
+     (kSc2BullRingOutR * kSc2BullRingOutR - kSc2BullMoatInR * kSc2BullMoatInR) +
+     kSc2AddrDiscR * kSc2AddrDiscR + kSc2PayDiscR * kSc2PayDiscR);
 
 inline constexpr uint32_t kFrameSync8 = 0x35u;
 inline constexpr uint32_t kFrameWh24  = 0x0E42D1u;
@@ -234,7 +234,7 @@ inline constexpr ChaslesArc5 kArc5[72] = {
 };
 
 namespace {
-struct Sc2V21Algebra {
+struct Sc2Algebra {
   uint8_t gf_exp[16]{};
   uint8_t gf_log[8]{};
   uint8_t id_cw[4096][9]{};
@@ -345,12 +345,12 @@ struct Sc2V21Algebra {
     }
     if (r0 < 0)
       return false;
-    const uint8_t v0 = div_gf(s[r0], H_addr[r0][mp0]);
+    const uint8_t symbol0 = div_gf(s[r0], H_addr[r0][mp0]);
     for (int r = 0; r < 3; ++r) {
-      if (mul(H_addr[r][mp0], v0) != s[r])
+      if (mul(H_addr[r][mp0], symbol0) != s[r])
         return false;
     }
-    p[mp0] = v0;
+    p[mp0] = symbol0;
     int ne = 9;
     return decode_address_3x3(p, out_x, out_y, ne) && ne == 0;
   }
@@ -376,12 +376,12 @@ struct Sc2V21Algebra {
       const uint8_t det2 = mul(a, d) ^ mul(b, c);
       if (det2 == 0)
         continue;
-      const uint8_t v0 = div_gf(mul(s[r0], d) ^ mul(s[r1], b), det2);
-      const uint8_t v1 = div_gf(mul(a, s[r1]) ^ mul(c, s[r0]), det2);
-      if ((mul(H_addr[r2][mp0], v0) ^ mul(H_addr[r2][mp1], v1)) != s[r2])
+      const uint8_t symbol0 = div_gf(mul(s[r0], d) ^ mul(s[r1], b), det2);
+      const uint8_t symbol1 = div_gf(mul(a, s[r1]) ^ mul(c, s[r0]), det2);
+      if ((mul(H_addr[r2][mp0], symbol0) ^ mul(H_addr[r2][mp1], symbol1)) != s[r2])
         return false;
-      p[mp0] = v0;
-      p[mp1] = v1;
+      p[mp0] = symbol0;
+      p[mp1] = symbol1;
       int ne = 9;
       return decode_address_3x3(p, out_x, out_y, ne) && ne == 0;
     }
@@ -389,8 +389,8 @@ struct Sc2V21Algebra {
   }
 };
 
-consteval Sc2V21Algebra make_sc2_v21_algebra() {
-  Sc2V21Algebra A{};
+consteval Sc2Algebra make_sc2_algebra() {
+  Sc2Algebra A{};
   uint8_t x = 1;
   for (int i = 0; i < 7; ++i) {
     A.gf_exp[i] = A.gf_exp[i + 7] = x;
@@ -592,7 +592,7 @@ consteval Sc2V21Algebra make_sc2_v21_algebra() {
   for (int i = 0; i < 32; ++i)
     A.cell32_lut[kCells32[i][1]][kCells32[i][0]] = int8_t(i);
   for (int id = 0; id < 4096; ++id)
-    A.frame_cw32[id] = kFrameSync8 | ((Sc2V21Algebra::encode_golay24(uint32_t(id)) ^ kFrameWh24) << 8);
+    A.frame_cw32[id] = kFrameSync8 | ((Sc2Algebra::encode_golay24(uint32_t(id)) ^ kFrameWh24) << 8);
   for (int d4 = 0; d4 < 8; ++d4) {
     for (int i = 0; i < 32; ++i) {
       int gx = kCells32[i][0], gy = kCells32[i][1];
@@ -609,9 +609,9 @@ consteval Sc2V21Algebra make_sc2_v21_algebra() {
   return A;
 }
 
-inline constexpr Sc2V21Algebra kAlg = make_sc2_v21_algebra();
+inline constexpr Sc2Algebra kAlg = make_sc2_algebra();
 static_assert((kAlg.frame_cw32[0] & 0xFFu) == kFrameSync8);
 static_assert(kAlg.addr_inv_det > 0);
 
 } // namespace
-} // namespace caracal::sc2_v21
+} // namespace caracal::sc2

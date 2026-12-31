@@ -447,7 +447,7 @@ int main() {
     REQUIRE(cnt == 1 && det.id == 195 && det.pose_valid == 1);
 
     // 68 deg tilt rotated 45 deg around marker normal on borderless ARRAY16
-    // (|cos alpha| = (1 - cos^2 68)/(1 + cos^2 68) = 0.754 >> 0.36 old cutoff!)
+    // (|cos alpha| = (1 - cos^2 68)/(1 + cos^2 68) = 0.754 >> 0.36 cutoff!)
     RenderScene sc_arr{};
     sc_arr.profile = CARACAL_ARRAY16;
     sc_arr.id = 1337;

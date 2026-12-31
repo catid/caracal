@@ -244,10 +244,10 @@ theorem debruijn_gf8_3x3_dihedral_unique_torus_injectivity :
 private theorem golden_angle_16ring_pairwise_sep :
     (∀ j : Fin 15,
       6492 ≤ sc2CyclicDistMdeg 36000
-        (sc2GoldenPhase10Mdeg ⟨j.val, by omega⟩)
-        (sc2GoldenPhase10Mdeg ⟨j.val + 1, by omega⟩)) ∧
+        (sc2GoldenAngle10Mdeg ⟨j.val, by omega⟩)
+        (sc2GoldenAngle10Mdeg ⟨j.val + 1, by omega⟩)) ∧
     (∀ j1 j2 : Fin 16, j1 ≠ j2 →
-      588 ≤ sc2CyclicDistMdeg 36000 (sc2GoldenPhase10Mdeg j1) (sc2GoldenPhase10Mdeg j2)) := by
+      588 ≤ sc2CyclicDistMdeg 36000 (sc2GoldenAngle10Mdeg j1) (sc2GoldenAngle10Mdeg j2)) := by
   decide
 
 /-- Theorem `16` (`golden_angle_concentric_16ring_scale_coverage`):
@@ -267,10 +267,10 @@ theorem golden_angle_concentric_16ring_scale_coverage :
       sc2RingInAnnulus 18 225 zMm pair.2) ∧
     (∀ j : Fin 15,
       6492 ≤ sc2CyclicDistMdeg 36000
-        (sc2GoldenPhase10Mdeg ⟨j.val, by omega⟩)
-        (sc2GoldenPhase10Mdeg ⟨j.val + 1, by omega⟩)) ∧
+        (sc2GoldenAngle10Mdeg ⟨j.val, by omega⟩)
+        (sc2GoldenAngle10Mdeg ⟨j.val + 1, by omega⟩)) ∧
     (∀ j1 j2 : Fin 16, j1 ≠ j2 →
-      588 ≤ sc2CyclicDistMdeg 36000 (sc2GoldenPhase10Mdeg j1) (sc2GoldenPhase10Mdeg j2)) := by
+      588 ≤ sc2CyclicDistMdeg 36000 (sc2GoldenAngle10Mdeg j1) (sc2GoldenAngle10Mdeg j2)) := by
   have hCover : ∀ zMm : Nat, 6 ≤ zMm → zMm ≤ 53333 →
       let pair := sc2SelectRingPair zMm
       pair.1.val < pair.2.val ∧

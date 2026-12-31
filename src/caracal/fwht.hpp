@@ -3,7 +3,7 @@
 #include "d4_codebook.hpp"
 #include <array>
 namespace caracal {
-// Legacy 12-row linear generators retained exclusively for CARACAL_ARRAY16 (4,096 IDs)
+// 12-row linear generators for CARACAL_ARRAY16 (4,096 IDs)
 inline constexpr uint64_t generator[3][12] = {
     {0xb104a5361d3f0564ULL, 0xb484080f2dc12d11ULL, 0x97a4598e719a25e9ULL,
      0x3c308bbbddd10c3cULL, 0xe1ec976d78c0512eULL, 0xc6970c39e24ed563ULL,

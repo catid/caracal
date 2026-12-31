@@ -142,7 +142,7 @@ def check_source_tree(repo: Path) -> list[str]:
         "tests/nested.cpp",
     ]:
         if (repo / retired).exists():
-            errs.append(f"Retired legacy split path reintroduced: {retired}")
+            errs.append(f"Retired split path reintroduced: {retired}")
 
     hdr_path = repo / "include" / "caracal" / "caracal.h"
     map_path = repo / "src" / "caracal.map"
@@ -167,7 +167,7 @@ def check_source_tree(repo: Path) -> list[str]:
                 extra = sorted(syms - expected)
                 errs.append(f"{label} export mismatch: missing={missing}, extra={extra}")
 
-    re_caracal_v2 = re.compile(r"\bCaracal\s+2\.[0-9]\b")
+    re_caracal_other_release = re.compile(r"\bCaracal\s+2\.[0-9]\b")
     src_concat = ""
     for sp in sorted((repo / "src").rglob("*.cpp")) + sorted((repo / "include").rglob("*.h*")):
         txt = sp.read_text(encoding="utf-8")
@@ -175,8 +175,8 @@ def check_source_tree(repo: Path) -> list[str]:
             src_concat += "\n" + txt
         for tok in BANNED_PUBLIC_SPLIT_TOKENS:
             if tok in txt:
-                errs.append(f"Banned legacy split/version symbol {tok!r} found in {sp.relative_to(repo)}")
-        if re_caracal_v2.search(txt):
+                errs.append(f"Banned split/version symbol {tok!r} found in {sp.relative_to(repo)}")
+        if re_caracal_other_release.search(txt):
             errs.append(f"Banned 'Caracal 2.x' version string found in {sp.relative_to(repo)}")
     for sym in sorted(EXPECTED_EXPORTS):
         if sym not in src_concat:
@@ -193,7 +193,7 @@ def check_source_tree(repo: Path) -> list[str]:
     tdir = repo / "targets"
     all_svgs = svgs + (sorted(tdir.glob("*.svg")) if tdir.is_dir() else [])
     for svg in all_svgs:
-        if re_caracal_v2.search(svg.read_text(encoding="utf-8")):
+        if re_caracal_other_release.search(svg.read_text(encoding="utf-8")):
             errs.append(f"Banned 'Caracal 2.x' version string found in {svg.relative_to(repo)}")
 
     lean_chal = repo / "proofs" / "caracal_bounds" / "Challenge.lean"
@@ -280,7 +280,7 @@ def main() -> int:
         else:
             print(
                 "PASS: verify_perf_gates.py --check-source clean "
-                "(43/43 unified CARACAL_1.0 exports, 12/12 printables, 17/17 Lean 4 proofs, 0 legacy leaks)"
+                "(43/43 unified CARACAL_1.0 exports, 12/12 printables, 17/17 Lean 4 proofs, 0 retired symbols)"
             )
 
     if args.csv:

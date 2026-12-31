@@ -422,7 +422,7 @@ def annotate():
             raise ValueError('Projection and image size disagree')
         plate = raw.convert('RGB')
         base = bloom(plate, info['print_corners_px']).convert('RGBA')
-    # Reduce the overlay only. Never resample the original Cycles plate.
+    # Reduce the overlay only. Never resample the original path tracing plate.
     s = 3
     vectors = Image.new('RGBA', (s*W,s*H))
     draw = ImageDraw.Draw(vectors)

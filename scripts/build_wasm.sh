@@ -14,7 +14,7 @@ if [[ -z "$BOBCAT_DIR" ]]; then
     "bindings/python/_csrc/_bobcat" \
     "../bobcat" \
     "build/_deps/bobcat-src" \
-    "$out/_bobcat_a7cca25"; do
+    "$out/_bobcat_7203e8f"; do
     if [[ -f "$cand/include/bobcat/bobcat.h" && -f "$cand/src/fec/detail/fec_unified.inl" ]]; then
       BOBCAT_DIR="$cand"
       break
@@ -22,9 +22,9 @@ if [[ -z "$BOBCAT_DIR" ]]; then
   done
 fi
 if [[ -z "$BOBCAT_DIR" ]]; then
-  BOBCAT_DIR="$out/_bobcat_a7cca25"
+  BOBCAT_DIR="$out/_bobcat_7203e8f"
   git init -q "$BOBCAT_DIR"
-  git -C "$BOBCAT_DIR" fetch --depth 1 https://github.com/catid/bobcat.git a7cca251253096edcd5a01fcd73ab2c1b47e7538
+  git -C "$BOBCAT_DIR" fetch --depth 1 https://github.com/catid/bobcat.git 7203e8f69d71785ebefb8b0de953ae6ee1ecb560
   git -C "$BOBCAT_DIR" checkout -q --detach FETCH_HEAD
 fi
 if [[ ! -f "$BOBCAT_DIR/include/bobcat/bobcat.h" || ! -f "$BOBCAT_DIR/src/fec/detail/fec_unified.inl" ]]; then
@@ -62,8 +62,8 @@ if [[ -n "${WASI_SYSROOT:-}" && -d "${WASI_SYSROOT}/include" ]]; then
   else
     SYS_INC="${WASI_SYSROOT}/include"
   fi
-  for cand in "${WASI_SYSROOT}/include/wasm32-wasi/c++/v1" "${WASI_SYSROOT}/include/c++/v1"; do
-    if [[ -d "$cand" ]]; then CXX_INC="$cand"; break; fi
+  for cand in "${WASI_SYSROOT}/include/wasm32-wasi/c++"/v[0-9]* "${WASI_SYSROOT}/include/c++"/v[0-9]*; do
+    if [[ -f "$cand/cstdint" ]]; then CXX_INC="$cand"; break; fi
   done
 fi
 if [[ -z "$SYS_INC" ]]; then
@@ -71,8 +71,8 @@ if [[ -z "$SYS_INC" ]]; then
   for cand in "$root/include/wasm32-wasi" "/opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi" "/opt/wasi-sdk/share/wasi-sysroot/include" "/usr/share/wasi-sysroot/include/wasm32-wasi" "/usr/share/wasi-sysroot/include"; do
     if [[ -d "$cand" ]]; then SYS_INC="$cand"; break; fi
   done
-  for cand in "${CXX_HEADERS:-}" "$root/lib/llvm-20/include/wasm32-wasi/c++/v1" "$root/lib/llvm-19/include/wasm32-wasi/c++/v1" "$root/lib/llvm-18/include/wasm32-wasi/c++/v1" "/opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/c++/v1" "/opt/wasi-sdk/share/wasi-sysroot/include/c++/v1" "/usr/share/wasi-sysroot/include/c++/v1"; do
-    if [[ -n "$cand" && -d "$cand" ]]; then CXX_INC="$cand"; break; fi
+  for cand in "${CXX_HEADERS:-}" "$root/lib/llvm-20/include/wasm32-wasi/c++"/v[0-9]* "$root/lib/llvm-19/include/wasm32-wasi/c++"/v[0-9]* "$root/lib/llvm-18/include/wasm32-wasi/c++"/v[0-9]* "/opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/c++"/v[0-9]* "/opt/wasi-sdk/share/wasi-sysroot/include/c++"/v[0-9]* "/usr/share/wasi-sysroot/include/c++"/v[0-9]*; do
+    if [[ -n "$cand" && -f "$cand/cstdint" ]]; then CXX_INC="$cand"; break; fi
   done
 fi
 if [[ -z "$SYS_INC" || -z "$CXX_INC" ]]; then
@@ -121,6 +121,7 @@ compile_variant() {
 
   local bc_defs=(
     -I"$BOBCAT_DIR/src/fec" -UNDEBUG -fno-strict-aliasing -fno-tree-vectorize -fno-tree-slp-vectorize
+    -DBOBCAT_ENABLE_REGIME_LDPC=0 -DBOBCAT_HAS_FEC_SCALAR=1
     -DBOBCAT_BUILDING -DBOBCAT_HAS_TU_TARGET_FLAGS=1 -DBOBCAT_HAS_WASM32=1
   )
   if [[ "$mode" == "simd128" ]]; then

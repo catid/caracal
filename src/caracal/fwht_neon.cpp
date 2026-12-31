@@ -31,12 +31,12 @@ inline int16x8_t fwht8_reg(int16x8_t x) {
 template <int d> inline void radix4_neon(int16_t *t) {
   for (int j = 0; j < 4096; j += 4 * d) {
     for (int i = j; i < j + d; i += 8) {
-      int16x8_t v0 = vld1q_s16(t + i);
-      int16x8_t v1 = vld1q_s16(t + i + d);
-      int16x8_t v2 = vld1q_s16(t + i + 2 * d);
-      int16x8_t v3 = vld1q_s16(t + i + 3 * d);
-      int16x8_t a = vaddq_s16(v0, v1), b = vsubq_s16(v0, v1);
-      int16x8_t c = vaddq_s16(v2, v3), e = vsubq_s16(v2, v3);
+      int16x8_t lane0 = vld1q_s16(t + i);
+      int16x8_t lane1 = vld1q_s16(t + i + d);
+      int16x8_t lane2 = vld1q_s16(t + i + 2 * d);
+      int16x8_t lane3 = vld1q_s16(t + i + 3 * d);
+      int16x8_t a = vaddq_s16(lane0, lane1), b = vsubq_s16(lane0, lane1);
+      int16x8_t c = vaddq_s16(lane2, lane3), e = vsubq_s16(lane2, lane3);
       vst1q_s16(t + i, vaddq_s16(a, c));
       vst1q_s16(t + i + d, vaddq_s16(b, e));
       vst1q_s16(t + i + 2 * d, vsubq_s16(a, c));
@@ -96,8 +96,8 @@ __attribute__((noinline)) void run_d4_coset_neon_core(int16_t *t,
   uint64_t cm = kD4Coset[q];
   int16_t *yq = t + 4032;
   for (int j = 0; j < 64; ++j) {
-    int v0 = y[j];
-    yq[j] = int16_t(((cm >> j) & 1ULL) ? -v0 : v0);
+    int lane0 = y[j];
+    yq[j] = int16_t(((cm >> j) & 1ULL) ? -lane0 : lane0);
   }
   // Blocks 0..62 write t[0..4031]; block 63 reads yq=t[4032..4095] into registers before writing t[4032..4095]!
   [&]<size_t... blk>(std::index_sequence<blk...>) {
@@ -110,12 +110,12 @@ __attribute__((noinline)) void run_d4_coset_neon_core(int16_t *t,
 
   int16x8_t m0 = vdupq_n_s16(0), m1 = m0, m2 = m0, m3 = m0;
   for (int i = 0; i < 1024; i += 8) {
-    int16x8_t v0 = vld1q_s16(t + i);
-    int16x8_t v1 = vld1q_s16(t + i + 1024);
-    int16x8_t v2 = vld1q_s16(t + i + 2048);
-    int16x8_t v3 = vld1q_s16(t + i + 3072);
-    int16x8_t a = vaddq_s16(v0, v1), b = vsubq_s16(v0, v1);
-    int16x8_t c = vaddq_s16(v2, v3), e = vsubq_s16(v2, v3);
+    int16x8_t lane0 = vld1q_s16(t + i);
+    int16x8_t lane1 = vld1q_s16(t + i + 1024);
+    int16x8_t lane2 = vld1q_s16(t + i + 2048);
+    int16x8_t lane3 = vld1q_s16(t + i + 3072);
+    int16x8_t a = vaddq_s16(lane0, lane1), b = vsubq_s16(lane0, lane1);
+    int16x8_t c = vaddq_s16(lane2, lane3), e = vsubq_s16(lane2, lane3);
     int16x8_t o0 = vaddq_s16(a, c), o1 = vaddq_s16(b, e);
     int16x8_t o2 = vsubq_s16(a, c), o3 = vsubq_s16(b, e);
     vst1q_s16(t + i, o0);

@@ -363,10 +363,10 @@ def stmt_16_golden_angle_concentric_16ring_scale_coverage : Prop :=
       sc2RingInAnnulus 18 225 zMm pair.2) ∧
     (∀ j : Fin 15,
       6492 ≤ sc2CyclicDistMdeg 36000
-        (sc2GoldenPhase10Mdeg ⟨j.val, by omega⟩)
-        (sc2GoldenPhase10Mdeg ⟨j.val + 1, by omega⟩)) ∧
+        (sc2GoldenAngle10Mdeg ⟨j.val, by omega⟩)
+        (sc2GoldenAngle10Mdeg ⟨j.val + 1, by omega⟩)) ∧
     (∀ j1 j2 : Fin 16, j1 ≠ j2 →
-      588 ≤ sc2CyclicDistMdeg 36000 (sc2GoldenPhase10Mdeg j1) (sc2GoldenPhase10Mdeg j2))
+      588 ≤ sc2CyclicDistMdeg 36000 (sc2GoldenAngle10Mdeg j1) (sc2GoldenAngle10Mdeg j2))
 
 
 /-- Ledger 17 (Pillar G): `[GF(8)]^9` Hamming Sphere-Packing Impossibility of `d_sym >= 5` at `N = 256` & `min_win_votes >= 2` Multi-Window Consensus `H0` False-Accept Bound -/

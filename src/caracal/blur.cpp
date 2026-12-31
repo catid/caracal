@@ -278,16 +278,16 @@ double sat4BoxMean(const uint64_t *sat4, int sx_stride, int nx, int ny,
   if (!isfinite(px) || !isfinite(py) || !isfinite(rad_px))
     return 128.0;
   double u0 = clamp((px - rad_px) * 0.25, 0.0, double(nx));
-  double v0 = clamp((py - rad_px) * 0.25, 0.0, double(ny));
+  double val0 = clamp((py - rad_px) * 0.25, 0.0, double(ny));
   double u1 = clamp((px + rad_px + 1.0) * 0.25, u0 + 0.25, double(nx));
-  double v1 = clamp((py + rad_px + 1.0) * 0.25, v0 + 0.25, double(ny));
+  double val1 = clamp((py + rad_px + 1.0) * 0.25, val0 + 0.25, double(ny));
   if (u1 > double(nx)) {
     u1 = double(nx);
     u0 = min(u0, max(0.0, u1 - 0.25));
   }
-  if (v1 > double(ny)) {
-    v1 = double(ny);
-    v0 = min(v0, max(0.0, v1 - 0.25));
+  if (val1 > double(ny)) {
+    val1 = double(ny);
+    val0 = min(val0, max(0.0, val1 - 0.25));
   }
 
   auto evalSat = [&](double u, double v) -> double {
@@ -304,8 +304,8 @@ double sat4BoxMean(const uint64_t *sat4, int sx_stride, int nx, int ny,
            fv * (s01 + fu * (s11 - s01));
   };
 
-  double area_px = 16.0 * max(1e-3, (u1 - u0) * (v1 - v0));
-  double sum = evalSat(u1, v1) - evalSat(u0, v1) - evalSat(u1, v0) + evalSat(u0, v0);
+  double area_px = 16.0 * max(1e-3, (u1 - u0) * (val1 - val0));
+  double sum = evalSat(u1, val1) - evalSat(u0, val1) - evalSat(u1, val0) + evalSat(u0, val0);
   return sum / area_px;
 }
 
@@ -574,10 +574,10 @@ bool localizeQuadFromCentroid(const Image &im, Layout l, const uint64_t *sat4,
       if (min_ring > target - 8.0)
         target = 0.5 * (apron_val + min_ring);
       for (int r = r_min; r < r_apron; ++r) {
-        double v0 = mean3x3(im, best_cx + r * dx, best_cy + r * dy);
-        double v1 = mean3x3(im, best_cx + (r + 1) * dx, best_cy + (r + 1) * dy);
-        if (v0 <= target && v1 >= target) {
-          double frac = (v1 > v0) ? ((target - v0) / (v1 - v0)) : 0.5;
+        double val0 = mean3x3(im, best_cx + r * dx, best_cy + r * dy);
+        double val1 = mean3x3(im, best_cx + (r + 1) * dx, best_cy + (r + 1) * dy);
+        if (val0 <= target && val1 >= target) {
+          double frac = (val1 > val0) ? ((target - val0) / (val1 - val0)) : 0.5;
           double rf = r + frac;
           sc.contour[n_contour++] = {best_cx + rf * dx, best_cy + rf * dy};
           break;
@@ -586,12 +586,12 @@ bool localizeQuadFromCentroid(const Image &im, Layout l, const uint64_t *sat4,
     } else {
       double target = 0.5 * (apron_val + 129.0);
       for (int r = r_apron; r >= 18; --r) {
-        double v1 = sat4BoxMean(sat4, sx_stride, nx, ny, best_cx + r * dx,
+        double val1 = sat4BoxMean(sat4, sx_stride, nx, ny, best_cx + r * dx,
                                 best_cy + r * dy, 13.0);
-        double v0 = sat4BoxMean(sat4, sx_stride, nx, ny, best_cx + (r - 1) * dx,
+        double val0 = sat4BoxMean(sat4, sx_stride, nx, ny, best_cx + (r - 1) * dx,
                                 best_cy + (r - 1) * dy, 13.0);
-        if (v1 >= target && v0 < target) {
-          double frac = (v1 > v0) ? ((v1 - target) / (v1 - v0)) : 0.5;
+        if (val1 >= target && val0 < target) {
+          double frac = (val1 > val0) ? ((val1 - target) / (val1 - val0)) : 0.5;
           double rf = r - frac;
           sc.contour[n_contour++] = {best_cx + rf * dx, best_cy + rf * dy};
           break;
@@ -1720,12 +1720,12 @@ Arr16MlResult evalArray16ExposureMl(const Image &im, const H &H_cell,
       if (c0 * c1 <= 1e-18)
         continue;
       double u0 = (inv.m00 * sx0 + inv.m01 * sy0 + inv.m02) / c0;
-      double v0 = (inv.m10 * sx0 + inv.m11 * sy0 + inv.m12) / c0;
+      double val0 = (inv.m10 * sx0 + inv.m11 * sy0 + inv.m12) / c0;
       double u1 = (inv.m00 * sx1 + inv.m01 * sy1 + inv.m02) / c1;
-      double v1 = (inv.m10 * sx1 + inv.m11 * sy1 + inv.m12) / c1;
+      double val1 = (inv.m10 * sx1 + inv.m11 * sy1 + inv.m12) / c1;
       if (u0 >= -apron_lim && u0 < 64.0 + apron_lim && u1 >= -apron_lim &&
-          u1 < 64.0 + apron_lim && v0 >= -apron_lim && v0 < 64.0 + apron_lim &&
-          v1 >= -apron_lim && v1 < 64.0 + apron_lim) {
+          u1 < 64.0 + apron_lim && val0 >= -apron_lim && val0 < 64.0 + apron_lim &&
+          val1 >= -apron_lim && val1 < 64.0 + apron_lim) {
         double pr = px_t * nx_p + py_t * ny_p;
         p_min = min(p_min, pr);
         p_max = max(p_max, pr);
@@ -1774,19 +1774,19 @@ Arr16MlResult evalArray16ExposureMl(const Image &im, const H &H_cell,
           break;
         }
         const double u0 = ax / c, u1 = (ax + bx_h) / (c + d);
-        const double v0 = ay / c, v1 = (ay + by_h) / (c + d);
+        const double val0 = ay / c, val1 = (ay + by_h) / (c + d);
 
         if (!allow_white_apron) {
-          if (u0 < 0.0 || u0 >= 64.0 || u1 < 0.0 || u1 >= 64.0 || v0 < 0.0 ||
-              v0 >= 64.0 || v1 < 0.0 || v1 >= 64.0) {
+          if (u0 < 0.0 || u0 >= 64.0 || u1 < 0.0 || u1 >= 64.0 || val0 < 0.0 ||
+              val0 >= 64.0 || val1 < 0.0 || val1 >= 64.0) {
             ray_bad = true;
             break;
           }
         } else {
           if (u0 < -apron_lim || u0 > 64.0 + apron_lim || u1 < -apron_lim ||
-              u1 > 64.0 + apron_lim || v0 < -apron_lim ||
-              v0 > 64.0 + apron_lim || v1 < -apron_lim ||
-              v1 > 64.0 + apron_lim) {
+              u1 > 64.0 + apron_lim || val0 < -apron_lim ||
+              val0 > 64.0 + apron_lim || val1 < -apron_lim ||
+              val1 > 64.0 + apron_lim) {
             ray_bad = true;
             break;
           }
@@ -1818,10 +1818,10 @@ Arr16MlResult evalArray16ExposureMl(const Image &im, const H &H_cell,
         }
 
         int nty = 0;
-        if (abs(v1 - v0) > 1e-7) {
-          int k_lo = max(0, int(ceil(min(v0, v1))));
-          int k_hi = min(64, int(floor(max(v0, v1))));
-          if (v1 > v0) {
+        if (abs(val1 - val0) > 1e-7) {
+          int k_lo = max(0, int(ceil(min(val0, val1))));
+          int k_hi = min(64, int(floor(max(val0, val1))));
+          if (val1 > val0) {
             for (int k = k_lo; k <= k_hi; ++k) {
               double den = by_h - k * d;
               if (abs(den) > 1e-12) {
@@ -1918,9 +1918,9 @@ Arr16MlResult evalArray16ExposureMl(const Image &im, const H &H_cell,
       ++n_pix;
       if (px - abs(dnx2) >= 1 && px + abs(dnx2) < im.w - 1 &&
           py - abs(dny2) >= 1 && py + abs(dny2) < im.h - 1) {
-        int v1 = abs(2 * y_obs - im.at(px + dnx, py + dny) - im.at(px - dnx, py - dny));
-        int v2 = abs(2 * y_obs - im.at(px + dnx2, py + dny2) - im.at(px - dnx2, py - dny2));
-        sum_perp_d2 += double(max(v1, v2));
+        int val1 = abs(2 * y_obs - im.at(px + dnx, py + dny) - im.at(px - dnx, py - dny));
+        int val2 = abs(2 * y_obs - im.at(px + dnx2, py + dny2) - im.at(px - dnx2, py - dny2));
+        sum_perp_d2 += double(max(val1, val2));
         ++perp_cnt;
       }
 
@@ -2519,11 +2519,11 @@ void alignSheetToUntruncatedBoundary(const Image &im, int side, int cand_kind,
       break;
     const double u0 = clamp(edge_off[3], -1.8, 1.8);
     const double u1 = S - clamp(edge_off[1], -1.8, 1.8);
-    const double v0 = clamp(edge_off[0], -1.8, 1.8);
-    const double v1 = S - clamp(edge_off[2], -1.8, 1.8);
-    if (u1 - u0 < S * 0.75 || v1 - v0 < S * 0.75)
+    const double val0 = clamp(edge_off[0], -1.8, 1.8);
+    const double val1 = S - clamp(edge_off[2], -1.8, 1.8);
+    if (u1 - u0 < S * 0.75 || val1 - val0 < S * 0.75)
       break;
-    Quad q_new = {H_cell(u0, v0), H_cell(u1, v0), H_cell(u1, v1), H_cell(u0, v1)};
+    Quad q_new = {H_cell(u0, val0), H_cell(u1, val0), H_cell(u1, val1), H_cell(u0, val1)};
     H Hc_new = fromQuad(q_new, 0.5 * S);
     if ((abs(Hc_new.g) + abs(Hc_new.h)) * (0.5 * S) < 0.85)
       H_cell = Hc_new.shift(-0.5 * S, -0.5 * S);
@@ -2774,12 +2774,12 @@ bool localizeSheetCandidateQuad(const Image &im, Layout l, const uint64_t *sat4,
           out_v = halo_m;
         double target = 0.5 * (out_v + comp_m);
         for (int r = r0; r >= 18; --r) {
-          double v1 = sat4BoxMean(sat4, sx_stride, nx, ny, cand.cx + r * dx,
+          double val1 = sat4BoxMean(sat4, sx_stride, nx, ny, cand.cx + r * dx,
                                   cand.cy + r * dy, 20.0);
-          double v0 = sat4BoxMean(sat4, sx_stride, nx, ny, cand.cx + (r - 1) * dx,
+          double val0 = sat4BoxMean(sat4, sx_stride, nx, ny, cand.cx + (r - 1) * dx,
                                   cand.cy + (r - 1) * dy, 20.0);
-          if (v1 >= target && v0 < target) {
-            double frac = (v1 > v0) ? ((v1 - target) / (v1 - v0)) : 0.5;
+          if (val1 >= target && val0 < target) {
+            double frac = (val1 > val0) ? ((val1 - target) / (val1 - val0)) : 0.5;
             double rf = r - frac;
             sc.contour[n_contour++] = {cand.cx + rf * dx, cand.cy + rf * dy};
             break;
@@ -2829,12 +2829,12 @@ bool localizeSheetCandidateQuad(const Image &im, Layout l, const uint64_t *sat4,
           continue;
         double target = 0.5 * (apron_val + comp_m);
         for (int r = r_apron; r >= 18; --r) {
-          double v1 = sat4BoxMean(sat4, sx_stride, nx, ny, cand.cx + r * dx,
+          double val1 = sat4BoxMean(sat4, sx_stride, nx, ny, cand.cx + r * dx,
                                   cand.cy + r * dy, 14.0);
-          double v0 = sat4BoxMean(sat4, sx_stride, nx, ny, cand.cx + (r - 1) * dx,
+          double val0 = sat4BoxMean(sat4, sx_stride, nx, ny, cand.cx + (r - 1) * dx,
                                   cand.cy + (r - 1) * dy, 14.0);
-          if (v1 >= target && v0 < target) {
-            double frac = (v1 > v0) ? ((v1 - target) / (v1 - v0)) : 0.5;
+          if (val1 >= target && val0 < target) {
+            double frac = (val1 > val0) ? ((val1 - target) / (val1 - val0)) : 0.5;
             double rf = r - frac;
             sc.contour[n_contour++] = {cand.cx + rf * dx, cand.cy + rf * dy};
             break;
@@ -2863,12 +2863,12 @@ bool localizeSheetCandidateQuad(const Image &im, Layout l, const uint64_t *sat4,
         out_v = halo_m;
       double target = 0.5 * (comp_m + out_v);
       for (int r = r0; r >= 18; --r) {
-        double v1 = sat4BoxMean(sat4, sx_stride, nx, ny, cand.cx + r * dx,
+        double val1 = sat4BoxMean(sat4, sx_stride, nx, ny, cand.cx + r * dx,
                                 cand.cy + r * dy, 20.0);
-        double v0 = sat4BoxMean(sat4, sx_stride, nx, ny, cand.cx + (r - 1) * dx,
+        double val0 = sat4BoxMean(sat4, sx_stride, nx, ny, cand.cx + (r - 1) * dx,
                                 cand.cy + (r - 1) * dy, 20.0);
-        if (v1 <= target && v0 > target) {
-          double frac = (v0 > v1) ? ((target - v1) / (v0 - v1)) : 0.5;
+        if (val1 <= target && val0 > target) {
+          double frac = (val0 > val1) ? ((target - val1) / (val0 - val1)) : 0.5;
           double rf = r - frac;
           sc.contour[n_contour++] = {cand.cx + rf * dx, cand.cy + rf * dy};
           break;
@@ -2913,9 +2913,9 @@ bool localizeSheetCandidateQuad(const Image &im, Layout l, const uint64_t *sat4,
       }
       if (r_drop < 20)
         continue;
-      double v1 = sampleTex(cand.cx + r_drop * dx, cand.cy + r_drop * dy);
-      double v0 = sampleTex(cand.cx + (r_drop - 3) * dx, cand.cy + (r_drop - 3) * dy);
-      double frac = (v0 > v1) ? clamp((v0 - target) / (v0 - v1), 0.0, 1.0) : 0.5;
+      double val1 = sampleTex(cand.cx + r_drop * dx, cand.cy + r_drop * dy);
+      double val0 = sampleTex(cand.cx + (r_drop - 3) * dx, cand.cy + (r_drop - 3) * dy);
+      double frac = (val0 > val1) ? clamp((val0 - target) / (val0 - val1), 0.0, 1.0) : 0.5;
       double rf = (r_drop - 3) + 3.0 * frac;
       sc.contour[n_contour++] = {cand.cx + rf * dx, cand.cy + rf * dy};
     }
@@ -3963,9 +3963,9 @@ Hit detectMotionBlur(Image im, Layout l, uint8_t *arena, size_t arena_bytes,
               int c0 = column(false, 0, B);
               int c1 = column(false, 1, B);
               int c2 = column(false, 2, B);
-              int s0 = cosetPhase(q, 0, B);
-              int s1 = cosetPhase(q, 1, B) * (r_turn ? -1 : 1);
-              int s2 = cosetPhase(q, 2, B) * (r_turn ? -1 : 1);
+              int s0 = cosetOffset(q, 0, B);
+              int s1 = cosetOffset(q, 1, B) * (r_turn ? -1 : 1);
+              int s2 = cosetOffset(q, 2, B) * (r_turn ? -1 : 1);
               const auto *ht = sc->cells[i].hat[sneg];
               sc->fwht_t[c0] = int16_t(sc->fwht_t[c0] + ht[0] * s0);
               sc->fwht_t[c0 ^ c2] =

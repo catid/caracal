@@ -113,6 +113,8 @@ option(CARACAL_BUILD_TOOLS "Build printable marker CLI" ${_caracal_top_level})
 set(_caracal_bobcat_objs "")
 set(_caracal_bobcat_obj_targets "")
 if(NOT TARGET bobcat::bobcat)
+    # DATA tags use the convolutional and Plotkin regimes.
+    set(BOBCAT_ENABLE_REGIME_LDPC OFF)
     set(BOBCAT_BUILD_SHARED OFF)
     set(BOBCAT_BUILD_SOFT_DECISION OFF)
     set(BOBCAT_BUILD_TESTS OFF)
@@ -135,14 +137,14 @@ if(NOT TARGET bobcat::bobcat)
         if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.28")
             FetchContent_Declare(bobcat
                 GIT_REPOSITORY https://github.com/catid/bobcat.git
-                GIT_TAG a7cca251253096edcd5a01fcd73ab2c1b47e7538
+                GIT_TAG 7203e8f69d71785ebefb8b0de953ae6ee1ecb560
                 EXCLUDE_FROM_ALL
             )
             FetchContent_MakeAvailable(bobcat)
         else()
             FetchContent_Declare(bobcat
                 GIT_REPOSITORY https://github.com/catid/bobcat.git
-                GIT_TAG a7cca251253096edcd5a01fcd73ab2c1b47e7538
+                GIT_TAG 7203e8f69d71785ebefb8b0de953ae6ee1ecb560
             )
             FetchContent_GetProperties(bobcat)
             if(NOT bobcat_POPULATED)
@@ -164,21 +166,6 @@ if(TARGET bobcat_fec_core_obj)
             list(APPEND _caracal_bobcat_objs $<TARGET_OBJECTS:${_btu}>)
         endif()
     endforeach()
-    # GCC diagnoses unused locals in the Bobcat 1.0 NEON templates. Keep
-    # those diagnostics visible without disabling other warning checks.
-    if(TARGET bobcat_fec_k_neon_v80 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-        target_compile_options(bobcat_fec_k_neon_v80 PRIVATE -Wno-error=unused-variable)
-    endif()
-    # Keep large single-use encoders out of the ARM dispatcher stack frame.
-    if(_caracal_target_aarch64 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-        target_compile_options(bobcat_fec_core_obj PRIVATE -fno-inline-functions-called-once)
-    endif()
-    # Bound compiler-generated aggregate copies while keeping explicit
-    # AVX-512 kernels intact.
-    if(TARGET bobcat_fec_k_avx512 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
-       AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 12)
-        target_compile_options(bobcat_fec_k_avx512 PRIVATE -mmove-max=256 -mstore-max=256)
-    endif()
     foreach(_btgt IN LISTS _caracal_bobcat_obj_targets)
         set_target_properties(${_btgt} PROPERTIES POSITION_INDEPENDENT_CODE ON
             CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON INTERPROCEDURAL_OPTIMIZATION OFF)

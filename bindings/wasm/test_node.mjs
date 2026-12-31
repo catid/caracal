@@ -363,7 +363,7 @@ for (const profile of [Profile.FAR, Profile.GRID]) {
     assert.deepEqual(twoHits.map(h => h.id), [41, 219]);
 
     // Pass allocAligned().view() directly into a detect() call whose
-    // large capacity forces WebAssembly.Memory.grow() (detaching the old view)
+    // large capacity forces WebAssembly.Memory.grow() (detaching the previous view)
     const freshGrow = await createCaracal(simdBinary);
     const aligned = freshGrow.allocAligned(sz * sz, 64);
     const wasmView = aligned.view();

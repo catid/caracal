@@ -59,8 +59,8 @@ void certify(bool sheet) {
       if (ds >= joint.load() || !d)
         break;
     }
-    int old = joint.load();
-    while (d + ds < old && !joint.compare_exchange_weak(old, d + ds)) {
+    int best = joint.load();
+    while (d + ds < best && !joint.compare_exchange_weak(best, d + ds)) {
     }
   }
   printf("%s states=%zu pairs=%zu sync=%d intra=%d joint=%d\n",

@@ -673,7 +673,7 @@ int main() {
     // 1. Algebraic invariants: [9, 4, 6]_8 Reed-Solomon (d >= 6 across 4,096 IDs),
     //    [24, 12, 8] Extended Binary Golay + 0x35 sync frame (d >= 8), and [9, 6, 3]_8 LFSR
     {
-      using namespace caracal::sc2_v21;
+      using namespace caracal::sc2;
       for (int id = 1; id < 4096; ++id) {
         int d_rs = 0;
         for (int k = 0; k < 9; ++k)
@@ -707,8 +707,8 @@ int main() {
     {
       REQUIRE(caracal_ink(CARACAL_SC2, 0, 16.0, 0.47, 0.0) == 0);
       REQUIRE(caracal_ink(CARACAL_SC2, 4095, 16.0,
-                          0.5 * caracal::sc2_v21::kV21TierMPitchU,
-                          0.5 * caracal::sc2_v21::kV21TierMPitchU) == 0);
+                          0.5 * caracal::sc2::kSc2TierMPitchU,
+                          0.5 * caracal::sc2::kSc2TierMPitchU) == 0);
       REQUIRE(caracal_ink(CARACAL_SC2, 4096, 16.0, 0.0, 0.0) == -1);
       // Separation moat r in [0.162, 0.190] between micro-field and Ring 0 is 100% pure white (ink == 1)
       for (int a = 0; a < 72; ++a) {

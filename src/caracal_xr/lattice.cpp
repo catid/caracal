@@ -93,7 +93,7 @@ double rectify(Cold &s,int n,Rot r,int m,int (&counts)[2],P &center) {
 }
 
 // Accumulate two one-dimensional Fourier spectra. A common frequency
-// must explain both directions. Phase fixes the fractional cell offset.
+// must explain both directions. The alignment fixes the fractional cell offset.
 bool spectrum(Cold &s,int n,Rot r,int m,Grid &grid) {
   int counts[2]{}, used[2]{}, seen[2]{};
   P center{};

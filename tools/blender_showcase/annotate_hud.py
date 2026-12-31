@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Real Caracal v1.0 (CARACAL_1.0) Engineering HUD Annotator, Split-Screen Compositor,
+Real Caracal 1.0 (CARACAL_1.0) Engineering HUD Annotator, Split-Screen Compositor,
 Visual Code-Anatomy Explainer, and Video/GIF Encoder.
 Strictly runs on CPU (PIL + libcaracal + ffmpeg), 100% genuine libcaracal 1.0 detections.
 """
@@ -30,7 +30,7 @@ FONT_SANS = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 _CARACAL_MOD = None
 
 
-def _load_caracal_v1():
+def _load_caracal():
     global _CARACAL_MOD
     if _CARACAL_MOD is not None:
         return _CARACAL_MOD
@@ -372,7 +372,7 @@ _SRGB_TO_MONO8 = bytes(
 )
 
 
-def run_detector_v1(
+def run_detector(
     image_path: str,
     profile: str = "m3",
     fx: float = 600.0,
@@ -384,7 +384,7 @@ def run_detector_v1(
     erasure_mask: str = "0",
 ) -> dict:
     """Run real compiled libcaracal 1.0 (CARACAL_1.0) detector + subpixel point extractor + multi-point pose."""
-    caracal = _load_caracal_v1()
+    caracal = _load_caracal()
     prof_map = {
         "far": (caracal.FAR, "CARACAL_FAR"),
         "grid": (caracal.GRID, "CARACAL_GRID"),
@@ -760,7 +760,7 @@ def render_hud_image(
 
 
 def cmd_hud(args):
-    meta = run_detector_v1(
+    meta = run_detector(
         image_path=args.image,
         profile=args.profile,
         fx=args.fx,

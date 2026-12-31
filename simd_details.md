@@ -266,7 +266,7 @@ The [decoder](src/caracal_xr/decode.cpp) reads the high 16 bits to reject candid
 [DATA dispatch](src/caracal_data/data_api.cpp) maps explicit decoder requests to their Bobcat 1.0 equivalents. In automatic mode Bobcat chooses from its own compiled kernels. The glare filter has independent automatic dispatch. The shared library exports only Caracal symbols.
 
 1. `bobcat_glare_filter_quads224_q4` processes up to 56 spatial quads at a time. Caracal passes exactly the remaining symbol count for the partial final block.
-2. `bobcat_decode_soft` uses `BOBCAT_FLAG_LOW_RAM_32K` at all three dimensions. The 16 and 32-byte printers use a tail-biting convolutional code. The 64-byte printer uses a Plotkin code. The [occlusion path](codec_details.md#how-do-the-equalizer-glare-filter-and-bobcat-10-decoder-cooperate) can reuse the smoothed image buffer before calling Bobcat.
+2. `bobcat_decode_soft` uses `BOBCAT_FLAG_LOW_RAM_32K` at all three dimensions. The 16 and 32-byte printers use a tail-biting convolutional code. The 64-byte printer uses a Plotkin code. The [occlusion path](codec_details.md#how-do-the-equalizer-glare-filter-and-bobcat-10-decoder-cooperate) uses Bobcat’s bounded burst-erasure solver within the same scratch buffer.
 
 ## 5. What speedup can I measure?
 

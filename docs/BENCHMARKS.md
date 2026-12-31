@@ -58,7 +58,7 @@ For just the codebook search, see the [separate scorer timing](../simd_details.m
 
 ![Caracal 1.0 printable optical data tags, 3D projective stress recovery, and 3-ISA single-core latencies](images/09_caracal_data_tags.png)
 
-Caracal 1.0 embeds Bobcat 1.0 for glare conditioning, low-memory soft decoding and candidate verification. In the current native test with `CARACAL_DATA_FULL_BENCH=1`, the combined crop, blur, glare and tilt fixture recovered **82, 70 and 57 of 100** frames for 16, 32 and 64-byte tags respectively on both x86-64 and ARM. The image above and the timing, SVG and camera tables below record a historical study. Reproduce results with the same printer and reader sources.
+Caracal 1.0 embeds Bobcat 1.0 for glare conditioning, low-memory soft decoding and candidate verification. In the current native test with `CARACAL_DATA_FULL_BENCH=1`, the combined crop, blur, glare and tilt fixture recovered **83, 72 and 57 of 100** frames for 16, 32 and 64-byte tags respectively on both x86-64 and ARM. The image above and the timing, SVG and camera tables below record a historical study. Reproduce results with the same printer and reader sources.
 
 ### Geometry, code parameters and caller-owned workspace footprint
 

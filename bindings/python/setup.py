@@ -121,7 +121,7 @@ def find_bobcat_root(caracal_root: Path, clone_fallback_dir: Path | None = None)
         if _is_complete_bobcat(cand):
             return cand.resolve()
     if clone_fallback_dir is not None:
-        revision = "a7cca251253096edcd5a01fcd73ab2c1b47e7538"
+        revision = "7203e8f69d71785ebefb8b0de953ae6ee1ecb560"
         dest = clone_fallback_dir / f"bobcat_{revision}"
         if not _is_complete_bobcat(dest):
             subprocess.run(["git", "init", "-q", str(dest)], check=True)
@@ -213,7 +213,7 @@ class CaracalBuildExt(build_ext):
                     [
                         cl_exe,
                         *common_cl,
-                        "/UNDEBUG", "/DBOBCAT_BUILDING",
+                        "/UNDEBUG", "/DBOBCAT_BUILDING", "/DBOBCAT_ENABLE_REGIME_LDPC=0",
                         f"/I{bobcat_root / 'src' / 'fec'}",
                         "/c",
                         str(src),
@@ -258,7 +258,7 @@ class CaracalBuildExt(build_ext):
 
         bc_common = [
             "-UNDEBUG", "-fno-strict-aliasing", "-fno-tree-vectorize", "-fno-tree-slp-vectorize",
-            "-DBOBCAT_BUILDING",
+            "-DBOBCAT_BUILDING", "-DBOBCAT_ENABLE_REGIME_LDPC=0",
             "-DBOBCAT_HAS_TU_TARGET_FLAGS=1",
             f"-I{bobcat_root / 'src' / 'fec'}",
         ]
@@ -310,9 +310,9 @@ class CaracalBuildExt(build_ext):
                     "-march=x86-64", "-mavx512f", "-mavx512bw", "-mavx512vl",
                     "-mprefer-vector-width=256", "-mno-avx512dq", "-mno-gfni", *x86_tail_disables,
                 ]
-                copy_flags = ["-mmove-max=256", "-mstore-max=256"]
-                if is_gnu and _compiles_snippet(cxx_cmd, copy_flags, "int x;"):
-                    bc_avx512.extend(copy_flags)
+                # Match Bobcat's GCC store width to avoid ZMM stack stores.
+                if is_gnu and _compiles_snippet(cxx_cmd, ["-mstore-max=256"], "int x;"):
+                    bc_avx512.append("-mstore-max=256")
                 if _compiles_snippet(cxx_cmd, bc_avx512, "int x;\n"):
                     bc_dispatch_defs.append("-DBOBCAT_HAS_FEC_AVX512=1")
                     bc_simd_jobs.append(("src/fec/bobcat_fec_avx512.cpp", bc_avx512))
@@ -325,8 +325,6 @@ class CaracalBuildExt(build_ext):
             cand_arm_base = [*arm_prefix, "-march=armv8-a+nosimd+nocrypto", "-mgeneral-regs-only"]
             if _compiles_snippet(cxx_cmd, cand_arm_base, "int x;\n"):
                 bc_base_isa = cand_arm_base
-                if is_gnu:
-                    bc_base_isa.append("-fno-inline-functions-called-once")
             cand_arm_neon = [*arm_prefix, "-march=armv8-a+simd+nocrypto"]
             if _compiles_snippet(cxx_cmd, cand_arm_neon, "int x;\n"):
                 bc_dispatch_defs.append("-DBOBCAT_HAS_FEC_NEON_V80=1")

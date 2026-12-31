@@ -91,20 +91,20 @@ struct Scene {
           const uint8x16_t v246 = vdupq_n_u8(246);
           const uint8x16_t vz = vdupq_n_u8(0);
           for (; x + 4 <= nx; x += 4) {
-            uint8x16_t v0 = vld1q_u8(r0 + 4 * x);
-            uint8x16_t v1 = vld1q_u8(r1 + 4 * x);
-            uint8x16_t v2 = vld1q_u8(r2 + 4 * x);
-            uint8x16_t v3 = vld1q_u8(r3 + 4 * x);
-            uint8x16_t mn = vminq_u8(vminq_u8(v0, v1), vminq_u8(v2, v3));
-            uint8x16_t mx = vmaxq_u8(vmaxq_u8(v0, v1), vmaxq_u8(v2, v3));
+            uint8x16_t row0 = vld1q_u8(r0 + 4 * x);
+            uint8x16_t row1 = vld1q_u8(r1 + 4 * x);
+            uint8x16_t row2 = vld1q_u8(r2 + 4 * x);
+            uint8x16_t row3 = vld1q_u8(r3 + 4 * x);
+            uint8x16_t mn = vminq_u8(vminq_u8(row0, row1), vminq_u8(row2, row3));
+            uint8x16_t mx = vmaxq_u8(vmaxq_u8(row0, row1), vmaxq_u8(row2, row3));
             uint8x8_t mn2 = vpmin_u8(vget_low_u8(mn), vget_high_u8(mn));
             uint8x8_t mn4 = vpmin_u8(mn2, mn2);
             uint8x8_t mx2 = vpmax_u8(vget_low_u8(mx), vget_high_u8(mx));
             uint8x8_t mx4 = vpmax_u8(mx2, mx2);
 
             uint8x16_t s =
-                vsubq_u8(vsubq_u8(vz, vcgeq_u8(v0, v246)), vcgeq_u8(v1, v246));
-            s = vsubq_u8(vsubq_u8(s, vcgeq_u8(v2, v246)), vcgeq_u8(v3, v246));
+                vsubq_u8(vsubq_u8(vz, vcgeq_u8(row0, v246)), vcgeq_u8(row1, v246));
+            s = vsubq_u8(vsubq_u8(s, vcgeq_u8(row2, v246)), vcgeq_u8(row3, v246));
             uint32x4_t sat4 = vpaddlq_u16(vpaddlq_u8(s));
 
             uint32_t lo_pack = vget_lane_u32(vreinterpret_u32_u8(mn4), 0);
@@ -151,21 +151,21 @@ struct Scene {
           const __m128i v246 = _mm_set1_epi8(char(uint8_t(246)));
           const __m128i vz = _mm_setzero_si128();
           for (; x + 4 <= nx; x += 4) {
-            __m128i v0 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(r0 + 4 * x));
-            __m128i v1 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(r1 + 4 * x));
-            __m128i v2 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(r2 + 4 * x));
-            __m128i v3 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(r3 + 4 * x));
-            __m128i mn = _mm_min_epu8(_mm_min_epu8(v0, v1), _mm_min_epu8(v2, v3));
-            __m128i mx = _mm_max_epu8(_mm_max_epu8(v0, v1), _mm_max_epu8(v2, v3));
+            __m128i row0 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(r0 + 4 * x));
+            __m128i row1 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(r1 + 4 * x));
+            __m128i row2 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(r2 + 4 * x));
+            __m128i row3 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(r3 + 4 * x));
+            __m128i mn = _mm_min_epu8(_mm_min_epu8(row0, row1), _mm_min_epu8(row2, row3));
+            __m128i mx = _mm_max_epu8(_mm_max_epu8(row0, row1), _mm_max_epu8(row2, row3));
             mn = _mm_min_epu8(mn, _mm_srli_epi32(mn, 16));
             mn = _mm_min_epu8(mn, _mm_srli_epi32(mn, 8));
             mx = _mm_max_epu8(mx, _mm_srli_epi32(mx, 16));
             mx = _mm_max_epu8(mx, _mm_srli_epi32(mx, 8));
 
-            __m128i c0 = _mm_cmpeq_epi8(_mm_max_epu8(v0, v246), v0);
-            __m128i c1 = _mm_cmpeq_epi8(_mm_max_epu8(v1, v246), v1);
-            __m128i c2 = _mm_cmpeq_epi8(_mm_max_epu8(v2, v246), v2);
-            __m128i c3 = _mm_cmpeq_epi8(_mm_max_epu8(v3, v246), v3);
+            __m128i c0 = _mm_cmpeq_epi8(_mm_max_epu8(row0, v246), row0);
+            __m128i c1 = _mm_cmpeq_epi8(_mm_max_epu8(row1, v246), row1);
+            __m128i c2 = _mm_cmpeq_epi8(_mm_max_epu8(row2, v246), row2);
+            __m128i c3 = _mm_cmpeq_epi8(_mm_max_epu8(row3, v246), row3);
             __m128i s = _mm_sub_epi8(_mm_sub_epi8(vz, c0), c1);
             s = _mm_sub_epi8(_mm_sub_epi8(s, c2), c3);
 

@@ -182,7 +182,7 @@ Detection and point extraction return `CARACAL_INVALID_ARGUMENT` for inputs outs
 | `pose_options.readout_time_s` | 0 to 1 s inclusive |
 | Velocities when readout is positive | Vector lengths strictly below 10⁴ rad/s for `ang_vel_rad_s` and 10⁵ m/s for `lin_vel_m_s` |
 
-For an image cropped at (x₀, y₀), subtract that offset from the principal point. If you resize with aligned pixel boundaries, multiply each focal length by its axis scale and use `c_new = (c_old + 0.5) * scale - 0.5`. Match the actual resampler's center convention.
+For an image cropped at (x₀, y₀), subtract that offset from the principal point. If you resize with aligned pixel boundaries, multiply each focal length by its axis scale and use `c_new = (c_input + 0.5) * scale - 0.5`. Match the actual resampler's center convention.
 
 With `CARACAL_FLAG_UNDISTORT` enabled, the detector can search a rectified pinhole image. Clearing the flag makes it treat the input as pinhole. If you've already rectified your image, provide the pinhole intrinsics of that image.
 
@@ -444,7 +444,7 @@ Use one `caracal_xr_detection_t` initialized by `caracal_xr_detection_init` and 
 
 Use `CARACAL_DATA_16B`, `CARACAL_DATA_32B` or `CARACAL_DATA_64B` with the `caracal_data_*` functions to embed an authenticated 16, 32 or 64-byte payload directly on paper while recovering a 6-DoF pose. Error correction, spatial 2 × 2 glare conditioning and 40-bit `SipHash-2-4` authentication are powered privately by [`Bobcat 1.0`](https://github.com/catid/bobcat).
 
-Use the same unified Bobcat 1.0 source (commit `a7cca25`) on the printing and reading sides. Set `CARACAL_BOBCAT_DIR` to its absolute path, or pass `-DCARACAL_BOBCAT_DIR=/path/to/bobcat` to CMake. This also supports offline builds while that revision is unavailable from the remote. For SwiftPM, set the environment variable when resolving the package. If a parent supplies `bobcat::bobcat`, verify its wire with the Linux `data_bobcat` test. A matching ABI alone cannot establish print compatibility.
+Use the same unified Bobcat 1.0 source (commit `7203e8f69d71785ebefb8b0de953ae6ee1ecb560`) on the printing and reading sides. Set `CARACAL_BOBCAT_DIR` to its absolute path, or pass `-DCARACAL_BOBCAT_DIR=/path/to/bobcat` to CMake. Local paths support offline builds. The embedded CMake, WebAssembly, Python and Rust builds omit LDPC because all three tag sizes use convolutional or Plotkin codes. For SwiftPM, set the environment variable when resolving the package. If a parent supplies `bobcat::bobcat`, use the Linux `data_bobcat` test to check the wire fingerprints and printed grids for all three sizes. A matching ABI alone cannot establish print compatibility.
 
 Try the same workflow in [Python](../bindings/python/README.md#how-do-i-print-and-decode-an-optical-data-tag), [Rust](../bindings/rust/README.md#how-do-i-print-and-decode-an-optical-data-tag), [Go](../bindings/go/README.md#how-do-i-print-and-decode-an-optical-data-tag) or [JavaScript](../bindings/wasm/README.md#how-do-i-print-and-decode-an-optical-data-tag).
 
@@ -462,7 +462,7 @@ Initialize `caracal_data_print_t` with `caracal_data_print_init(&marker)` (defau
 
 - **`CARACAL_DATA_PUBLIC`** uses a deterministic public check key (`key` must be all zeros).
 - **`CARACAL_DATA_SECRET`** binds the tag to a private, nonzero 16-byte `key` and 32-bit `tenant`. The library rejects an all-zero key or the public key constant in secret mode.
-- **`cfg.effort`** accepts `CARACAL_DATA_ULTRA_FAST`, `CARACAL_DATA_FAST`, `CARACAL_DATA_BALANCED` and `CARACAL_DATA_DEEP`. Bobcat 1.0 currently uses a single low-memory search profile for all four requests at these dimensions. Set `max_verify_calls` from 1 through 64 to bound the number of candidate checks. The bound does not limit image processing or erasure completion time.
+- **`cfg.effort`** accepts `CARACAL_DATA_ULTRA_FAST`, `CARACAL_DATA_FAST`, `CARACAL_DATA_BALANCED` and `CARACAL_DATA_DEEP`. Caracal forwards the requested effort to Bobcat. For 16 and 32-byte tags the convolutional decoder can search successive stages up to that effort. The 64-byte Plotkin decoder uses one low-memory profile. Set `max_verify_calls` from 1 through 64 to bound the number of candidate checks. The bound does not limit image processing or erasure completion time.
 
 #### Render and decode a 32-byte payload in C
 

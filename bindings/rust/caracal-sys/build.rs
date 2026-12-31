@@ -132,7 +132,7 @@ fn resolve_bobcat_root(manifest_dir: &Path, repo_root: &Path, out_dir: &Path) ->
             return cand.canonicalize().unwrap_or(cand);
         }
     }
-    let revision = "a7cca251253096edcd5a01fcd73ab2c1b47e7538";
+    let revision = "7203e8f69d71785ebefb8b0de953ae6ee1ecb560";
     let cloned = out_dir.join(format!("bobcat_{revision}"));
     if !is_bobcat_root(&cloned) {
         fs::create_dir_all(&cloned).expect("create Bobcat source directory");
@@ -448,13 +448,16 @@ fn main() {
     if is_msvc {
         bc_common.push("/UNDEBUG".to_string());
         bc_common.push("/DBOBCAT_BUILDING".to_string());
+        bc_common.push("/DBOBCAT_ENABLE_REGIME_LDPC=0".to_string());
     } else {
         bc_common.extend(["-UNDEBUG", "-fno-strict-aliasing", "-fno-tree-vectorize",
                           "-fno-tree-slp-vectorize"].into_iter().map(str::to_string));
         bc_common.push("-DBOBCAT_BUILDING".to_string());
+        bc_common.push("-DBOBCAT_ENABLE_REGIME_LDPC=0".to_string());
         bc_common.push("-DBOBCAT_HAS_TU_TARGET_FLAGS=1".to_string());
         if is_wasm {
             bc_common.push("-DBOBCAT_HAS_WASM32=1".to_string());
+            bc_common.push("-DBOBCAT_HAS_FEC_SCALAR=1".to_string());
         }
     }
     bc_common.push(bc_inc_flag);
@@ -496,21 +499,19 @@ fn main() {
             "-march=x86-64", "-mavx512f", "-mavx512bw", "-mavx512vl",
             "-mprefer-vector-width=256", "-mno-avx512dq", "-mno-gfni",
         ];
+        // Match Bobcat's GCC store width to avoid ZMM stack stores.
         if is_gcc && Command::new(&cxx).arg("-dumpversion").output().ok()
             .and_then(|out| String::from_utf8(out.stdout).ok())
             .and_then(|s| s.trim().split('.').next()?.parse::<u32>().ok())
             .is_some_and(|major| major >= 12)
         {
-            f_avx512.extend(["-mmove-max=256", "-mstore-max=256"]);
+            f_avx512.push("-mstore-max=256");
         }
         f_avx512.extend(tail);
         bc_simd_tus.push(("src/fec/bobcat_fec_avx512.cpp", f_avx512, false));
     } else if !is_msvc && target_arch == "aarch64" {
         let arm_prefix = if is_apple { "-mcpu=generic" } else { "-mno-outline-atomics" };
         bc_base_isa.extend([arm_prefix, "-march=armv8-a+nosimd+nocrypto", "-mgeneral-regs-only"]);
-        if is_gcc {
-            bc_base_isa.push("-fno-inline-functions-called-once");
-        }
         bc_dispatch_defs.push("-DBOBCAT_HAS_FEC_NEON_V80=1");
         bc_simd_tus.push((
             "src/fec/bobcat_fec_neon_v80.cpp",

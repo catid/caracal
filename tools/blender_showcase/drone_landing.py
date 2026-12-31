@@ -1,4 +1,4 @@
-"""Single 450 mm CARACAL_SC2 (500 mm pad) multi-scale landing approach (CPU-only flat/cel Cycles)."""
+"""Single 450 mm CARACAL_SC2 (500 mm pad) multi-scale landing approach (CPU-only flat/cel path tracing)."""
 import argparse
 import json
 import math
