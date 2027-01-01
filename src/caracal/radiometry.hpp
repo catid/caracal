@@ -50,21 +50,8 @@ inline double inverse_curve(CurveType c, double y) noexcept {
   return y;
 }
 
-inline double norm_pdf(double z) noexcept {
-  return 0.39894228040143268 * exp(-0.5 * z * z);
-}
-
 inline double norm_cdf(double z) noexcept {
   return 0.5 * erfc(-z * 0.70710678118654752);
-}
-
-inline double hazard_right(double alpha) noexcept {
-  if (alpha > 5.0)
-    return alpha + 1.0 / (alpha + 2.0 / alpha);
-  if (alpha < -8.0)
-    return 0.0;
-  const double sf = 1.0 - norm_cdf(alpha);
-  return (sf > 1e-15) ? (norm_pdf(alpha) / sf) : (alpha + 1.0 / alpha);
 }
 
 struct PhotometricCalibration {

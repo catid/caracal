@@ -73,14 +73,6 @@ Mat3 mat_mul(const Mat3 &A, const Mat3 &B) {
   return C;
 }
 
-Mat3 mat_T(const Mat3 &A) {
-  Mat3 C{};
-  for (int i = 0; i < 3; ++i)
-    for (int j = 0; j < 3; ++j)
-      C.m[i][j] = A.m[j][i];
-  return C;
-}
-
 Mat3 rot_x(double a) {
   const double c = std::cos(a), s = std::sin(a);
   return {{{1, 0, 0}, {0, c, -s}, {0, s, c}}};

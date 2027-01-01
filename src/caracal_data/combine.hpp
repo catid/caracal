@@ -39,14 +39,6 @@ static inline void cv_reset(CaracalVideoCombiner *s) {
   s->partial = 0;
 }
 
-/* Magnitudes <=96 keep their resolution. Only use this for M>=2. */
-static inline int cv_piecewise(int value, int m) {
-  int a = value < 0 ? -value : value;
-  int span = 127 * m - 97;
-  int b = a <= 96 ? a : 97 + ((a - 97) * 29 + span / 2) / span;
-  return value < 0 ? -b : b;
-}
-
 static inline void cv_read(const CaracalVideoCombiner *s, int8_t *out, int piecewise) {
   int i, peak = 127 * 16;
   if (piecewise) {
@@ -66,7 +58,7 @@ static inline void cv_read(const CaracalVideoCombiner *s, int8_t *out, int piece
 #if defined(__ARM_NEON) || defined(__wasm_simd128__)
     // Q15 rounded high multiply. For counts 2..8 the four equality
     // corrections below cover all rounding disagreements over 0..span
-    // (exhaustively checked against the division in cv_piecewise).
+    // (checked against 97 + ((a - 97) * 29 + span / 2) / span for a > 96).
     typedef int16_t V8 __attribute__((vector_size(16)));
     typedef int8_t B8 __attribute__((vector_size(8)));
     int16_t k = (int16_t)(((29 << 15) + span / 2) / span);

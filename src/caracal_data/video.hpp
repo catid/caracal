@@ -15,10 +15,6 @@ static inline int sign(const DataSizeSpec &sp, int j, int mask) {
   int c = sp.place_torus[j];
   return spatial_coset_bit(mask, c % sp.active_side, c / sp.active_side) ? -1 : 1;
 }
-static inline void unmask(const DataSizeSpec &sp, int mask, int8_t *q) {
-  for (int i = 0; i < sp.n_bits; i++)
-    q[i] *= sign(sp, i, mask);
-}
 
 // Estimate local contamination from known pilot residuals, missing
 // samples and loss of contrast. Shrink sparse tile estimates to the mean.
