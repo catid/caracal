@@ -10,7 +10,7 @@ Track a printed marker in 3D even when all four corners leave the camera view. C
 
 - **Follow an approach.** A 4 m SC2 pad yielded 96/96 clean near-center reads across 12 simulated depths from 50 m to 3 cm.
 - **Read through a gap.** The XR example below recovers ID 42 from 72 of 160 coded cells with every corner hidden.
-- **Track up to 64 targets per stream.** The native detector reuses caller-owned memory without heap allocations during a read.
+- **Track up to 64 targets per stream.** Persistent video streams accept grayscale, RGB and 4:2:0 camera planes directly and maintain separate tracking evidence for each target.
 - **Ship one library.** Six marker families, calibration and tracking share a BSD-3-Clause library with a royalty-free grant for covered patent claims.
 
 ![A clean XR Anchor next to a camera view with 55% covered. The reader estimates the four missing corners from visible interior features.](docs/images/08_caracal_xr_profiles.png)
@@ -57,7 +57,7 @@ Expect `ID 195 at 0.491 m depth`. The extra light margin leaves 220 pixels for t
 
 Use your own lens parameters on camera images. Include the built-in rim in the measured side and exclude any extra margin. A 5% error in that measurement gives about a 5% error in distance.
 
-For live video, pass each capture as a `caracal_image_t` to a persistent stream. Its eight formats cover grayscale, packed RGB and 4:2:0 video in up to three planes. A stream keeps evidence separate for each track. Data results carry verified bytes. Check `pose_valid` before using the pose.
+For live video, pass each capture as a `caracal_image_t` to a persistent stream. Its eight formats cover grayscale, packed RGB and 4:2:0 video in up to three planes. A stream keeps evidence separate for each track, and the native detector reuses caller-owned scratch memory without heap allocations during a read. Data results carry verified bytes. Check `pose_valid` before using the pose.
 
 ### How do I build the native library?
 
