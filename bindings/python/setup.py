@@ -121,7 +121,7 @@ def find_bobcat_root(caracal_root: Path, clone_fallback_dir: Path | None = None)
         if _is_complete_bobcat(cand):
             return cand.resolve()
     if clone_fallback_dir is not None:
-        revision = "d2327a945f41dac63ca23947509178a24bbe0af5"
+        revision = "af0def745952f8d78749e7dffb184d1efdc423eb"
         dest = clone_fallback_dir / f"bobcat_{revision}"
         if not _is_complete_bobcat(dest):
             subprocess.run(["git", "init", "-q", str(dest)], check=True)

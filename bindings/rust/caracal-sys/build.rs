@@ -132,7 +132,7 @@ fn resolve_bobcat_root(manifest_dir: &Path, repo_root: &Path, out_dir: &Path) ->
             return cand.canonicalize().unwrap_or(cand);
         }
     }
-    let revision = "d2327a945f41dac63ca23947509178a24bbe0af5";
+    let revision = "af0def745952f8d78749e7dffb184d1efdc423eb";
     let cloned = out_dir.join(format!("bobcat_{revision}"));
     if !is_bobcat_root(&cloned) {
         fs::create_dir_all(&cloned).expect("create Bobcat source directory");

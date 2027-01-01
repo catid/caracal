@@ -10,7 +10,7 @@ if let path = Context.environment["CARACAL_BOBCAT_DIR"], !path.isEmpty {
     bobcat = .package(name: "bobcat", path: path)
 } else {
     bobcat = .package(url: "https://github.com/catid/bobcat.git",
-                      revision: "d2327a945f41dac63ca23947509178a24bbe0af5")
+                      revision: "af0def745952f8d78749e7dffb184d1efdc423eb")
 }
 
 let package = Package(

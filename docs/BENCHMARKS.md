@@ -113,9 +113,9 @@ ASan+UBSan+LSan report **0 leaks**. The allocation hooks count **0** heap alloca
 
 | Module | Raw bytes | Compressed bytes |
 | --- | ---: | ---: |
-| `caracal_scalar.wasm` | 2,685,020 | 774,130 |
-| `caracal_simd128.wasm` | 3,920,424 | 860,949 |
-| `caracal_relaxed_simd128.wasm` | 3,920,494 | 858,317 |
+| `caracal_scalar.wasm` | 2,710,758 | 783,886 |
+| `caracal_simd128.wasm` | 3,974,491 | 874,598 |
+| `caracal_relaxed_simd128.wasm` | 3,974,561 | 874,686 |
 
 <details>
 <summary>Run the XR camera, codec and timing fixtures</summary>

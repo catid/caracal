@@ -15,7 +15,7 @@ if [[ -z "$BOBCAT_DIR" ]]; then
     "bindings/python/_csrc/_bobcat" \
     "../bobcat" \
     "build/_deps/bobcat-src" \
-    "$out/_bobcat_d2327a9"; do
+    "$out/_bobcat_af0def7"; do
     if [[ -f "$cand/include/bobcat/bobcat.h" && -f "$cand/src/fec/detail/fec_unified.inl" ]]; then
       BOBCAT_DIR="$cand"
       break
@@ -23,9 +23,9 @@ if [[ -z "$BOBCAT_DIR" ]]; then
   done
 fi
 if [[ -z "$BOBCAT_DIR" ]]; then
-  BOBCAT_DIR="$out/_bobcat_d2327a9"
+  BOBCAT_DIR="$out/_bobcat_af0def7"
   git init -q "$BOBCAT_DIR"
-  git -C "$BOBCAT_DIR" fetch --depth 1 https://github.com/catid/bobcat.git d2327a945f41dac63ca23947509178a24bbe0af5
+  git -C "$BOBCAT_DIR" fetch --depth 1 https://github.com/catid/bobcat.git af0def745952f8d78749e7dffb184d1efdc423eb
   git -C "$BOBCAT_DIR" checkout -q --detach FETCH_HEAD
 fi
 if [[ ! -f "$BOBCAT_DIR/include/bobcat/bobcat.h" || ! -f "$BOBCAT_DIR/src/fec/detail/fec_unified.inl" ]]; then
