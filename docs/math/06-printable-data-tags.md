@@ -1,9 +1,9 @@
-# How do toroidal codes, three-side geometry and authenticated trellises read occluded tags?
+# How do geometry, interleaving and error correction recover a partly hidden tag?
 
 Suppose a label carries 64 bytes of configuration data (`512` bits) plus a 40-bit authentication tag (`k = 552` bits) across `N = 1,024` binary cells on a `34 × 34` active grid, and a thumb hides one entire edge of the outer frame plus an adjacent strip of cells. Two separate things have to succeed before the caller ever sees a byte:
 
 1. **Geometry without four corners:** From the three surviving sides of the outer square and a calibrated camera $`K`$, the reader must reconstruct the hidden fourth side in 3D, lock the orientation and format metadata, and equalize optical blur and glare.
-2. **Error correction without burst collapse:** Consecutive trellis steps must be separated across the 2D print so a localized finger or specular highlight acts like scattered single-cell erasures rather than an unrecoverable burst, and no unauthenticated candidate may ever be accepted.
+2. **Error correction and verification.** The print scatters neighboring coded bits across the grid. A covered patch therefore removes observations from several parts of the codeword. The 64-byte tag uses a quasi-cyclic LDPC code with $`N-K=1024-552=472`$ parity bits. The 16- and 32-byte tags use tail-biting convolutional codes. All three require the 40-bit check to pass before delivery.
 
 [Chapter index](../../math_details.md) · [Short math guide](../../math.md) · [Architecture and walkthrough](../../codec_details.md#8-how-do-printable-optical-data-tags-carry-16-to-64-bytes) · [C99 usage](../USAGE.md#how-do-i-print-and-decode-an-optical-data-tag)
 
@@ -145,7 +145,7 @@ and applies the zero-forcing inverse filter across every active cell whose four 
 
 Both occluded families pair soft decoding with a 40-bit `SipHash-2-4` verification tag, but enforce non-ambiguity in complementary ways:
 
-- **Adaptive `B`-call verification bound (`CARACAL_DATA_*` and `CARACAL_XR_ANCHOR`):** Model any deterministic or adaptive list decoder (`IDA*` or differential `SLVA`) making at most $`B \le 64`$ calls to the 40-bit `SipHash-2-4` verifier on wrong candidate messages $`\hat m_1, \dots, \hat m_\tau`$ ($`\tau \le B`$). Under a keyed PRF (or over random 40-bit tag assignments where each distinct wrong candidate has acceptance mass at most $`2^{-40}`$ conditioned on its query point), summing the probability of a first false accept at step $`r \in \{1,\dots,B\}`$ yields
+- **Adaptive `B`-call verification bound (`CARACAL_DATA_*` and `CARACAL_XR_ANCHOR`):** Model a decoder making at most $`B \le 64`$ calls to the 40-bit `SipHash-2-4` verifier on wrong candidate messages $`\hat m_1, \dots, \hat m_\tau`$ ($`\tau \le B`$). Under a keyed PRF (or over random 40-bit tag assignments where each distinct wrong candidate has acceptance mass at most $`2^{-40}`$ conditioned on its query point), summing the probability of a first false accept at step $`r \in \{1,\dots,B\}`$ yields
 
 ```math
 \Pr(\text{false accept within } B \text{ checks})

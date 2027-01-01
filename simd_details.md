@@ -228,9 +228,9 @@ AArch64 uses ARMv8-A NEON. The common native core disables exceptions, RTTI and 
 
 **WebAssembly needs a module choice before instantiation.** `scripts/build_wasm.sh` builds `caracal_simd128.wasm` and `caracal_scalar.wasm`. `caracal.wasm` is a copy of the SIMD128 module.
 
-Use the scalar file on an engine without SIMD128. The [JS loader](bindings/wasm/caracal.mjs) instantiates the file you supply.
+Set `WASM_RELAXED_SIMD=ON` to add `caracal_relaxed_simd128.wasm`. The [JS loader](bindings/wasm/caracal.mjs) accepts an explicit module or selects a compatible file with `loadCaracalWasmAuto`.
 
-The SIMD build enables vector instructions only for [the Walsh scorer](src/caracal/fwht_wasm_simd128.cpp), [the XR kernels](src/caracal_xr/xr_wasm_simd128.cpp) and the privately embedded `Bobcat 1.0` data-tag kernels, and disables relaxed SIMD. Both modules export all 61 C functions, memory and `__heap_base` and require zero host imports.
+The standard SIMD128 build enables vector instructions only for [the Walsh scorer](src/caracal/fwht_wasm_simd128.cpp), [the XR kernels](src/caracal_xr/xr_wasm_simd128.cpp) and the privately embedded `Bobcat 1.0` data-tag kernels, and disables relaxed SIMD. All three modules export all 61 C functions, memory and `__heap_base` and require zero host imports.
 
 ### How does SIMD decode monochrome XR?
 

@@ -63,12 +63,19 @@ unit pixel stride. Expand limited-range input if needed.
 
 ```cpp
 #include <caracal/caracal.h>
-// y, u, v and uv point to the start of the cropped planes.
-// All pitch variables are byte counts of type size_t.
-caracal_image_t planar{CARACAL_PIXFMT_I420, w, h, 0, y, yPitch,
-                      u, uPitch, v, vPitch};
-caracal_image_t paired{vu ? CARACAL_PIXFMT_NV21 : CARACAL_PIXFMT_NV12,
-                      w, h, 0, y, yPitch, uv, uvPitch, nullptr, 0};
+
+// Plane pointers include the crop offset. All strides are in bytes.
+caracal_image_t planar(int32_t w, int32_t h, const uint8_t *y, size_t yPitch,
+                      const uint8_t *u, size_t uPitch,
+                      const uint8_t *v, size_t vPitch) {
+    return {CARACAL_PIXFMT_I420, w, h, 0, y, yPitch, u, uPitch, v, vPitch};
+}
+
+caracal_image_t paired(int32_t w, int32_t h, const uint8_t *y, size_t yPitch,
+                      const uint8_t *uv, size_t uvPitch, bool vu) {
+    return {vu ? CARACAL_PIXFMT_NV21 : CARACAL_PIXFMT_NV12,
+            w, h, 0, y, yPitch, uv, uvPitch, nullptr, 0};
+}
 ```
 
 Use `planar` for U and V with pixel stride one. Use `paired` only when a single

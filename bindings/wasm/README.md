@@ -1,13 +1,17 @@
 # Caracal for WebAssembly
 
-The [JavaScript wrapper](caracal.mjs) loads a freestanding SIMD128 or scalar module. Both export all 61 `CARACAL_1.0` C functions and have zero host imports. Choose the module before instantiation. Use [`detect`](../../docs/USAGE.md#7-which-language-interface-should-i-use) for FAR, GRID, ARRAY16 and SC2, `xrDetect` for a single monochrome XR print, or `dataDetect` for 16, 32 and 64-byte printable optical data tags.
+The [JavaScript wrapper](caracal.mjs) supports `scalar`, `simd128` and `relaxed_simd128`. All three modules export the 61 `CARACAL_1.0` functions and have zero host imports.
 
-From the repository root, build and test both modules with Clang, LLVM tools, `wasm-ld` and WASI headers. Set `WASI_SYSROOT` if the [build script](../../scripts/build_wasm.sh) needs help finding the headers.
+Use [`detect`](../../docs/USAGE.md#7-which-language-interface-should-i-use) for FAR, GRID, ARRAY16 and SC2, `xrDetect` for a single monochrome XR print, or `dataDetect` for 16, 32 and 64-byte printable optical data tags.
+
+From the repository root, build and test the two standard modules with Clang, LLVM tools, `wasm-ld` and WASI headers. Set `WASI_SYSROOT` if the [build script](../../scripts/build_wasm.sh) needs help finding the headers.
 
 ```sh
 scripts/build_wasm.sh
 node bindings/wasm/test_node.mjs
 ```
+
+Run `WASM_RELAXED_SIMD=ON scripts/build_wasm.sh` to add `build/wasm/caracal_relaxed_simd128.wasm`. Call `loadCaracalWasmAuto(readBytes)` with an async function that returns bytes for a filename or `null` if the file is missing. It tries Relaxed SIMD, SIMD128 and scalar in order and returns `{ tier, codec }`.
 
 ## How do I print and track a monochrome XR marker?
 

@@ -50,7 +50,7 @@ Set the detector profile or print, physical size and tenant before the size quer
 
 Each XR result keeps its current measurement in `anchor`. Use `stabilized_pose` and `stabilized_corners` to draw an overlay. The filter follows motion of at least 1.85 pixels RMS directly. It restarts after a missed frame. Calibration and reprojection should use the raw measurement.
 
-Use `push_with_meta` with a zero-initialized `caracal_frame_meta_t` to update the camera or motion estimate for one frame. Set `has_camera` or `has_pose_options` with the corresponding value. `timestamp_us` is informational. Set `CARACAL_FRAME_DISCONTINUITY` after seeking or switching cameras, or call `reset`. A Data result always has verified bytes. `payload_changed` compares with the last verified bytes on that track, even on a push whose output was truncated. `source` identifies a current frame, fused observations, a prefix before a tear or a stitched display update. `max_verify_calls` bounds the total verification callbacks for that track on one push.
+Use `caracal_video_push_with_meta`, `caracal_xr_video_push_with_meta` or `caracal_data_video_push_with_meta` with a zero-initialized `caracal_frame_meta_t` to update the camera or motion estimate for one frame. Set `has_camera` or `has_pose_options` with the corresponding value. `timestamp_us` is informational. Set `CARACAL_FRAME_DISCONTINUITY` after seeking or switching cameras, or call `reset`. A Data result always has verified bytes. `payload_changed` compares with the last verified bytes on that track, even on a push whose output was truncated. `source` identifies a current frame, fused observations, a prefix before a tear or a stitched display update. `max_verify_calls` bounds the total verification callbacks for that track on one push.
 
 ## 1. How do I read a marker in C?
 
@@ -496,7 +496,7 @@ Use one `caracal_xr_detection_t` initialized by `caracal_xr_detection_init` and 
 
 Use `CARACAL_DATA_16B`, `CARACAL_DATA_32B` or `CARACAL_DATA_64B` with the `caracal_data_*` functions to embed an authenticated 16, 32 or 64-byte payload directly on paper while recovering a 6-DoF pose. Error correction, spatial 2 × 2 glare conditioning and 40-bit `SipHash-2-4` authentication are powered privately by [`Bobcat 1.0`](https://github.com/catid/bobcat).
 
-Use the same unified Bobcat 1.0 source (commit `d2327a945f41dac63ca23947509178a24bbe0af5`) on the printing and reading sides. Set `CARACAL_BOBCAT_DIR` to its absolute path, or pass `-DCARACAL_BOBCAT_DIR=/path/to/bobcat` to CMake. Local paths support offline builds. The embedded CMake, WebAssembly, Python and Rust builds enable tail-biting convolutional coding for 16 and 32 bytes and quasi-cyclic LDPC for 64 bytes. The 64-byte wire fingerprint is `235c39b55e194683`. Reprint any 64-byte tags made with a different fingerprint. For SwiftPM, set the environment variable when resolving the package. If a parent supplies `bobcat::bobcat`, use the Linux `data_bobcat` test to check the wire fingerprints and printed grids for all three sizes. A matching ABI alone cannot establish print compatibility.
+Use the Bobcat source pinned by [`CARACAL_BOBCAT_TAG`](../CMakeLists.txt) on both the printing and reading sides. Set `CARACAL_BOBCAT_DIR` to its absolute path, or pass `-DCARACAL_BOBCAT_DIR=/path/to/bobcat` to CMake. Local paths support offline builds. The embedded CMake, WebAssembly, Python and Rust builds enable tail-biting convolutional coding for 16 and 32 bytes and quasi-cyclic LDPC for 64 bytes. The 64-byte wire fingerprint is `235c39b55e194683`. For SwiftPM, set the environment variable when resolving the package. If a parent supplies `bobcat::bobcat`, use the Linux `data_bobcat` test to check the wire fingerprints and printed grids for all three sizes. A matching ABI alone cannot establish print compatibility.
 
 Try the same workflow in [Python](../bindings/python/README.md#how-do-i-print-and-decode-an-optical-data-tag), [Rust](../bindings/rust/README.md#how-do-i-print-and-decode-an-optical-data-tag), [Go](../bindings/go/README.md#how-do-i-print-and-decode-an-optical-data-tag) or [JavaScript](../bindings/wasm/README.md#how-do-i-print-and-decode-an-optical-data-tag).
 
@@ -862,7 +862,9 @@ scripts/build_wasm.sh
 node bindings/wasm/test_node.mjs
 ```
 
-Choose `build/wasm/caracal_simd128.wasm` or `build/wasm/caracal_scalar.wasm` before instantiation. Both have zero host imports. Save this example as `read.mjs` at the repository root and run `node read.mjs`.
+By default the script builds `build/wasm/caracal_simd128.wasm` and `build/wasm/caracal_scalar.wasm`. Run `WASM_RELAXED_SIMD=ON scripts/build_wasm.sh` to add `caracal_relaxed_simd128.wasm`. All three have zero host imports. See the [automatic loader](../bindings/wasm/README.md) for runtime selection.
+
+Save this example as `read.mjs` at the repository root and run `node read.mjs`.
 
 ```js
 import { readFile } from 'node:fs/promises';

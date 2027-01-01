@@ -2,47 +2,17 @@
 
 *Part of the [PurrFEC](https://purrfec.com) collection of public-domain coding theory releases.*
 
-Caracal finds printed fiducial markers and authenticated optical data tags in grayscale images, returning each target's ID or verified payload and four corners. With a calibrated camera and a measured print, it also estimates 3D position in meters, 3D orientation and a 6 × 6 pose covariance.
+Caracal finds printed fiducial markers and authenticated optical data tags in camera frames, returning each target's ID or verified payload and four corners. With a calibrated camera and a measured print, it also estimates 3D position in meters, 3D orientation and a 6 × 6 pose covariance.
 
 Move a camera toward a GRID print. First you see a square with a dark frame. Up close, each cell has a tiny contrasting square in its rim that tells Caracal **which part of the print you're looking at**, even when all four corners have left the picture.
 
 [Print a marker](docs/printables/README.md) · [Run a C99 example](docs/USAGE.md) · [Track a covered marker](#how-does-monochrome-xr-read-through-an-occlusion) · [Printable data tags](#how-do-printable-data-tags-carry-16-to-64-bytes) · [How the marker works](codec_details.md) · [How SIMD speeds up decoding](simd_details.md)
 
-## How Caracal Compares
+## Read a camera stream
 
-**ARRAY16** estimates pose from crossings throughout the print. On clean, tilted 640×480 synthetic images, its median 3D position error was **0.014 mm (14 µm)**. The four-corner baselines had **47×–98×** as much error.
+Use one [video stream](docs/USAGE.md#tracking-a-camera-stream) per camera and marker family. Pass each frame as a `caracal_image_t` with byte strides for up to three planes. The eight formats are `GRAY8`, `RGB24`, `BGR24`, `RGBA32`, `BGRA32`, `NV12`, `NV21` and `I420`.
 
-For tracking one marker, **FAR** took **2.269 ms**. Native AprilTag at full resolution (`dec=1`) took **8.1×** as long and had **3.8×** the position error.
-
-We timed detection and pose on one CPU core using matched views. In this table Caracal stops after one detection (`max_det=1`) and the baselines scan the frame. Errors are medians over successful reads.
-
-| Detector | Median time | Recall | Position error | Rotation error |
-| --- | ---: | ---: | ---: | ---: |
-| **Caracal FAR** | **2.269 ms** | 100.00% | 0.290 mm | 0.015° |
-| **Caracal GRID** | 2.791 ms | 100.00% | 0.265 mm | 0.006° |
-| **Caracal ARRAY16** | 3.636 ms | 100.00% | **0.014 mm** | **0.005°** |
-| **Caracal SC2** | 2.751 ms | 100.00% | 0.076 mm | 0.017° |
-| AprilTag (C, `dec=1`) | 18.271 ms | 100.00% | 1.099 mm | 0.038° |
-| AprilTag (C, `dec=2`) | 3.999 ms | 100.00% | 1.097 mm | 0.042° |
-| OpenCV ArUco (`6x6_1000`) | **1.517 ms** | 87.50% | 0.652 mm | 0.088° |
-| OpenCV ChArUco (5×5) | 2.436 ms | 100.00% | 1.110 mm | 0.082° |
-| OpenCV AprilTag (36h11) | 50.850 ms | 100.00% | 0.908 mm | 0.059° |
-| STag (C++, HD15) | 4.307 ms | 98.44% | 1.371 mm | 0.081° |
-
-ArUco was fastest on these unobstructed views. Both native AprilTag settings and ChArUco matched Caracal's **100% recall**.
-
-GRID and ARRAY16 can locate the print from its interior when corners disappear. SC2 can use a patch away from the landing pad's center. The next table pairs recall with median 3D position error.
-
-| Test | Caracal | Open-source baselines |
-| --- | --- | --- |
-| 80° grazing tilt | **GRID** 100.00% at 0.227 mm, **FAR** 100.00% at 0.319 mm | AprilTag `dec=2` 98.44%, ArUco 84.38%, ChArUco 32.81%, STag 0.00% |
-| All four corners hidden | **ARRAY16** 100.00% at 0.222 mm | ChArUco 100.00% at 1.122 mm. Other tested baselines 0.00% |
-| 70% half-plane occlusion | **ARRAY16** 100.00% at 1.893 mm | 0.00% recall for every baseline in this test |
-| 40 px motion blur | **GRID** with `MOTION_BLUR` 100.00% at 5.625 mm | ArUco 95.31% at 71.235 mm. AprilTag `dec=2` 29.69% at 4.828 mm. AprilTag `dec=1`, ChArUco and STag 0.00% |
-| 50 m → 3 cm descent (1,667×) | **SC2** 100.00% on-axis and 99.78% with a 180 mm wind offset across the descent. **1 µm** at 3 cm in both cases | Both three-level AprilTag pads (center-nested 36h11 and recursive Custom48h12 + 36h11) reached 3.12% at 0.50 m off-axis and 0.00% at 3 cm |
-| Hostile clutter | **0 / 288** frames with false positives and **0 crashes** for each of FAR, GRID, ARRAY16 and SC2 | AprilTag and OpenCV matched both results. The STag build crashed on 10 / 288 frames |
-
-[See all 270 results from 21,568 detector evaluations](docs/BENCHMARKS.md#baseline-fiducial-shootout-same-machine-single-core), including full-frame timings, missed reads and the test setup.
+A stream can follow up to 64 tracks. For data tags, the receiver keeps optical evidence separate for each track and reports only verified payloads. See [camera integration](docs/INTEGRATION.md) for OpenCV, ROS 2, Android, CMake and pkg-config examples.
 
 ### Why aim for a patent-free design?
 
@@ -84,23 +54,21 @@ The [timing test](docs/BENCHMARKS.md#single-core-latency) compares a clean `CARA
 
 Anchor records **0 / 1,214** false accepts on natural clutter. ASan+UBSan+LSan report **0 leaks**.
 
-The [five-way SHA-256 comparison](docs/BENCHMARKS.md#detection-records-and-module-sizes) confirms byte-identical detection records across x86-64 GCC and Clang, ARMv8.0-A GCC and both WASM modules. The scalar, SIMD128 and optional relaxed SIMD128 modules expose all 61 `CARACAL_1.0` functions with **zero host imports**.
+The [five-way SHA-256 comparison](docs/BENCHMARKS.md#detection-records-and-module-sizes) confirms byte-identical detection records across x86-64 GCC and Clang, ARMv8.0-A GCC and the scalar and SIMD128 WASM modules. The scalar, SIMD128 and optional relaxed SIMD128 modules expose all 61 `CARACAL_1.0` functions with **zero host imports**.
 
 ### How do printable data tags carry 16 to 64 bytes?
 
-![Caracal 1.0 printable optical data tags (16 B, 32 B, 64 B), 3D projective stress recovery rates, and 3-ISA single-core latencies](docs/images/09_caracal_data_tags.png)
+Choose a tag that fits the record. Caracal adds 40 check bits, encodes the result with [Bobcat](https://github.com/catid/bobcat), then distributes the coded bits among pilots and format cells. The outer square helps the reader [locate the grid](codec_details.md#8-how-do-printable-optical-data-tags-carry-16-to-64-bytes) even when one edge is hidden.
 
-When a printed label needs to carry a self-contained record—a 16-byte device serial and calibration nonce, a 32-byte cryptographic digest or a 64-byte offline parcel—`CARACAL_DATA_16B`, `CARACAL_DATA_32B` and `CARACAL_DATA_64B` combine a `[16, 5, 8]` Reed–Muller format ring, asymmetric chiral pilots and [three-side calibrated square completion](codec_details.md#8-how-do-printable-optical-data-tags-carry-16-to-64-bytes) with [`Bobcat 1.0`](https://github.com/catid/bobcat) (`10.5281/zenodo.25764168`) spatial 2 × 2 glare conditioning, soft decoding with 32 KiB of scratch and 40-bit `SipHash-2-4` authentication.
+| Payload | Wire bits / message bits | Code | Print with margin |
+| --- | ---: | --- | --- |
+| 16 bytes | 336 / 168 | Tail-biting convolutional | 26 × 26 |
+| 32 bytes | 592 / 296 | Tail-biting convolutional | 32 × 32 |
+| 64 bytes | 1,024 / 552 | QC-LDPC | 40 × 40 |
 
-The printer and reader must agree on the DATA wire. Use [the matching Bobcat source](docs/USAGE.md#how-do-i-print-and-decode-an-optical-data-tag) for both. The 16 and 32-byte tags use tail-biting convolutional coding. The 64-byte tag uses quasi-cyclic LDPC coding. Reprint 64-byte tags made with a different wire fingerprint.
+Use [matching encoder and decoder sources](docs/USAGE.md#how-do-i-print-and-decode-an-optical-data-tag) at both ends. In the [simulated camera test](docs/BENCHMARKS.md#printable-optical-data-tag-benchmarks-16--32--64-b), the reader recovered 83, 72 and 72 of 100 payloads respectively with tilt, crop, blur and glare together.
 
-The figure above and table below summarize a historical camera study. For the current decoder, run the [DATA tests](docs/BENCHMARKS.md#printable-optical-data-tag-benchmarks-16--32--64-b) on the target hardware.
-
-| Size & code `(N, K)` | Padded print | Clean detect + 6-DoF pose `p50` (AVX-512BW / WASM128 / NEON) | Clean, defocus, 40° tilt & 6 dB SNR | 25% occlusion / 10% glare | Combined 25° tilt + 28.6% crop + defocus + glare |
-| --- | :---: | ---: | ---: | ---: | ---: |
-| **`CARACAL_DATA_16B`** `(336, 168)` | `26×26` | **0.495 ms** / 0.886 ms / 1.025 ms | **100%** (400/400) | 98% / 99% | **83%** (0.23 mm, 0.10°) |
-| **`CARACAL_DATA_32B`** `(592, 296)` | `32×32` | **0.663 ms** / 1.342 ms / 1.557 ms | **100%** (400/400) | **100%** / **100%** | **73%** (0.10 mm, 0.07°) |
-| **`CARACAL_DATA_64B`** `(1024, 552)` | `40×40` | **0.976 ms** / 2.296 ms / 2.705 ms | **100%** (400/400) | **100%** / 99% | **62%** (0.14 mm, 0.06°) |
+![Printable examples and verified recoveries for 16, 32 and 64-byte tags](docs/images/09_caracal_data_tags.png)
 
 ## How do I try it?
 
@@ -147,7 +115,7 @@ print(hit.payload_data(), f"{hit.pose.pose.translation[2]:.3f} m")
 
 ### How do I build the native library?
 
-Use CMake 3.22 or later and a C++20 compiler. These commands build a shared library, run the tests and create an A4 sheet with a different ID.
+Use CMake 3.22 or later and a C++20 compiler. The default build produces a static CPU library. These commands select a shared library, run the tests and create an A4 sheet with a different ID.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON
@@ -166,7 +134,7 @@ Allocate a workspace once per concurrent reader and supply the output storage. T
 | [Python](bindings/python/README.md) | Render, detect and run the geometry and calibration solvers |
 | [Rust](bindings/rust/README.md) | Borrow frame and result slices in a reusable detector |
 | [Go](bindings/go/README.md) | Use the cgo wrapper with a native library |
-| [WebAssembly](bindings/wasm/README.md) | Load the SIMD128 or scalar module in Node or a browser |
+| [WebAssembly](bindings/wasm/README.md) | Load Relaxed SIMD, SIMD128 or scalar in Node or a browser |
 | [Swift](Package.swift) | Import the `Caracal` package product for the C interface |
 
 ## What can I measure?
