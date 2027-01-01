@@ -4,7 +4,7 @@ Track a printed marker in 3D even when all four corners leave the camera view. C
 
 **[Try the marker scanner](https://purrfec.com/demo/)** · **[Calibrate your camera](https://purrfec.com/calibrate/)** · [Quick Start](#quick-start)
 
-![Caracal examples showing motion blur, occlusion, a tilted marker and a multiscale landing pad](docs/images/01_caracal_stress_strip.png)
+![A 450 mm SC2 landing pad viewed from the side and the downward camera during a simulated drone descent](docs/images/caracal_drone_landing_showcase.gif)
 
 ## Why Caracal?
 
@@ -12,6 +12,8 @@ Track a printed marker in 3D even when all four corners leave the camera view. C
 - **Read through a gap.** The XR example below recovers ID 42 from 72 of 160 coded cells with every corner hidden.
 - **Track up to 64 targets per stream.** Persistent video streams accept grayscale, RGB and 4:2:0 camera planes directly and maintain separate tracking evidence for each target.
 - **Ship one library.** Six marker families, calibration and tracking share a BSD-3-Clause library with a royalty-free grant for covered patent claims.
+
+![Caracal examples showing motion blur, occlusion, a tilted marker and a multiscale landing pad](docs/images/01_caracal_stress_strip.png)
 
 ![A clean XR Anchor next to a camera view with 55% covered. The reader estimates the four missing corners from visible interior features.](docs/images/08_caracal_xr_profiles.png)
 
