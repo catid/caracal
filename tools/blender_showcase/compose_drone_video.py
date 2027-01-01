@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run real libcaracal 1.0 (CARACAL_SC2) HUD on all 84 drone descent frames, compose 1920x1080 split-screen, and encode MP4+GIF."""
+"""Run real libcaracal (CARACAL_SC2) HUD on all 84 drone descent frames, compose 1920x1080 split-screen, and encode MP4+GIF."""
 import argparse
 import json
 import os
@@ -57,7 +57,7 @@ for row in selected:
         "--profile", "sc2",
         "--fx", f"{fx:.6f}", "--fy", f"{fy:.6f}",
         "--side-m", f"{side_m:.6f}",
-        "--title", "CARACAL 1.0  LIVE",
+        "--title", "CARACAL  LIVE",
         "--frame-idx", str(f),
         "--save-json", str(det_json),
     ], check=True)
@@ -65,41 +65,23 @@ for row in selected:
     meta = json.loads(det_json.read_text())
     cnt = meta["detection_count"]
     d0 = meta["detections"][0] if cnt > 0 else None
-    if d0 is not None:
-        if d0["id"] == 93:
-            hits += 1
-        else:
-            wrong_ids += 1
-        vc = d0.get("visible_outer_corners", 4)
-        tier = d0.get("tier", 1)
-        pts_cnt = d0.get("extracted_points_count", 0)
-        tz = d0["translation"][2]
-        if tier >= 3:
-            tier3_hits += 1
-        if vc == 0 and pts_cnt > 0:
-            zero_corner_hits += 1
-    else:
-        vc, tier, pts_cnt, tz = -1, 0, 0, -1.0
-
-    # Dynamic stage title & crisp concise caption derived directly from live Caracal 1.0 SC2 lock state
+    wrong_ids += sum(d["id"] != 93 for d in meta["detections"])
     if d0 is None:
-        stage = "TRACKING TRANSITION"
-        cap = f"Single-code 450 mm CARACAL_SC2 #93 descent at {z_gt:.2f} m altitude."
-    elif vc == 0:
-        stage = "04  /  ZERO-CORNER SC2 LATTICE LOCK"
-        cap = f"0/4 outer corners visible — CARACAL_SC2 local 66x66 lattice locks ID #93 ({pts_cnt} sub-px points, Z = {tz*100:.1f} cm)."
-    elif pts_cnt >= 100:
-        stage = "03  /  FULL 66x66 SC2 LATTICE LOCK"
-        cap = f"CARACAL_SC2 #93 resolves {pts_cnt} subpixel 66x66 lattice crossings — sub-millimeter 6-DoF pose (Z = {tz*100:.1f} cm)."
-    elif tier >= 3:
-        stage = "02  /  SC2 2D-FFT + FWHT HANDOFF"
-        cap = f"At {z_gt:.2f} m, CARACAL_SC2 #93 locks 66x66 carrier angle_offset via 2D FFT + FWHT correlation (Z = {tz:.3f} m)."
-    elif z_gt < 3.5:
-        stage = "02  /  MID-RANGE PROJECTIVE SC2 LOCK"
-        cap = f"At {z_gt:.2f} m, CARACAL_SC2 #93 tracks all 4 outer guard corners + 8x8 Walsh coset (Z = {tz:.3f} m)."
+        vc, tier, pts_cnt, tz = -1, 0, 0, None
+        stage = "SC2  /  SEARCHING"
+        cap = f"No detection at {z_gt:.2f} m."
     else:
-        stage = "01  /  FAR COARSE 8x8 WALSH LOCK"
-        cap = f"At {z_gt:.2f} m, the 450 mm SC2 pad spans {side_m*fx/z_gt:.1f} px — locked via coarse 8x8 Walsh coset (d = 24)."
+        vc = d0["visible_outer_corners"]
+        tier = d0["tier"]
+        pts_cnt = d0["extracted_points_count"]
+        tz = d0["translation"][2] if d0["pose_valid"] else None
+        valid = d0["id"] == 93 and d0["family"] == "CARACAL_SC2" and tz is not None
+        hits += valid
+        tier3_hits += valid and tier >= 3
+        zero_corner_hits += valid and vc == 0 and pts_cnt > 0
+        stage = f"SC2  /  ID {d0['id']}  /  TIER {tier}"
+        depth = f"estimated depth {tz:.3f} m" if tz is not None else "no valid pose"
+        cap = f"{vc}/4 corners in view, {pts_cnt} extracted points, {depth}."
 
     badge = f"ALT {z_gt:5.2f} m  |  FRAME {f:02d}/83"
     subprocess.run([
@@ -108,7 +90,7 @@ for row in selected:
         "--right", str(hud_png),
         "--out", str(split_png),
         "--left-label", stage,
-        "--right-label", "BELLY CAM  /  CARACAL_SC2 #93",
+        "--right-label", "BELLY CAM  /  TARGET SC2 #93",
         "--badge", badge,
         "--caption", cap,
     ], check=True)
@@ -119,7 +101,7 @@ for row in selected:
     records.append({
         "frame": f, "z_gt": round(z_gt, 4), "detected": cnt > 0,
         "id": d0["id"] if d0 else None, "vc": vc, "tier": tier,
-        "mesh_count": pts_cnt, "tz_est": round(tz, 5) if d0 else None,
+        "mesh_count": pts_cnt, "tz_est": round(tz, 5) if tz is not None else None,
     })
 
 if args.keyframes_only:

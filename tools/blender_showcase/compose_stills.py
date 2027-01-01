@@ -22,18 +22,18 @@ OUT = ROOT/'renders'/'stills'
 CYAN, GREEN, GOLD, VIOLET = (59,218,255),(73,246,166),(255,187,69),(193,148,255)
 WHITE, PALE = (249,252,255),(206,222,235)
 CARDS = [
-    ('far',42,CYAN,'CARACAL_FAR — EXTREME GRAZING TILT & LONG RANGE',
-     '12×12 Solid 8×8 Walsh Coset (d = 24)  ·  200/200 @ 82° Tilt (vs 36h11 163/200)  ·  0.20 µs AVX-512BW FWHT'),
-    ('grid',93,GREEN,'CARACAL_GRID — ZERO-CORNER OCCLUSION LOCK',
-     '11×11 CSHC-16 (49 Fixed Interior X-Saddles)  ·  200/200 on 0-Corner Crops  ·  Any 4×4 Interior Window Locks 6-DoF'),
-    ('array16',7,GREEN,'CARACAL_ARRAY16 — FRAMELESS CLOSE-UP TRACKING',
-     '16×16 Borderless 64×64 Microgrid (225 X-Saddles)  ·  Zero Frame Needed  ·  198–200/200 (2.0 m → 0.16 m)'),
-    ('dpm',17,GOLD,'CARACAL_DPM — POLARITY-INVARIANT BRUSHED METAL',
-     'D4 × {±1} 16-State Signed Orbit (3,664 IDs, d = 24)  ·  600/600 on Inverted Metal (AprilTag 0/600)'),
-    ('board',None,GREEN,'CARACAL_CAL — 158° FISHEYE MULTI-CAMERA CALIBRATION',
-     'C2 Seam-Linear Local X-Saddles (588 Crossings)  ·  80.3% Outer-20% 170° Recall (2.5× ChArUco)  ·  0 Wrong Labels'),
-    ('far',77,VIOLET,'KNOWN-ERASURE LOGO MASK — SOFT ML PUNCTURED DECODE',
-     'erasure_mask = 0x00003c3c3c3c0000 (16-Cell Cutout)  ·  Residual Cyclic d = 12  ·  180/180 Even at 82° Tilt')
+    ('far',42,CYAN,'FAR  ·  Reading a shelf marker at an angle',
+     'The camera sees a narrow strip of the square. The inset shows the recovered outline and ID.'),
+    ('grid',93,GREEN,'GRID  ·  Tracking between obstructions',
+     'The green dots mark interior crossings. The reader can use them when all four corners are hidden.'),
+    ('array16',7,GREEN,'ARRAY16  ·  A close view of a landing pad',
+     'The borderless print has 225 interior crossings. Only part of the pattern fits in the camera view.'),
+    ('dpm',17,GOLD,'FAR  ·  An inverted mark on brushed metal',
+     'Enable CARACAL_FLAG_ALLOW_INVERTED to read a light mark on a dark surface.'),
+    ('board',None,GREEN,'GRID  ·  A calibration board with 12 tiles',
+     'The wide view illustrates the rig. The inset shows a pinhole view with up to 49 crossings per tile.'),
+    ('far',77,VIOLET,'FAR  ·  Leaving room for a logo',
+     'The reader skips the 16 masked cells in the center and scores the remaining 48 cells.')
 ]
 
 
@@ -184,7 +184,7 @@ def pip(image,meta,row,accent):
     if i==1:
         mode = f"FAR LOCK   /   {row['render']['standard']['tilt_deg']:.1f}° GRAZING"
     if i==4:
-        mode = 'D4 × {±1}   /   INVERTED DPM LOCK'
+        mode = 'INVERTED MARK'
     if i==6:
         mode = 'KNOWN-ERASURE LOGO LOCK'
     write(d,mode,(17,365,422,386),accent,17,True)

@@ -94,7 +94,7 @@ Configure `caracal.DataPrint` with `Data16B`, `Data32B` or `Data64B`, set `SideM
 marker := caracal.DataPrint{
 	Size: caracal.Data32B, SideM: 0.140, KeyMode: caracal.DataPublic,
 }
-payload := []byte("Caracal-1.0-golang-data-tag-32B!")
+payload := []byte("Caracal-tag-golang-data-tag-32B!")
 cells, _, err := marker.EncodeGrid(payload)
 if err != nil {
 	log.Fatal(err)

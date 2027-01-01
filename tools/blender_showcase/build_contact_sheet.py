@@ -1,4 +1,5 @@
 """Build the nine-image showcase with python3 tools/blender_showcase/build_contact_sheet.py."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -14,15 +15,15 @@ OUTPUT = Path(os.environ.get('CARACAL_CONTACT_SHEET_OUT') or (STILLS / '00_carac
 BLUE, GREEN, GOLD = (76,219,255), (75,250,177), (255,191,76)
 WHITE, MUTED, BG = (244,249,255), (178,203,223), (7,14,23)
 GALLERY = [
-    (STILLS/'01_caracal_far_grazing_tilt.png', 'CARACAL_FAR · 82° Grazing', BLUE),
-    (STILLS/'02_caracal_grid_zero_corner_occlusion.png', 'CARACAL_GRID · Zero-Corner Occlusion', GREEN),
-    (STILLS/'03_caracal_array16_frameless_closeup.png', 'CARACAL_ARRAY16 · Frameless Close-Up', GREEN),
-    (STILLS/'04_caracal_dpm_brushed_metal_glare.png', 'CARACAL_DPM · Brushed Metal Glare', GOLD),
-    (STILLS/'05_caracal_fisheye_calibration_rig.png', 'CARACAL_CAL · 158° Fisheye Rig', GREEN),
-    (STILLS/'06_caracal_logo_erasure_mask.png', 'Known-Erasure Logo Mask', (194,154,255)),
-    (STILLS/'07_caracal_visual_anatomy_3d.png', '3D Exploded Architectural Anatomy', BLUE),
-    (FRAMES/'kf_03_1p5m.png', 'CARACAL_SC2 Descent · 1.50 m Mid-Range Lock', BLUE),
-    (FRAMES/'kf_05_0p18m.png', 'CARACAL_SC2 Descent · 0.18 m Zero-Corner Lock', GOLD),
+    (STILLS/'01_caracal_far_grazing_tilt.png', 'FAR · Shelf marker at 76°', BLUE),
+    (STILLS/'02_caracal_grid_zero_corner_occlusion.png', 'GRID · Four hidden corners', GREEN),
+    (STILLS/'03_caracal_array16_frameless_closeup.png', 'ARRAY16 · Close view', GREEN),
+    (STILLS/'04_caracal_dpm_brushed_metal_glare.png', 'FAR · Inverted mark on metal', GOLD),
+    (STILLS/'05_caracal_fisheye_calibration_rig.png', 'GRID · Calibration board', GREEN),
+    (STILLS/'06_caracal_logo_erasure_mask.png', 'FAR · Masked logo', (194,154,255)),
+    (STILLS/'07_caracal_visual_anatomy_3d.png', 'GRID · One print at two scales', BLUE),
+    (FRAMES/'kf_03_1p5m.png', 'SC2 · Descent at 1.50 m', BLUE),
+    (FRAMES/'kf_05_0p18m.png', 'SC2 · Descent at 0.18 m', GOLD),
 ]
 W, H = 2560, 1600
 S = 3
@@ -55,7 +56,7 @@ def metrics():
         if (first['id'], first['visible_outer_corners'], pts_cnt) != (
                 row['id'], row['vc'], row['mesh_count']):
             raise ValueError(f'Inconsistent lock data at {i}')
-        valid = first['id'] == 93 and first['pose_valid'] and first['family'] in ('CARACAL_SC2', 'CARACAL_GRID')
+        valid = first['id'] == 93 and first['pose_valid'] and first['family'] == 'CARACAL_SC2'
         hits += valid
         wrong += sum(d['id'] != 93 for d in detections)
         zero += valid and row['vc'] == 0 and pts_cnt > 0
@@ -76,7 +77,7 @@ def font(size, style='Bold'):
     if style == 'Mono':
         file = '/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf'
     else:
-        file = f'/usr/share/fonts/opentype/urw-base35/NimbusSans-{style}.otf'
+        file = '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
     return ImageFont.truetype(file, round(size*S))
 
 
@@ -97,9 +98,9 @@ def header():
     d.line([pt(2,27),pt(25,16),pt(48,27)], fill=GREEN, width=S*3)
     d.line([pt(17,27),pt(25,23),pt(33,27),pt(25,31),pt(17,27)],fill=GOLD,width=S*2)
     x = 70
-    for name, color in [('CARACAL ',WHITE), ('(libcaracal)',BLUE),
-                        (' — PHOTOREALISTIC 3D BLENDER CYCLES SHOWCASE & REAL-DETECTOR VERIFICATION',WHITE)]:
+    for name, color in [('CARACAL   ',WHITE), ('Camera views and marker geometry',BLUE)]:
         x = text(d, x, 55, name, font(41.5), color, LIMIT)
+
     return banner.resize((LIMIT,TOP), Image.Resampling.LANCZOS)
 
 
@@ -108,19 +109,23 @@ def caption(index, title, accent):
     d = ImageDraw.Draw(strip)
     text(d,16,31,f'{index:02d}',font(23,'Mono'),accent,52)
     d.line([pt(60,11),pt(60,35)],fill=(79,104,125),width=S)
-    x = text(d,77,33,title,font(27),WHITE,TW-15)
-    if index == 1:
-        text(d,x+8,33,'benchmark',font(25,'Regular'),MUTED,TW-15)
+    text(d,77,33,title,font(27),WHITE,TW-15)
+
     return strip.resize((TW,LABEL),Image.Resampling.LANCZOS)
 
 
-def footer(hits, total, rate, wrong, zero):
+def footer(values):
     footer = Image.new('RGB',pt(LIMIT,H-FOOT),BG)
     d = ImageDraw.Draw(footer)
     d.ellipse(pt(1,16,27,42),outline=GREEN,width=2*S)
     d.line([pt(7,29),pt(12,34),pt(21,24)],fill=GREEN,width=round(2.5*S))
+    if values is None:
+        text(d,42,38,'Illustrations   /   Detector views appear in the insets. The descent shows a 450 mm SC2 marker, ID 93.',
+             font(26),WHITE,LIMIT)
+        return footer.resize((LIMIT,H-FOOT),Image.Resampling.LANCZOS)
+    hits, total, rate, wrong, zero = values
     groups = [
-        ('libcaracal 1.0  /  SC2 descent', WHITE),
+        ('SC2 descent', WHITE),
         (f'{hits}/{total} hits  ·  {rate:g}%', GREEN),
         (f'{wrong} wrong IDs', GREEN),
         (f'{zero} zero-corner locks', GREEN),
@@ -139,8 +144,8 @@ def footer(hits, total, rate, wrong, zero):
     return footer.resize((LIMIT,H-FOOT),Image.Resampling.LANCZOS)
 
 
-def build():
-    values = metrics()
+def build(illustrations=False):
+    values = None if illustrations else metrics()
     sheet = Image.new('RGB', (W,H), BG)
     sheet.paste(header(), (MARGIN,0))
     for i, (source, label, accent) in enumerate(GALLERY):
@@ -153,11 +158,16 @@ def build():
         thumb = thumb.filter(ImageFilter.UnsharpMask(radius=.65,percent=38,threshold=4))
         sheet.paste(thumb,(x,y))
         sheet.paste(caption(i+1,label,accent),(x,y+TH))
-    sheet.paste(footer(*values),(MARGIN,FOOT))
+    sheet.paste(footer(values),(MARGIN,FOOT))
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(OUTPUT)
-    print(f'{OUTPUT}  {W} × {H}  {values[0]}/{values[1]} hits, {values[3]} wrong IDs')
+    print(f'{OUTPUT}  {W} × {H}')
+    if values:
+        print(f'{values[0]}/{values[1]} hits, {values[3]} wrong IDs')
 
 
 if __name__ == '__main__':
-    build()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--illustrations', action='store_true',
+                        help='Compose saved illustrations without publishing sequence metrics')
+    build(parser.parse_args().illustrations)

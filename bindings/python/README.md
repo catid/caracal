@@ -128,13 +128,13 @@ Use `hit.points[:hit.point_count]` for measured points. `hit.extrapolated_mask` 
 
 ## How do I print and decode an optical data tag?
 
-Use `DataPrint` and `DataDetector` with `caracal.DATA_16B`, `caracal.DATA_32B` or `caracal.DATA_64B` to encode and authenticate arbitrary 16, 32 or 64-byte payloads with 6-DoF pose recovery. Measure `side_m` across the dark outer frame (`22`, `28` or `36` cells), excluding the two-cell white quiet zone (`26`, `32` or `40` padded cells).
+Use `DataPrint` and `DataDetector` with `caracal.DATA_16B`, `caracal.DATA_32B` or `caracal.DATA_64B` to encode and verify arbitrary 16, 32 or 64-byte payloads with 6-DoF pose recovery. Measure `side_m` across the dark outer frame (`22`, `28` or `36` cells), excluding the two-cell white quiet zone (`26`, `32` or `40` padded cells).
 
 ```python
 import caracal
 
 marker = caracal.DataPrint(caracal.DATA_32B, side_m=0.140)
-payload = b"Caracal-1.0-python-data-tag-32B!"
+payload = b"Caracal-tag-python-data-tag-32B!"
 cells, ink = caracal.data_encode_grid(marker, payload)
 svg = caracal.data_render_svg(marker, payload)
 n = cells * 12
@@ -208,4 +208,4 @@ The wrapper checks ABI 1 and fixed record sizes on import. An incompatible layou
 
 </details>
 
-[Caracal](https://github.com/catid/caracal) · [Prints and usage](https://github.com/catid/caracal/blob/main/docs/USAGE.md) · [Runnable calibration examples](https://github.com/catid/caracal/blob/main/bindings/python/tests/test_caracal.py)
+[Caracal](https://github.com/catid/caracal) · [Prints and usage](https://github.com/catid/caracal/blob/main/docs/USAGE.md)

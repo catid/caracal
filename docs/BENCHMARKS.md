@@ -89,7 +89,7 @@ The reader records **0 / 1,214** false accepts on natural clutter and rejects **
 
 ### Single-core latency
 
-The [native](../tests/bench_xr.cpp) and [Node V8](../tests/bench_xr.mjs) runners each use one pinned core. Each entry is the median of **31 batch means** for `CARACAL_XR_ANCHOR`. The **56% occlusion** in this timing test covers the leftmost nine of 16 columns. The [55% example](../README.md#how-does-monochrome-xr-read-through-an-occlusion) shows a different mask.
+The [native](../tests/bench_xr.cpp) and [Node V8](../tests/bench_xr.mjs) runners each use one pinned core. Each entry is the median of **31 batch means** for `CARACAL_XR_ANCHOR`. The **56% occlusion** in this timing test covers the leftmost nine of 16 columns. The [55% example](../README.md#why-caracal) shows a different mask.
 
 - **Decode** starts with cell evidence for 32 IDs and includes ZTCC-32 error correction and the 40-bit SipHash-2-4 check. Each batch contains 1,024 calls.
 - **Track** times 32 calls per batch to `caracal_xr_detect` on a **640×640** frame with a pose seed. Each call includes sampling, decoding and 6-DoF pose refinement. Both timings exclude cold acquisition.
@@ -111,11 +111,11 @@ The **five-way SHA-256 comparison** confirms byte-identical results across x86-6
 
 ASan+UBSan+LSan report **0 leaks**. The allocation hooks count **0** heap allocations during detection. Each freestanding module exports all 61 `CARACAL_1.0` functions, including the 18 video functions, with **zero host imports**. The following sizes use WASI SDK 25 and Brotli quality 11. Set `WASM_RELAXED_SIMD=ON` when running [the build script](../scripts/build_wasm.sh) to include the third module.
 
-| Module | Raw bytes | Compressed bytes |
-| --- | ---: | ---: |
-| `caracal_scalar.wasm` | 2,710,758 | 783,886 |
-| `caracal_simd128.wasm` | 3,974,491 | 874,598 |
-| `caracal_relaxed_simd128.wasm` | 3,974,561 | 874,686 |
+| Module | Raw bytes | Brotli-11 bytes | Brotli-11 KiB |
+| --- | ---: | ---: | ---: |
+| `caracal_scalar.wasm` | 2,710,758 | 783,886 | 765.5 |
+| `caracal_simd128.wasm` | 3,974,491 | 874,598 | 854.1 |
+| `caracal_relaxed_simd128.wasm` | 3,974,561 | 874,686 | 854.2 |
 
 <details>
 <summary>Run the XR camera, codec and timing fixtures</summary>
@@ -221,7 +221,7 @@ In [the metrology fixture](../tests/metrology.cpp), the planar ambiguity ratio i
 | Pose choice | Changes of sign of the normal's y component | Total angle traveled |
 | --- | ---: | ---: |
 | Independent estimates | 35 | 598.875° |
-| Previous estimate as seed, `sigma_px = 0.28` | 0 | 262.973° |
+| Last pose as seed, `sigma_px = 0.28` | 0 | 262.973° |
 
 The sequence starts with a close seed. A seed can also favor the wrong branch. The solver reports the same ambiguity ratio with or without that seed.
 

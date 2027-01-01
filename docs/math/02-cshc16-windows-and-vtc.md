@@ -1,6 +1,6 @@
 # 2. How can a crop identify the board?
 
-[Overview](../../math.md) · [All chapters](../../math_details.md) · [Previous · Codebook](01-d4-codebook-and-fwht.md) · [Next · Pose](03-distortion-pose-and-rig.md)
+[Overview](../../math.md) · [All chapters](../../math_details.md) · [Codebook](01-d4-codebook-and-fwht.md) · [Next · Pose](03-distortion-pose-and-rig.md)
 
 Keep just the top-left 4 × 4 body cells of GRID IDs 1383 and 2137. AND either printed word with `0x0F0F0F0F`.
 

@@ -1,6 +1,6 @@
 # 3. How do measured pixels give a pose in meters?
 
-[Overview](../../math.md) · [All chapters](../../math_details.md) · [Previous · Windows](02-cshc16-windows-and-vtc.md) · [Next · Calibration](04-calibration-handeye-and-lean4.md)
+[Overview](../../math.md) · [All chapters](../../math_details.md) · [Windows](02-cshc16-windows-and-vtc.md) · [Next · Calibration](04-calibration-handeye-and-lean4.md)
 
 Print a 120 mm FAR square and place it front-facing 1 m away. With a 600 px focal length the whole print spans **72 px**.
 
@@ -193,7 +193,7 @@ With the smaller and larger RMS errors $`e_1,e_2`$ in pixels, the ordinary plana
 
 Errors of 0.20 and 0.21 px give 1.05. A large ratio favors the better image fit. A value near one calls for other information if the two rotations differ substantially.
 
-A previous pose can break a close tie. With default `sigma_px` of 0.25 px, the worse fit is eligible if it is within **0.125 px** of the best. The solver also tries a refinement initialized from the seed and applies the same image-error allowance.
+A recent pose can break a close tie. With default `sigma_px` of 0.25 px, the worse fit is eligible if it is within **0.125 px** of the best. The solver also tries a refinement initialized from the seed and applies the same image-error allowance.
 
 The reported ratio is computed before this selection.
 

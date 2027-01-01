@@ -1,6 +1,6 @@
 # 4. How do you calibrate a camera, a stereo pair or a robot?
 
-[Overview](../../math.md) · [All chapters](../../math_details.md) · [Previous · Pose](03-distortion-pose-and-rig.md) · [Next · SC2](05-scale-continuous-sc2.md)
+[Overview](../../math.md) · [All chapters](../../math_details.md) · [Pose](03-distortion-pose-and-rig.md) · [Next · SC2](05-scale-continuous-sc2.md)
 
 Take three pictures of a square and keep just four corners in each. That gives 24 scalar image coordinates.
 

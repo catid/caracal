@@ -2,54 +2,39 @@
 
 ## Architecture and core innovations
 
-Caracal 1.0 packages six optical marker and payload families plus a full multi-view camera, rig, stereo, and hand-eye metrology suite into a single zero-allocation, zero-`.bss`, `-fno-exceptions -fno-rtti -fno-lto` C99/C++20 library (**[`libcaracal`](include/caracal/caracal.h)**, unified `CARACAL_1.0` ABI `1`, [`61` C99 exports](src/caracal.map) = `27` fiducial/calibration + `8` `caracal_xr_*` + `8` `caracal_data_*` + `18` video, `0` leaked internal symbols, per-function stack `≤ 12,288 B`, bit-exact across x86-64 SSE2/AVX2/AVX-512BW, `ARMv8.0-A` NEON, and `0`-import freestanding WASM32 SIMD128 + Scalar). Every detector operates strictly inside a caller-owned `caracal_workspace_t` and leaves output structs untouched on rejected or empty frames.
+Pass camera frames as `caracal_image_t` descriptors. A single-frame call searches one marker family. A [video stream](docs/USAGE.md#tracking-a-camera-stream) also associates readings across frames, so two copies of the same ID can have distinct track IDs. Each reader borrows a workspace and returns a count. Read only the returned entries on success.
 
 ```mermaid
-flowchart LR
-    Img["Grayscale Frame + Calibrated Lens"] --> Acq["Profile Front-End (Quad / Saddle Lattice / SC2 Rings & Bullseyes / 144-Ray 3-Side Square)"]
-    Acq --> Phot["Photometry & Equalization (Dual-Plane Fit, Motion-Blur PSF, Lucky 5-Tap 2D ISI, Quad224 Glare)"]
-    Phot --> Dec["Soft Decoder (D4 4096-FWHT / CSHC-16 Pip-Walsh / GF(8) RS+De Bruijn / ZTCC-32 SLVA / Bobcat 1.0 FEC)"]
-    Dec --> Gate["Authenticity & H0 Gate (5-Gate VTC / 40-Bit Parity-Labeled or Sip40 SipHash-2-4)"]
-    Gate --> Pose["Subpixel Pose & Metrology (Template / Saddle / Edge SE(3), IPPE + 6x6 Cov, Rolling Shutter)"]
+flowchart TD
+    Camera["One to three camera planes"] --> Image["Locate a print and sample its cells"]
+    Image --> Marker["FAR, GRID, ARRAY16 or SC2"]
+    Image --> XR["XR Anchor"]
+    Image --> Data["16, 32 or 64 byte Data tag"]
+    Marker --> Pose["Fit pose from visible features"]
+    XR --> Check["Verify the ID or payload"]
+    Data --> Check
+    Check --> Pose
+    Check --> Payload["Report verified bytes on the Data stream"]
 ```
 
-### Unified six-family optical architecture (`CARACAL_1.0`)
+### Six families in one library
 
-| Marker Family | Printed Geometry & Code Space | Acquisition & Photometric Front-End | Soft Decoder, Authenticity Gate & Pose Solver | Primary Source Anchors |
-| :--- | :--- | :--- | :--- | :--- |
-| **`CARACAL_FAR`** | `12×12`-pitch framed square (`1`-pitch light rim, `1`-pitch dark guard, `8×8` solid payload), `3,664` `D4 × polarity`-unique IDs (`d_min = 24`) | `4×4` tile contrast + scanline dark-run contour hull ([`contours`](src/caracal/detect.cpp#L1183-L1403)), 4-edge subpixel line fit ([`align`](src/caracal/detect.cpp#L555-L581)), optional centered/asymmetric `erasure_mask` (`≤ 16` cells) | 8-coset `4,096`-point `int16_t` FWHT ([`fwht_simd.hpp`](src/caracal/fwht_simd.hpp#L33-L295)) or 16-group hi/lo byte-shuffle scorer ([`initAsymD4Lut`](src/caracal/code.cpp#L159-L210)); blurred-template subpixel homography & IPPE `6×6`-cov pose ([`pose.cpp`](src/caracal/pose.cpp#L257-L744)) | [`detect.cpp`](src/caracal/detect.cpp#L1499-L2139), [`d4_codebook.hpp`](src/caracal/d4_codebook.hpp), [`position.cpp`](src/caracal/position.cpp#L426-L456) |
-| **`CARACAL_GRID`** | `11×11`-pitch framed square (`8×8` `CSHC-16` `4×4` micro-cells with `7×7` alternating-corner interior saddles + 1-of-8 contrasting rim pip), `3,664` IDs | Whole-frame quad search **or** cornerless interior saddle consensus ([`vertices`](src/caracal/mesh.cpp#L267-L450), [`consensus`](src/caracal/mesh.cpp#L1037-L1160)); optional single-frame PSF estimation & coarse-body blur subtraction ([`blur.cpp`](src/caracal/blur.cpp#L840-L1560)) | Two-offset additive pip-Walsh upper-bound placement search (`50` placements on `4×4` crops), 5 lattice clutter gates, up to `49` subpixel saddle measurements ([`measure`](src/caracal/position.cpp#L620-L778)) | [`mesh.cpp`](src/caracal/mesh.cpp#L509-L1472), [`blur.cpp`](src/caracal/blur.cpp#L4216-L4353) |
-| **`CARACAL_ARRAY16`** | Borderless `16×16` `CSHC-16` metrology sheet (`15×15 = 225` interior saddles), `4,096` IDs, multi-instance masking | Multi-scale saddle filter (`30`-pixel flat-strip SSE2 skip in [`fine`](src/caracal/mesh.cpp#L81-L265)), lattice basis consensus, exposure-integrated moving-sheet alignment under `CARACAL_FLAG_MOTION_BLUR` ([`decodeArray16SheetExposure`](src/caracal/blur.cpp#L3042-L3420)) | Position-whitened `4,096`-point joint body+pip FWHT across up to `338` placements, sheet template polish ([`refineSheet`](src/caracal/pose.cpp#L556-L648)), up to `225` subpixel saddle correspondences (`14 µm` median 3D error) | [`mesh.cpp`](src/caracal/mesh.cpp#L81-L1472), [`pose.cpp`](src/caracal/pose.cpp#L556-L648) |
-| **`CARACAL_SC2`** | 4-tier scale-continuous pad (`4,096` IDs, `1,667×` `50 m → 3 cm`): `[24, 12, 8]` Golay frame + `4` golden-angle rings + `11×` nested medium (`0.00825 S`) & fine (`0.00075 S`) bullseyes | Seed-assisted or cold cascade: ring spot extraction with projective circle-center debiasing ([`extract_spot_conic_pole`](src/caracal_sc2.cpp#L4227-L4330)), bullseye satellite angle pair readout, and clipped-hull outer square fit | `[9, 4, 6]` `GF(8)` Reed–Solomon ML correlation ([`decode_id_9_4_6`](src/caracal_sc2.cpp#L1086-L1145)) + period-`511` `GF(8)` De Bruijn `3×3` dihedral window localization (`address ⊕ data`), shifting local patch pose back to pad center (`≤ 7,573` points) | [`caracal_sc2.cpp`](src/caracal_sc2.cpp#L521-L5294), [`caracal_sc2_tables.hpp`](src/caracal_sc2_tables.hpp) |
-| **`CARACAL_XR_ANCHOR`** | Borderless `16×16` square (`18×18` with `1`-cell quiet zone): `96` fixed checker/diagonal pilots + `160` coded cells, `15`-bit ID (`0..32,767`) + `32`-bit tenant | Seed-pose tracking ([`Frame::track`](src/caracal_xr/refine.cpp#L225-L260)) or cold gradient-segment extraction ([`extract`](src/caracal_xr/edges.cpp#L120-L146)), 2D spectral pitch lock ([`spectrum`](src/caracal_xr/lattice.cpp#L97-L165)), dual-plane ink/paper fit + third-surface finger rejection + `+63 / −10` glare cap ([`photometry.cpp`](src/caracal_xr/photometry.cpp#L39-L272)) | `(5u + 2v, 3u + 7v) mod 16` torus walk (`det = 29`), punctured `(47, 53, 75)₈` 32-state Zero-Tail trellis (`ZTCC-32`) + differential SLVA ([`decode.cpp`](src/caracal_xr/decode.cpp#L149-L255)), parity-labeled 40-bit `SipHash-2-4` (`≤ 4` visible hard errors, `≤ 64` checks, visible check-bit distance `≥ 9`), 2-pass edge-normal `SE(3)` pose (`6..64` points) | [`xr_api.cpp`](src/caracal_xr/xr_api.cpp#L59-L108), [`acquire.cpp`](src/caracal_xr/acquire.cpp#L75-L263), [`check.cpp`](src/caracal_xr/check.cpp#L97-L118), [`refine.cpp`](src/caracal_xr/refine.cpp#L83-L223) |
-| **`CARACAL_DATA_16B` / `32B` / `64B`** | Printable optical data tags (`16 / 32 / 64 B` arbitrary payload + `32`-bit tenant): `20×20`, `26×26`, `34×34` active grid + `1`-cell dark outer frame (`F = 22, 28, 36`) + `2`-cell white quiet zone (`P = 26, 32, 40`) | `3×3` binomial smooth + `4×4` dual-histogram centroid ([`smooth_and_find_centroid`](src/caracal_data/data_vision.cpp#L383-L489)), `144`-ray outer-frame scan + 3-side calibrated projective square completion ([`complete_square_from_3_sides`](src/caracal_data/data_vision.cpp#L64-L119)), 3-iter subpixel edge homography polish, dual-plane shading fit, Lucky 5-tap 2D ISI equalizer + coherent occluder blanking ([`sample_and_equalize_grid`](src/caracal_data/data_vision.cpp#L750-L1130)) | `[16, 5, 8] RM(1, 4)` (`⊕ 0x6996`) format ring (`size`, 2-bit DC-balanced coset mask, family flag) + `48 / 68 / 116` `D4`-chiral pilots + inverse-stride 2D toroidal placement; privately embedded **[`Bobcat 1.0`](https://github.com/catid/bobcat)** (`10.5281/zenodo.25764168`) [`bobcat_glare_filter_quads224_q4`](src/caracal_data/data_vision.cpp#L1153-L1160), `(336, 168)` / `(592, 296)` / `(1024, 552)` `BOBCAT_FLAG_LOW_RAM_32K` soft decoding, `Sip40` public/secret VTC (`≤ 64` checks), and 9-point `6×6`-cov pose | [`data_internal.hpp`](src/caracal_data/data_internal.hpp#L139-L543), [`data_print.cpp`](src/caracal_data/data_print.cpp#L43-L308), [`data_vision.cpp`](src/caracal_data/data_vision.cpp#L64-L1264), [`data_api.cpp`](src/caracal_data/data_api.cpp#L169-L350) |
+| Family | What the camera sees | How the reader identifies the print |
+| --- | --- | --- |
+| [FAR](src/caracal/d4_codebook.hpp) | Framed 8 × 8 solid cells | Score the allowed rotations and polarities of 3,664 IDs. A known erasure mask can exclude a logo. |
+| [GRID](src/caracal/mesh.cpp) | Framed 8 × 8 patterned cells with 49 interior crossings | Read the coarse body from a distance or locate a window of interior cells. |
+| [ARRAY16](src/caracal/mesh.cpp) | Borderless 16 × 16 cells with 225 crossings | Match a visible part of the lattice against 4,096 possible IDs. |
+| [SC2](src/caracal_sc2.cpp) | Golay frame, four rings and two scales of bullseyes | The frame and rings share tier 1. Medium and fine bullseyes give tiers 2 and 3. A detection stores up to 225 mesh points. A separate extraction can return up to 7,573 points. |
+| [XR Anchor](src/caracal_xr/decode.cpp) | 96 fixed cells and 160 coded cells | Decode a 15-bit ID with a terminated convolutional code and verify a 40-bit check. |
+| [Data](src/caracal_data/data_api.cpp) | A dark square surrounding pilots, format cells and coded bits | Recover 16 or 32 bytes with a tail-biting convolutional code or 64 bytes with (1024, 552) QC-LDPC. |
 
-### Core algorithmic pillars
+The XR and Data checks use the configured tenant as context. Supply it at both ends. Public checks detect reading errors but cannot establish who made the print.
 
-1. **D4-Symmetric Codebooks, Fast Walsh–Hadamard Correlation & Two-Stage Pip-Walsh Pruning (`FAR`, `GRID`, `ARRAY16`):**
-   - [`d4_codebook.hpp`](src/caracal/d4_codebook.hpp) partitions the `[64, 16, 24]` binary parent code into `3,664` `D4 × polarity` orbits of `16` distinct appearances (`58,624` legal states), evaluated in eight `4,096`-point `int16_t` FWHT cosets ([`fwht_simd.hpp`](src/caracal/fwht_simd.hpp#L101-L295)) with deterministic `(score, -id, -state)` tie-breaking. Asymmetric `erasure_mask` cutouts switch automatically to a transposed 16-group 4-bit nibble lookup split into exact signed-high and unsigned-low byte shuffles ([`code.cpp#L159-L210`](src/caracal/code.cpp#L159-L210), certified overflow-free in `[-8192, +8192]` by Lean Theorem `05`).
-   - Inside each `CSHC-16` cell, 4 alternating corners create high-energy interior saddles while 12 core/rim sub-squares encode the coarse body bit plus a 3-bit rim pip (`1` parity-location bit + `2` ID bits). [`mesh.cpp`](src/caracal/mesh.cpp#L509-L1035) ranks all candidate crop placements (`50` on `GRID`, `338` on `ARRAY16`) by an exact per-cell additive upper bound and prunes remaining placements once suffix bounds cannot overtake `best` or `next` (Lean Theorems `10–12`), gated by five structural clutter tests (saddle + pip co-occurrence, body consistency, pip runner-up margin, stripe rejection, and `vtc_bits` log-likelihood evidence).
+### From pixels to a camera pose
 
-2. **Scale-Continuous 4-Tier `SC2` (`1,667×` Dynamic Range) & Projective Conic Debiasing:**
-   - [`caracal_sc2.cpp`](src/caracal_sc2.cpp) embeds one `12`-bit ID across four co-centered physical scales: an outer square carrying `24` `[24, 12, 8]` extended Golay tiles and `8` orientation tiles (`tier = 1`), four golden-angle reference/data dot rings repeating a `[9, 4, 6]` `GF(8)` Reed–Solomon codeword (`tier = 1`), and two `11×`-scaled bullseye fields (`0.00825 S` `tier = 2` and `0.00075 S` `tier = 3`) whose 8-way address and data satellite dots recover local coordinates via `511×511` `GF(8)` De Bruijn windows and ID symbols via `address ⊕ data` (Lean Theorems `14–17`).
-   - Under perspective tilt, the image centroid of a circular ring dot shifts away from the projected circle center. [`extract_spot_conic_pole`](src/caracal_sc2.cpp#L4227-L4330) fits the local conic and recovers the true projective center via conic duality before solving pose.
+The [SC2 reader](src/caracal_sc2.cpp) corrects the brightness-weighted center of a dot for perspective. The [Data reader](src/caracal_data/data_vision.cpp) fits a square from visible edges, refines the projection and estimates blur from known pilots. The [pose solver](src/caracal/position.cpp) uses a Cauchy loss to reduce the weight of large residuals.
 
-3. **Occlusion-Resilient Monochrome `CARACAL_XR_ANCHOR` & `ZTCC-32` Differential List Viterbi:**
-   - On `16×16` borderless prints with up to `55%+` area occlusion and `4/4` hidden corners, [`edges.cpp`](src/caracal_xr/edges.cpp) and [`lattice.cpp`](src/caracal_xr/lattice.cpp) lock onto surviving interior checker crossings, while [`photometry.cpp`](src/caracal_xr/photometry.cpp) separates ink and paper planes from constant-albedo occluders (such as fingers) and clamps glare-prone white votes to `10` against `63` for dark ink.
-   - [`layout.cpp`](src/caracal_xr/layout.cpp) interleaves the `160` non-pilot cells along `(5u + 2v, 3u + 7v) mod 16` (`det = 29`, coprime to `16`) so contiguous spatial masks disperse into short trellis erasures. [`decode.cpp`](src/caracal_xr/decode.cpp) runs a SIMD radix-2 forward pass over the punctured `(47, 53, 75)₈` 32-state Zero-Tail trellis (`60` clocks = `15`-bit ID + `40`-bit parity-inverted `SipHash-2-4` tag + `5` tail zeros), enumerates reconvergent differential SLVA detours up to `kMaxChecks = 64`, enforces `hard_errors ≤ 4` against a pre-verified visible single-check-flip distance `≥ 9`, and refines `6-DoF` pose directly against `6..64` predicted dark/light cell transitions ([`refine.cpp`](src/caracal_xr/refine.cpp#L83-L223)).
-
-4. **Printable Optical Data Tags (`CARACAL_DATA_16B / 32B / 64B`) Powered by Privately Embedded `Bobcat 1.0`:**
-   - **Compile-Time Verified `2×2`-Quad Geometry & Inverse-Stride Toroidal Placement ([`data_internal.hpp#L269-L453`](src/caracal_data/data_internal.hpp#L269-L453)):** Each tag surrounds an `S × S` active grid (`S ∈ {20, 26, 34}`) with a `1`-cell solid dark outer frame (`F = S + 2 ∈ {22, 28, 36}`) and a `2`-cell white quiet zone (`P = S + 6 ∈ {26, 32, 40}`). All active cells partition cleanly into `2×2` quads: `8 / 13 / 25` chiral anchor quads (`32 / 52 / 100` pilot cells), `8` perimeter-midpoint timing/format quads (`16` outer `0x9635` timing pilots + `16` inner `[16, 5, 8] RM(1, 4)` coset-`0x6996` format cells encoding `(size_id, mask_id, family_flag)` at `d_min = 8`), and `84 / 148 / 256` data quads (`N = 336 / 592 / 1,024` coded cells). Compile-time `consteval` checks certify `≥ 16` pilot mismatches under all `7` non-identity `D4` symmetries and compose the invertible 2D torus walk `(a·u + b·v, c·u + d·v) mod S` (`(8,3,1,0)` `det ≡ 17 mod 20`; `(2,1,9,25)` `det ≡ 15 mod 26`; `(27,28,29,31)` `det ≡ 25 mod 34`) with the modular inverse `s⁻¹ mod N` (`209`, `133`, `969`) of the Caracal placement stride. At print time ([`encode_printed_grid`](src/caracal_data/data_print.cpp#L43-L137)), the encoder tests all four 2D spatial coset masks and picks the `mask_id ∈ {0..3}` closest to `50%` active ink balance.
-   - **3-Side Calibrated Projective Square Completion & Lucky 5-Tap 2D ISI Equalization ([`data_vision.cpp#L64-L1130`](src/caracal_data/data_vision.cpp#L64-L1130)):** From a contrast-weighted `4×4`-downsampled centroid, [`scan_outer_frame_rays`](src/caracal_data/data_vision.cpp#L491-L578) casts `144` radial rays inward from the white quiet zone onto the dark outer frame and fits up to `4` RANSAC + IRLS boundary lines. Even when one entire edge is clipped or occluded (`3` surviving sides), [`complete_square_from_3_sides`](src/caracal_data/data_vision.cpp#L64-L119) back-projects the two opposite edge planes through the calibrated intrinsics `(fx, fy, cx, cy)` to recover the 3D vanishing direction `N_prev × N_next` and the true metric side length in camera space, reconstructing the missing fourth side before joint pilot + `RM(1, 4)` orientation/size locking and 3-iteration Gauss–Newton subpixel edge homography polish ([`polish_homography_subpixel`](src/caracal_data/data_vision.cpp#L260-L378)). [`sample_and_equalize_grid`](src/caracal_data/data_vision.cpp#L750-L1130) then fits tilted ink/paper illumination planes, calibrates a pilot-driven 5-tap 2D spatial inter-symbol-interference (ISI) linear equalizer (`α_isi ∈ [0, 0.22]` gated by pilot residual MSE, Lucky 1965), flags specular glare halos, and blanks spatially coherent flat-reflectance opaque occluder quads to `Q3 = 0` erasures.
-   - Caracal passes conditioned samples to [Bobcat 1.0](https://github.com/catid/bobcat) in wire order. [The reader](src/caracal_data/data_api.cpp) verifies candidates through `bobcat_sip40_open` before estimating pose and committing a detection.
-
-5. **Multi-Lens Calibration, Disjoint-View Stereo, 3D Rigs & Rolling-Shutter Metrology (`position.cpp`, `calibrate.cpp`):**
-   - [`caracal_extract_points`](src/caracal/position.cpp#L828-L886) separates raw subpixel sensor observations from extrapolated whole-print corners across `CARACAL_PINHOLE`, `CARACAL_BROWN_CONRADY` (`k1..k3, p1, p2`), and `CARACAL_KANNALA_BRANDT` (`k1..k4` fisheye). [`caracal_estimate_pose`](src/caracal/position.cpp#L445-L456) initializes both planar IPPE tilt branches, refines each with Huber-reweighted Levenberg–Marquardt including per-row IMU rolling-shutter kinematics `exp(-[ω]× Δt)(R X + t - V Δt)`, and reports `pose_ambiguity` plus local `6×6` `se(3)` covariance.
-   - [`calibrate.cpp`](src/caracal/calibrate.cpp) provides Zhang-initialized single-camera calibration with `4×4` FOV-cell and Euler-spread diagnostics (`caracal_calibrate`), synchronized stereo calibration across **disjoint** board patches (`caracal_calibrate_stereo`), multi-marker 3D rigid-body localization (`caracal_localize_rig`), and Park–Martin `AX = XB` eye-in-hand / eye-to-hand robot calibration (`caracal_calibrate_hand_eye`).
-
-The sections below walk through the same mechanics step by step with small numerical examples; skip them if the summary above is already clear.
-
----
+Use [point extraction](src/caracal/position.cpp) to measure visible features independently of projected corners. The [calibration routines](src/caracal/calibrate.cpp) use such observations to fit a single camera, a stereo pair or a camera-to-robot transform. The [math chapters](math_details.md) distinguish the printed layouts from the simplified models used in proofs.
 
 ## Walkthrough: reading a marker from four votes
 
@@ -346,7 +331,7 @@ That gives one of nine symbols for ID 195. Do the same calculation on the surrou
 
 At 4 m the medium and fine spacings are 33 mm and 3 mm. At 450 mm the fine address dots would be only 0.03645 mm across. The SVG generator leaves out a field when its address dot would be smaller than 0.10 mm.
 
-A close view needs enough visible, distinct features. Looking at a blank part of the pad or magnifying one dot until it fills the frame can lose the detection. The reader can't infer arbitrary missing detail from the previous image.
+A close view needs enough visible, distinct features. Looking at a blank part of the pad or magnifying one dot until it fills the frame can lose the detection. The reader can't infer arbitrary missing detail from another frame.
 
 [Print dimensions](targets/README.md) · [SC2 codes and geometry](docs/math/05-scale-continuous-sc2.md) · [What the descent tests measure](docs/DRONE_LANDING_SHOOTOUT.md)
 
@@ -390,7 +375,7 @@ This is a **perspective-n-point** (PnP) problem. We know the positions of n poin
 
 For a plane, Caracal uses infinitesimal plane-based pose estimation (IPPE) to get two initial tilts. It refines each pose against the observed pixels, giving less weight to points with large errors.
 
-A planar `pose_ambiguity` ratio near 1 means the two reprojection errors are close. A plausible previous pose can help select between close fits.
+A planar `pose_ambiguity` ratio near 1 means the two reprojection errors are close. A plausible recent pose can help select between close fits.
 
 The 6 × 6 covariance describes local uncertainty around a chosen solution. It can't represent two separate solutions.
 
@@ -462,7 +447,7 @@ Imagine that the right edge joins the left and the bottom joins the top. Walk th
 (x, y) = (5u + 2v, 3u + 7v) mod 16
 ```
 
-One step along a row moves five columns right and three rows down, wrapping at the edges. The next row starts two columns right and seven rows down from the previous row's start. The determinant is `5 × 7 − 2 × 3 = 29`, coprime to 16, so the walk visits every cell exactly once. **Skip fixed cells after mapping.** The first four visits show how this works. (0, 0) is fixed, (5, 3) gets bit 0, (10, 6) is fixed and (15, 9) gets bit 1.
+One step along a row moves five columns right and three rows down, wrapping at the edges. The next row starts two columns right and seven rows down relative to the start of this row. The determinant is `5 × 7 − 2 × 3 = 29`, coprime to 16, so the walk visits every cell exactly once. **Skip fixed cells after mapping.** The first four visits show how this works. (0, 0) is fixed, (5, 3) gets bit 0, (10, 6) is fixed and (15, 9) gets bit 1.
 
 Cover columns 0 through 8 of Anchor. Here are twelve consecutive coded bits in decoder order. A dash means the cell is hidden.
 
@@ -506,7 +491,7 @@ Gamma can shift every apparent edge midpoint toward the same shade. The fit remo
 
 ## 8. How do printable optical data tags carry 16 to 64 bytes?
 
-Fiducial IDs name an entry in a table. Sometimes the paper itself needs to carry a self-contained record—a 16-byte hardware serial and calibration nonce, a 32-byte cryptographic digest, or a 64-byte offline configuration parcel—while still yielding a metric 6-DoF pose and rejecting clutter without false accepts.
+Fiducial IDs name an entry in a table. A Data tag can carry the record itself, such as a 16-byte serial number or a 64-byte configuration, along with the pattern used to estimate its pose.
 
 `CARACAL_DATA_16B`, `CARACAL_DATA_32B` and `CARACAL_DATA_64B` wrap an `S × S` active square (`20 × 20`, `26 × 26` or `34 × 34` cells) inside a one-cell dark outer frame and a two-cell white quiet zone. Every 2 × 2 block of active cells has one of three jobs:
 
@@ -520,13 +505,13 @@ Fiducial IDs name an entry in a table. Sometimes the paper itself needs to carry
 
 Suppose a thumb or crop hides one entire side of the dark outer frame. Two intersecting edges alone leave an infinite family of parallelograms. Three edges of a **square** viewed through a calibrated camera do not.
 
-In [`complete_square_from_3_sides`](src/caracal_data/data_vision.cpp#L64-L119), the two opposite surviving edges define planes through the camera center whose cross product gives the 3D direction of those parallel sides. Crossing that direction with the middle edge's plane recovers the perpendicular 3D side vector and the relative depth ratio between its two visible corners. Stepping one side length along the parallel direction places the two missing corners in 3D before reprojecting them to pixels.
+In [`complete_square_from_3_sides`](src/caracal_data/data_vision.cpp), the two opposite surviving edges define planes through the camera center whose cross product gives the 3D direction of those parallel sides. Crossing that direction with the middle edge's plane recovers the perpendicular 3D side vector and the relative depth ratio between its two visible corners. Stepping one side length along the parallel direction places the two missing corners in 3D before reprojecting them to pixels. Near a degenerate direction the solver uses equal corner depths.
 
 Once a candidate quadrilateral is proposed from the 144 radial boundary rays, the reader tests all four quarter-turns against the asymmetric pilot pattern (which differs in at least 16 cells under every non-identity rotation or reflection) and the 16-bit `[16, 5, 8]` first-order Reed–Muller format ring (`d_min = 8`), then polishes the 8-parameter homography across up to 192 outer-frame and internal pilot step edges.
 
 ### How do the equalizer, glare filter and Bobcat 1.0 decoder cooperate?
 
-Defocus and printer dot gain bleed each dark cell into its four cardinal neighbors. Because the 48 to 116 pilot cells have known target signs (`−1` for ink, `+1` for paper), [`sample_and_equalize_grid`](src/caracal_data/data_vision.cpp#L1050-L1158) estimates one scalar spillover tap `alpha` by least squares on unsaturated pilots and subtracts `alpha` times the four neighbor deviations before quantizing to signed `Q3` soft values.
+Defocus and printer dot gain bleed each dark cell into its four cardinal neighbors. Because the 48 to 116 pilot cells have known target signs (`−1` for ink, `+1` for paper), [`sample_and_equalize_grid`](src/caracal_data/data_vision.cpp) estimates one scalar spillover tap `alpha` by least squares on unsaturated pilots and subtracts `alpha` times the four neighbor deviations before quantizing to signed `Q3` soft values.
 
 [The glare filter](src/caracal_data/data_vision.cpp) processes blocks of up to 224 symbols. Caracal undoes the ink-balancing mask and the toroidal permutation to recover the Bobcat wire order.
 

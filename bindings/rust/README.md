@@ -147,7 +147,7 @@ use purrfec_caracal::{data, Error};
 
 fn main() -> Result<(), Error> {
     let marker = data::marker(data::Size::Data32B, 0.140);
-    let payload = b"Caracal-1.0-rust-data-tag-32B!!!";
+    let payload = b"Caracal-tag-rust-data-tag-32B!!!";
     let (cells, _ink) = data::encode_grid(&marker, payload)?;
     let _svg = data::render_svg(&marker, payload)?;
     let n = cells as i32 * 12;

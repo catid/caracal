@@ -42,7 +42,7 @@ Call `reader.reset()` after a seek.
 
 ## Web Canvas RGBA32
 
-Serve the module files together. Use the scalar binary on browsers without SIMD128.
+Serve `caracal.mjs`, its companion `video.mjs` and the WASM binary together. The JavaScript video wrapper accepts one tightly packed frame. For YUV, concatenate Y with UV, VU or separate U and V planes in format order. Use the scalar binary on browsers without SIMD128.
 
 ```js
 import {createVideo, PixelFormat} from './caracal.mjs';

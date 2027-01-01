@@ -345,24 +345,10 @@ def classify_mode(meta: dict, override: str = ""):
     tier = d0.get("tier", 1)
     pts_cnt = d0.get("extracted_points_count", d0.get("mesh_count", 0))
 
-    if fam == "CARACAL_SC2":
-        tag = "SC2"
-        if vis_c == 0:
-            return f"{tag} ZERO-CORNER LATTICE ({pts_cnt} PTS)", (255, 224, 0)
-        if pts_cnt >= 100:
-            return f"{tag} 66x66 LATTICE LOCK ({pts_cnt} PTS)", (0, 255, 102)
-        if tier >= 3:
-            return f"{tag} 2D-FFT + FWHT LOCK", (0, 255, 102)
-        return f"{tag} COARSE 8x8 WALSH LOCK", (0, 245, 255)
-
-    saddles = d0.get("mesh_count", 0)
-    if vis_c == 0 and saddles > 0:
-        return f"ZERO-CORNER 4x4 WINDOW ({saddles} SADDLES)", (255, 224, 0)
-    if fam == "CARACAL_ARRAY16":
-        return f"ARRAY16 {saddles}-SADDLE LOCK", (0, 255, 140)
-    if fam == "CARACAL_GRID" and saddles > 0:
-        return f"GRID {saddles}-SADDLE MESH LOCK", (0, 255, 102)
-    return "FAR COARSE 8x8 LOCK", (0, 245, 255)
+    tag = fam.removeprefix("CARACAL_")
+    if vis_c == 0:
+        return f"{tag}  0/4 CORNERS  ({pts_cnt} PTS)", (255, 224, 0)
+    return f"{tag}  TIER {tier}  ({pts_cnt} PTS)", (0, 245, 255)
 
 
 # Exact 256-entry IEC 61966-2-1 sRGB -> linear MONO8 machine-vision sensor LUT (matches api.cpp mc.gamma = 1.0)
@@ -374,7 +360,7 @@ _SRGB_TO_MONO8 = bytes(
 
 def run_detector(
     image_path: str,
-    profile: str = "m3",
+    profile: str = "sc2",
     fx: float = 600.0,
     fy: float = 600.0,
     cx: float = -1.0,
@@ -509,6 +495,7 @@ def render_hud_image(
 
     max_coord = 14000 * S
     for d in meta["detections"]:
+        label = f"{d['family'].removeprefix('CARACAL_')} #{d['id']}"
         c = d["corners"]
         pts1 = [(c[2 * i], c[2 * i + 1]) for i in range(4)]
         pts2 = [(p[0] * S, p[1] * S) for p in pts1]
@@ -570,7 +557,7 @@ def render_hud_image(
                 _draw_corner_brackets(vdraw, ret2, qcol, arm_frac=0.34, w_inner=40, w_casing=68, max_coord=max_coord)
                 _draw_edge_ticks(vdraw, ret2, qcol, tick_len=36 * S, w_inner=30, w_casing=56, max_coord=max_coord)
                 _draw_scan_sweep(vdraw, ret2, qcol, scan_phase, w_core=28, w_casing=54)
-                pill_queue.append((tcx - rad2, tcy - rad2 - 70 * S, f"LOCKED  SC2 #{d['id']}", qcol))
+                pill_queue.append((tcx - rad2, tcy - rad2 - 70 * S, label, qcol))
             else:
                 # Mid & close approach: thick 5px-GIF target quad + heavy 6px-GIF corner brackets + edge ticks + scan beam!
                 outer2 = _expand_quad(pts2, pad_px=16 * S)
@@ -592,7 +579,7 @@ def render_hud_image(
 
                 if tag_span_1x < 820.0:
                     tx, ty = outer2[0]
-                    lbl = f"SC2 #{d['id']}  MICRO-FIELD" if pts_cnt >= 100 else (f"SC2 #{d['id']}  TIER-3 LOCK" if tier >= 3 else f"LOCKED  SC2 #{d['id']}")
+                    lbl = label
                     pill_queue.append((tx, ty - 68 * S, lbl, qcol))
         elif win_quad_1x is not None:
             # Zero-corner SC2 local micro-field touchdown lock: bold gold window reticle + scan beam!
@@ -611,7 +598,7 @@ def render_hud_image(
 
             top_cx = 0.5 * (win2[0][0] + win2[1][0])
             top_y = min(win2[0][1], win2[1][1]) - 74 * S
-            lbl = f"SC2 MICRO-FIELD  ID #{d['id']} (0/4 CORNERS)"
+            lbl = f"{label} (0/4 CORNERS)"
             tw_est = vdraw.textbbox((0, 0), lbl, font=f_tag)[2]
             pill_queue.append((top_cx - tw_est * 0.5, top_y, lbl, neon_gold))
 
@@ -700,22 +687,18 @@ def render_hud_image(
         tier = d0.get("tier", 1)
         fam_short = d0["family"].replace("CARACAL_", "")
         rows.append(("MARKER", f"{fam_short} #{d0['id']} ({vc}/4 CORNERS)"))
-        rows.append(("ALT Z ", alt_str))
-        if pts_cnt >= 100:
-            rows.append(("TIER 3", f"{pts_cnt} LATTICE PTS"))
-        elif tier >= 3:
-            rows.append(("TIER 3", "2D-FFT + FWHT LOCK"))
-        else:
-            rows.append(("TIER 1", "COARSE 8x8 WALSH"))
-        rms_str = f"{d0['reproj_err_px']:.3f} px" if pts_cnt >= 4 else "d = 24 ORBIT"
+        rows.append(("DEPTH ", alt_str if d0["pose_valid"] else "NO POSE"))
+        rows.append((f"TIER {tier}", f"{pts_cnt} POINTS"))
+        rms_str = f"{d0['reproj_err_px']:.3f} px" if d0["pose_valid"] else "N/A"
         rows.append(("FIT   ", rms_str))
+
         bar_frac = 1.0 if (tier >= 3 or pts_cnt >= 100) else 0.72
     else:
         rows.append(("STATUS", "NO VALID CODE"))
         rows.append(("SCAN  ", f"{meta['elapsed_ms']:.1f} ms"))
         bar_frac = 0.0
 
-    card_title = title if title else "CARACAL 1.0  LIVE"
+    card_title = title if title else "CARACAL  LIVE"
     tb = hdraw.textbbox((0, 0), card_title, font=f_hdr)
     line_h = max(23, int(round(25 * ui_scale)))
     max_row_w = tb[2] - tb[0]

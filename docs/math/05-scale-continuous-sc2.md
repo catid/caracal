@@ -1,6 +1,6 @@
 # 5. How does SC2 locate the same pad from far away and up close?
 
-[Overview](../../math.md) · [All chapters](../../math_details.md) · [Previous · Calibration](04-calibration-handeye-and-lean4.md) · [Descent tests](../DRONE_LANDING_SHOOTOUT.md)
+[Overview](../../math.md) · [All chapters](../../math_details.md) · [Calibration](04-calibration-handeye-and-lean4.md) · [Descent tests](../DRONE_LANDING_SHOOTOUT.md) · [Next · Data tags](06-printable-data-tags.md)
 
 Suppose you see nine bullseyes with these **address** and **data** dot positions. Number the eight possible directions of each dot from 0 to 7. For this example the patch is upright.
 

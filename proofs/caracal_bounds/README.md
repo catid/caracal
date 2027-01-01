@@ -10,7 +10,7 @@ That's one of **17 public results** in `caracal_bounds`.
 
 ## How do I check the proofs?
 
-Run these commands from `proofs/caracal_bounds` using the toolchain in [lean-toolchain](lean-toolchain). The [Lake manifest](lake-manifest.json) has no external packages.
+Run these commands from `proofs/caracal_bounds` using the toolchain in [lean-toolchain](lean-toolchain). The Lake manifest `lake-manifest.json` has no external packages.
 
 The mathematical modules use Lean's prelude without Mathlib. The audit imports `Lean` for metaprogramming.
 
@@ -23,7 +23,7 @@ lake env leanchecker Solution
 lake env leanchecker AxiomAudit
 ```
 
-[The default build](lakefile.toml) includes all four targets. `--wfail` makes logged build warnings fatal.
+The default build includes all four targets. `--wfail` makes logged build warnings fatal.
 
 The `-DwarningAsError=true` option belongs to `lean`. The audit runs as part of elaborating `AxiomAudit.lean`.
 
@@ -41,7 +41,7 @@ lake env con-ron --verified .lake/caracal.export
 
 The first command should print **17**. The next reads the names from [Solution.lean](Solution.lean) so the export includes every public binding and its dependencies.
 
-For an additional replay with `nanoda_bin`, pass the same export on standard input. This configuration permits exactly the three foundations in [comparator.json](comparator.json).
+For an additional replay with `nanoda_bin`, pass the same export on standard input. This configuration permits exactly the three foundations in `comparator.json`.
 
 ```sh
 cat > .lake/nanoda.json <<'JSON'
@@ -109,7 +109,7 @@ Taken together with the 58,624 legal states, the crop bounds leave at least 51,7
 
 **Implementation.** Theorems refer to Lean definitions and [fixed constants](CaracalBounds/Fixtures.lean). They don't compile or inspect the C++ kernels.
 
-For example, the signed 16-bit result assumes the stated sample and rounding bounds. [The native tests](../../tests/caracal_tests.cpp) compare the compiled scorers with direct enumeration.
+For example, the signed 16-bit result assumes the stated sample and rounding bounds. The native tests compare the compiled scorers with direct enumeration.
 
 **Noise.** Theorem 09 assumes a bound on the null mass of each likelihood ratio and a bound on the hypotheses searched. In real images with correlated clutter, a score in bits alone doesn't give the probability that a detection is wrong.
 
@@ -119,7 +119,7 @@ For example, the signed 16-bit result assumes the stated sample and rounding bou
 
 A single patch can supply two units of address vote weight.
 
-Theorem 17 doesn't establish independence of overlapping windows or a measured false-accept rate. See the [SC2 fixture](../../tests/test_caracal_sc2.cpp).
+Theorem 17 doesn't establish independence of overlapping windows or a measured false-accept rate. See the [SC2 fixture](../../docs/DRONE_LANDING_SHOOTOUT.md).
 
 ## How does the audit connect a statement to a proof?
 

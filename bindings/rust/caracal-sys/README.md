@@ -50,11 +50,11 @@ For `CARACAL_INVALID_ARGUMENT` (1), check these limits on `Config`.
 | Configure a reader | `Camera`, `Config`, `PoseOptions`, `Workspace` and `caracal_workspace_size` |
 | Read a frame | `caracal_detect`, `Detection`, `caracal_extract_points` and `Point` |
 | Sample a printed pattern | `caracal_ink` |
-| Monochrome XR & optical data tags | `XRPrint`, `XRConfig`, `XRDetection`, `caracal_xr_*`, `DataPrint`, `DataConfig`, `DataDetection`, `caracal_data_*` |
+| Monochrome XR & optical data tags | `XrPrint`, `XrConfig`, `XrDetection`, `caracal_xr_*`, `DataPrint`, `DataConfig`, `DataDetection`, `caracal_data_*` |
 
 The Linux and Android shared libraries export 61 functions under the unified `CARACAL_1.0` symbol version. This crate declares 29 of them.
 
-For example, detection can include a pose, while the standalone pose, rig, calibration and image rendering functions require other bindings. See the [C header](https://github.com/catid/caracal/blob/main/include/caracal/caracal.h) for the full interface.
+For example, detection can include a pose, while standalone pose, rig, calibration and position-marker rendering require other bindings. The crate exposes XR and Data rendering directly.
 
 <details>
 <summary>Which sizes and ownership rules matter?</summary>
@@ -64,13 +64,14 @@ For example, detection can include a pose, while the standalone pose, rig, calib
 | `Camera` | 96 |
 | `PoseOptions` | 168 |
 | `Config` | 320 |
-| `Detection` | 4,192 |
+| `Image` | 64 |
+| `Detection` | 4,200 |
 | `Point` | 32 |
 | `DataPrint` | 48 |
 | `DataConfig` | 336 |
 | `DataDetection` | 576 |
 
-The frame has one byte per pixel. Supply a stride at least as large as the width and a buffer covering all rows.
+`Image::gray` uses one byte per pixel. Supply a stride at least as large as the width and a buffer covering all rows. The raw `Image` record supports eight formats in up to three planes, each with a byte stride.
 
 Use a separate writable workspace and output array for each concurrent call. A `Workspace` carries a pointer and length. Its backing allocation must stay live and stationary during use.
 
@@ -88,4 +89,4 @@ For a native build, `CXX` and `AR` select tools. For a cross-build use target-sp
 
 These variables name executables. For the standalone WebAssembly modules, see the [WebAssembly build instructions](https://github.com/catid/caracal/blob/main/docs/USAGE.md).
 
-[Build script](https://github.com/catid/caracal/blob/main/bindings/rust/caracal-sys/build.rs) · [Rust declarations](https://github.com/catid/caracal/blob/main/bindings/rust/caracal-sys/src/lib.rs) · [C layout checks](https://github.com/catid/caracal/blob/main/abi/layout.c)
+[Safe Rust wrapper](https://github.com/catid/caracal/blob/main/bindings/rust/README.md) · [C API and workspace sizes](https://github.com/catid/caracal/blob/main/docs/USAGE.md)

@@ -155,7 +155,7 @@ E&=\sqrt{\frac{1}{N}\sum_i\lVert p_i-\pi(q_i)\rVert^2},\\
 \end{aligned}
 ```
 
-A ratio near one means the two image fits are close. A previous pose can help choose a branch. The local 6 × 6 covariance, when available, concerns the chosen branch only.
+A ratio near one means the two image fits are close. A recent pose can help choose a branch. The local 6 × 6 covariance, when available, concerns the chosen branch only.
 
 ### How does a rolling shutter change that prediction?
 
@@ -218,7 +218,7 @@ A 4 m marker has both. A successful read still requires enough visible features.
 
 [Chapter 5 works through the nine symbols, addresses and perspective correction.](docs/math/05-scale-continuous-sc2.md) · [Synthetic descent results](docs/DRONE_LANDING_SHOOTOUT.md)
 
-## 6. How do toroidal codes and three-side geometry carry authenticated payloads?
+## 6. How do toroidal codes and three-side geometry carry checked payloads?
 
 `CARACAL_XR_ANCHOR` (`15`-bit ID on `16 × 16`) and `CARACAL_DATA_16B / 32B / 64B` (`16, 32, 64 B` payloads on `20 × 20`, `26 × 26`, `34 × 34` active grids) interleave coded cells across the square via an invertible modular affine map
 
@@ -233,6 +233,8 @@ A 4 m marker has both. A successful read still requires enough visible features.
 
 pre-composed in `CARACAL_DATA_*` with the modular inverse $`s^{-1}\bmod N`$ of the Caracal placement stride. This permutation maps Bobcat wire coordinates to printable cells.
 
-When one side of a data tag's dark outer frame is hidden, three calibrated boundary planes $`N_{\mathrm{prev}}, N_{\mathrm{mid}}, N_{\mathrm{next}}`$ determine the parallel 3D edge direction $`d_{\parallel} = \mathrm{unit}(N_{\mathrm{prev}}\times N_{\mathrm{next}})`$, the perpendicular edge $`d_{\mathrm{mid}} = \mathrm{unit}(d_{\parallel}\times N_{\mathrm{mid}})`$, and the exact relative corner depth $`z_2`$ and side length $`L`$, reconstructing the missing fourth side before subpixel homography polish, Lucky 5-tap 2D ISI equalization, `2 × 2`-quad glare conditioning, and `40`-bit `SipHash-2-4`-gated list decoding ($`B \le 64 \implies B\cdot 2^{-40} = 2^{-34}`$).
+When a thumb hides one side of the frame, the other three sides can determine a square up to scale. The reader estimates relative corner depths, refines the projected edges and uses pilot cells to estimate blur. The measured print size supplies the metric scale.
+
+Each Data verification budget permits $`B\le64`$ checks. Assuming each wrong candidate passes with probability at most $`2^{-40}`$, the chance of a false accept within that budget is at most $`B\cdot 2^{-40}\le 2^{-34}`$. A video stream can spend a separate budget per track per frame. A public check cannot authenticate the printer.
 
 [Chapter 6 derives the toroidal bijections, three-side square reconstruction, 5-tap ISI equalizer and 40-bit check bounds.](docs/math/06-printable-data-tags.md)

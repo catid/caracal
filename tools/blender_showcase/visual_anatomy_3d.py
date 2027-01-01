@@ -378,18 +378,18 @@ def render():
 GREEN, BLUE, SILVER = (75, 250, 177), (76, 219, 255), (219, 231, 246)
 AMBER, WHITE, BODY = (255, 191, 76), (247, 251, 255), (214, 228, 241)
 CARDS = [
-    ('fine', GREEN, 'LAYER 3 · FINE 49-SADDLE X-MESH & 4×4 WINDOW', [
-        '49 data-independent CSHC-16 X-crossings (sub-px pose)',
-        'Amber 4×4 local sync window: 50 signed states, d_sync=4',
-        '200/200 on 0-corner crops · Zero outer border needed']),
-    ('coarse', BLUE, 'LAYER 2 · COARSE 8×8 WALSH COSET PLANE', [
-        'Optical PSF blur integrates 13/16 microcells per cell',
-        'd = 24 across rotations · D4 × {±1} 3,664-ID orbit',
-        '0.20 µs AVX-512BW / 2.23 µs ARM64 NEON 8 KiB FWHT']),
-    ('print', SILVER, 'LAYER 1 · PHYSICAL 11×11 CSHC-16 PRINT', [
-        'Real libcaracal caracal_ink(CARACAL_GRID, ID=93)',
-        '1-cell border + 0.5-cell quiet zone · Zero nesting',
-        'Continuous 15.0 m → 0.18 m lock on ONE single tag']),
+    ('fine', GREEN, 'LAYER 3 · INTERIOR CROSSINGS', [
+        'The 49 crossings stay fixed as the ID changes.',
+        'Amber square: a local 4×4 window',
+        'Its pattern helps locate a cropped view.']),
+    ('coarse', BLUE, 'LAYER 2 · THE 8×8 ID PATTERN', [
+        'Each cell contains 16 small squares.',
+        '13 of them carry the coarse cell color.',
+        'At a distance the camera sees their average.']),
+    ('print', SILVER, 'LAYER 1 · GRID PRINT', [
+        'This square encodes ID 93 of 3,664 possible IDs.',
+        'A one-cell border surrounds the pattern.',
+        'A half-cell light margin separates it from the scene.']),
 ]
 
 
@@ -474,7 +474,7 @@ def annotate():
     stroke([(78,51),(89,46),(100,51),(89,56),(78,51)], AMBER, 2.5)
     line_text(149, 65, [('CARACAL_GRID ', WHITE), ('(#93)', BLUE),
                         (' — 3D ARCHITECTURAL ANATOMY', WHITE)], 42, True)
-    line_text(150, 105, [('One Un-Nested Print · Unified Far Coarse FWHT + Close 49-Saddle 4×4 Window Lock',
+    line_text(150, 105, [('An exploded view of the print, its coarse pattern and the crossings used for pose',
                           (180,205,228))], 26)
 
     # Elevation ticks reference the left edge of each physical layer.
@@ -509,8 +509,6 @@ def annotate():
 
         label, heading = title.split(' · ')
         runs = [(label+' · ', accent), (heading, WHITE)]
-        if key == 'fine':
-            runs = [runs[0], (heading.removesuffix('4×4 WINDOW'), WHITE), ('4×4 WINDOW', AMBER)]
         line_text(1230, top+46, runs, 24, True, limit=1840)
         stroke([(1230,top+69),(1835,top+69)], (*accent,72))
         for idx, text in enumerate(rows):
@@ -521,16 +519,16 @@ def annotate():
             line_text(1230, top+107+idx*40, runs, 23, limit=1840)
 
     if previous > 921:
-        raise ValueError('Print callout overlaps certification')
+        raise ValueError('Print callout overlaps summary')
     panel(939, 105, GREEN, badge=True)
     shield = [(1252,963),(1276,972),(1275,991),(1272,1002),(1265,1011),
               (1252,1020),(1239,1011),(1232,1002),(1229,991),(1228,972),(1252,963)]
     draw.polygon([pt(*xy) for xy in shield], fill=(*GREEN,32))
     stroke(shield, GREEN, 2.9)
     stroke([(1240,990),(1249,999),(1265,981)], GREEN, 3.8)
-    line_text(1301, 970, [('VTC MARGIN CERTIFIED', GREEN)], 22, True)
-    line_text(1301, 998, [('· ', GREEN), ('0 / 120,000 H0 FALSE ACCEPTS (8.70B NULL PX)', WHITE)], 19, True)
-    line_text(1301, 1024, [('· ', GREEN), ('0 WRONG IDS IN 65,400 TRIALS', WHITE)], 19, True)
+    line_text(1301, 970, [('ONE PRINT AT TWO SCALES', GREEN)], 22, True)
+    line_text(1301, 998, [('· ', GREEN), ('Read the coarse ID from a distance.', WHITE)], 19, True)
+    line_text(1301, 1024, [('· ', GREEN), ('Use the interior crossings up close.', WHITE)], 19, True)
 
     base.alpha_composite(glow.filter(ImageFilter.GaussianBlur(9)))
     base.alpha_composite(vectors.resize(base.size, Image.Resampling.LANCZOS))

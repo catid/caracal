@@ -72,7 +72,7 @@ For the coarse code, bit $`j=x+8y`$ represents a light cell when zero and a dark
 - Kannala and Brandt, *A Generic Camera Model and Calibration Method for Conventional, Wide-Angle, and Fish-Eye Lenses* (2006), for angle-based projection.
 - Collins and Bartoli, *Infinitesimal Plane-Based Pose Estimation* (2014), for two planar pose seeds.
 - Park and Martin's 1994 work on solving $`AX=XB`$ on the Euclidean group, for the rotation-logarithm hand-eye initializer.
-- Lucky, *Automatic Equalization for Digital Communication* (1965), and Korf, *Depth-First Iterative-Deepening: An Optimal Admissible Tree Search* (1985), for the pilot-calibrated 5-tap 2D spatial equalizer and [`Bobcat 1.0`](https://github.com/catid/bobcat)'s projected-syndrome `IDA*` Zero-Tail trellis decoder (`10.5281/zenodo.25764168`).
+- Lucky, *Automatic Equalization for Digital Communication* (1965), for the pilot-calibrated five-tap spatial equalizer. [Bobcat](https://github.com/catid/bobcat) supplies tail-biting convolutional and QC-LDPC coding for the Data family.
 
 The chapters describe the particular conventions, approximations and tests in this implementation.
 

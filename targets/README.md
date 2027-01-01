@@ -27,7 +27,7 @@ Each sheet here has a coded square frame, four rings of dots and a central field
 <details>
 <summary>Where do the two size cutoffs come from?</summary>
 
-The [SVG renderer](../src/caracal_sc2.cpp) tests the diameter of the address dot, which is 0.108 times the spacing. It omits an entire field below 0.10 mm. At 4,000 mm the fine dot measures 0.108 × 3 = 0.324 mm.
+The SVG renderer tests the diameter of the address dot, which is 0.108 times the spacing. It omits an entire field below 0.10 mm. At 4,000 mm the fine dot measures 0.108 × 3 = 0.324 mm.
 
 The four larger rings use a separate 0.04 mm diameter cutoff for primary and data dots. These are drawing rules. Check a sample from the printer for distinct dots and white gaps before producing a full pad.
 
@@ -35,7 +35,7 @@ The four larger rings use a separate 0.04 mm diameter cutoff for primary and dat
 
 ## How do I make a 4 m marker?
 
-Run the [generator](../tools/caracal_gen.cpp) from the repository root after [building Caracal](../README.md).
+Run the `caracal_gen` tool from the repository root after [building Caracal](../README.md).
 
 ```sh
 build/caracal_gen --profile SC2 --id 195 --side-mm 4000 --quiet 0.02 pad.svg
@@ -49,7 +49,7 @@ For a centered, front-facing view, multiply the marker side by focal length in p
 
 ## How do I check or regenerate the sheets?
 
-The [printable test](../tests/printables.py) needs `build/caracal_gen`, `build/libcaracal.so` and Python with assertions enabled. From the repository root on Linux, run
+The printable test needs `build/caracal_gen`, `build/libcaracal.so` and Python with assertions enabled. From the repository root on Linux, run
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DCARACAL_BUILD_TOOLS=ON

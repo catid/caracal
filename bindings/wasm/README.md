@@ -1,10 +1,10 @@
 # Caracal for WebAssembly
 
-The [JavaScript wrapper](caracal.mjs) supports `scalar`, `simd128` and `relaxed_simd128`. All three modules export the 61 `CARACAL_1.0` functions and have zero host imports.
+The JavaScript wrapper supports `scalar`, `simd128` and `relaxed_simd128`. All three modules export the 61 `CARACAL_1.0` functions and have zero host imports. See [module sizes](../../docs/BENCHMARKS.md#detection-records-and-module-sizes) for the raw and Brotli-compressed byte counts.
 
 Use [`detect`](../../docs/USAGE.md#7-which-language-interface-should-i-use) for FAR, GRID, ARRAY16 and SC2, `xrDetect` for a single monochrome XR print, or `dataDetect` for 16, 32 and 64-byte printable optical data tags.
 
-From the repository root, build and test the two standard modules with Clang, LLVM tools, `wasm-ld` and WASI headers. Set `WASI_SYSROOT` if the [build script](../../scripts/build_wasm.sh) needs help finding the headers.
+From the repository root, build and test the two standard modules with Clang, LLVM tools, `wasm-ld` and WASI headers. Set `WASI_SYSROOT` if the build script needs help finding the headers.
 
 ```sh
 scripts/build_wasm.sh
@@ -54,11 +54,11 @@ By default `keyMode` is `XRKeyMode.PUBLIC` and you omit `key`. For secret mode, 
 
 Reuse the instance and pass `api.xrDetect(gray, width, height, { marker, camera, stride })` a grayscale `Uint8Array` and calibrated intrinsics. The byte stride defaults to the width. The wrapper copies the frame into its arena. Invalid arguments throw. A miss returns `null`.
 
-For tracking, supply `seed` with a nine-element row-major `rotation` and a three-element `translation` in meters. A previous `XRDetection` has both arrays. Omit the seed when you lose the marker. The [TypeScript declarations](caracal.d.ts) list the optional backend, rolling-shutter and measurement noise settings.
+For tracking, supply `seed` with a nine-element row-major `rotation` and a three-element `translation` in meters. A recent `XRDetection` has both arrays. Omit the seed when you lose the marker. The [TypeScript declarations](caracal.d.ts) list the optional backend, rolling-shutter and measurement noise settings.
 
 `points` holds measured sensor observations. `extrapolated_mask` flags projected `corners`. `visible_cells` counts coded cells with evidence, `hard_errors` counts disagreements (at most four) and `tests` counts exact 40-bit checks (at most 64).
 
-[XR tests](test_xr.mjs) · [C API](../../docs/USAGE.md#how-do-i-print-and-track-a-monochrome-xr-marker) · [XR timings](../../docs/BENCHMARKS.md#monochrome-xr--2d-toroidal-ztcc-32-benchmarks)
+[C API](../../docs/USAGE.md#how-do-i-print-and-track-a-monochrome-xr-marker) · [XR timings](../../docs/BENCHMARKS.md#monochrome-xr--2d-toroidal-ztcc-32-benchmarks)
 
 ## How do I print and decode an optical data tag?
 
@@ -71,7 +71,7 @@ import { createCaracal, DataSize } from './bindings/wasm/caracal.mjs';
 const api = await createCaracal(await readFile('build/wasm/caracal_simd128.wasm'));
 try {
     const marker = { size: DataSize.DATA_32B, side_m: 0.140 };
-    const payload = new TextEncoder().encode('Caracal-1.0-wasm-data-tag-32B!!!');
+    const payload = new TextEncoder().encode('Caracal-tag-wasm-data-tag-32B!!!');
     const { cells } = api.dataEncodeGrid(marker, payload);
     const n = cells * 12;
     const gray = api.dataRender(marker, payload, n);
@@ -84,4 +84,4 @@ try {
 }
 ```
 
-[Data-tag tests](test_data.mjs) · [C99 contract](../../docs/USAGE.md#how-do-i-print-and-decode-an-optical-data-tag)
+[C99 contract](../../docs/USAGE.md#how-do-i-print-and-decode-an-optical-data-tag)

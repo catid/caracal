@@ -35,7 +35,7 @@ If the light rim blends into the paper, measure across the outside edges of the 
 
 ## How do I change the ID?
 
-From the repository root, use the [generator](../../tools/caracal_gen.cpp) in a [CMake build](../../README.md). For example, this makes an A4 sheet with the same dimensions as the GRID example.
+From the repository root, use the `caracal_gen` tool in a [CMake build](../../README.md). For example, this makes an A4 sheet with the same dimensions as the GRID example.
 
 ```sh
 build/caracal_gen --sheet a4 --profile GRID --id 42 --side-mm 180 grid-42.svg
@@ -46,7 +46,7 @@ build/caracal_gen --sheet a4 --profile GRID --id 42 --side-mm 180 grid-42.svg
 <details>
 <summary>How can I verify all 12 files from source?</summary>
 
-With a Linux shared build, run the [sheet test](../../tests/printables.py) from the repository root with Python assertions enabled.
+With a Linux shared build, run the sheet test from the repository root with Python assertions enabled.
 
 ```sh
 python3 -B tests/printables.py build

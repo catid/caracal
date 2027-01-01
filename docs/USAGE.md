@@ -1,12 +1,16 @@
 # How to use Caracal
 
+Try the [browser marker scanner](https://purrfec.com/demo/) with a synthetic scene or your webcam. The [camera calibrator](https://purrfec.com/calibrate/) fits a lens from several views of a GRID or ARRAY16 print.
+
 Start with a 180 mm GRID marker, ID 195. The program below makes a grayscale image, detects the print and measures the crossings inside it. You can run it before connecting a camera.
 
 [First read](#1-how-do-i-read-a-marker-in-c) · [Camera input](#2-what-changes-with-a-camera) · [Prints](#3-what-size-should-i-print) · [Monochrome XR](#how-do-i-print-and-track-a-monochrome-xr-marker) · [Data tags](#how-do-i-print-and-decode-an-optical-data-tag) · [Pose](#4-which-points-should-i-use-for-pose) · [Calibration](#5-how-do-i-calibrate-a-camera) · [Rigs and robots](#6-how-do-i-combine-coordinate-frames) · [Bindings](#7-which-language-interface-should-i-use) · [Troubleshooting](#8-what-if-i-get-no-result)
 
 ## Tracking a camera stream
 
-Use one stream per camera and family. The stream retains identities and evidence inside a 64-byte-aligned workspace. A call borrows its image until it returns. No destructor is needed in C. The C++ stream resets tracking state on destruction. A moved-from stream releases its reference. Keep the arena at a stable address and give each concurrent reader its own storage.
+Use one stream per camera and family. A `caracal_image_t` carries one plane for `GRAY8`, `RGB24`, `BGR24`, `RGBA32` or `BGRA32`, two for `NV12` or `NV21`, and three for `I420`. Set byte strides for all used planes. See [camera integration](INTEGRATION.md) for capture examples.
+
+The stream retains identities and evidence inside a 64-byte-aligned workspace. A call borrows its image until it returns. No destructor is needed in C. The C++ stream resets tracking state on destruction. A moved-from stream releases its reference. Keep the arena at a stable address and give each concurrent reader its own storage.
 
 | Prints in view | C prefix | C++20 wrapper | Result |
 | --- | --- | --- | --- |
@@ -50,7 +54,7 @@ Set the detector profile or print, physical size and tenant before the size quer
 
 Each XR result keeps its current measurement in `anchor`. Use `stabilized_pose` and `stabilized_corners` to draw an overlay. The filter follows motion of at least 1.85 pixels RMS directly. It restarts after a missed frame. Calibration and reprojection should use the raw measurement.
 
-Use `caracal_video_push_with_meta`, `caracal_xr_video_push_with_meta` or `caracal_data_video_push_with_meta` with a zero-initialized `caracal_frame_meta_t` to update the camera or motion estimate for one frame. Set `has_camera` or `has_pose_options` with the corresponding value. `timestamp_us` is informational. Set `CARACAL_FRAME_DISCONTINUITY` after seeking or switching cameras, or call `reset`. A Data result always has verified bytes. `payload_changed` compares with the last verified bytes on that track, even on a push whose output was truncated. `source` identifies a current frame, fused observations, a prefix before a tear or a stitched display update. `max_verify_calls` bounds the total verification callbacks for that track on one push.
+Use `caracal_video_push_with_meta`, `caracal_xr_video_push_with_meta` or `caracal_data_video_push_with_meta` with a zero-initialized `caracal_frame_meta_t` to update the camera or motion estimate for one frame. Set `has_camera` or `has_pose_options` with the corresponding value. `timestamp_us` is informational. Set `CARACAL_FRAME_DISCONTINUITY` after seeking or switching cameras, or call `reset`. A Data result always has verified bytes. Check `pose_valid` before reading `pose`. `payload_changed` compares with the last verified bytes on that track, even on a push whose output was truncated. `source` identifies a current frame, fused observations, a prefix before a tear or a stitched display update. `max_verify_calls` bounds the total verification callbacks for that track on one push.
 
 ## 1. How do I read a marker in C?
 
@@ -479,7 +483,7 @@ For the calls below, take `caracal_xr_print_t marker = cfg.marker` from the exam
 
 Use one `caracal_xr_detection_t` initialized by `caracal_xr_detection_init` and one reusable, possibly unaligned workspace per concurrent call. Obtain the size from `caracal_xr_workspace_size(width, height)`. Zero means invalid dimensions or size. The [image dimensions and stride rules](#2-what-changes-with-a-camera) apply here too. Keep the config, image, workspace, result and count disjoint.
 
-**Read the output only on `CARACAL_OK` with `count == 1`.** A successful miss sets `count` to zero and leaves the output untouched, so it may still hold the previous frame's pose.
+**Read the output only on `CARACAL_OK` with `count == 1`.** A successful miss sets `count` to zero and leaves the output untouched, so it can still hold a pose from another frame.
 
 | Field | Meaning |
 | --- | --- |
@@ -494,7 +498,7 @@ Use one `caracal_xr_detection_t` initialized by `caracal_xr_detection_init` and 
 
 ### How do I print and decode an optical data tag?
 
-Use `CARACAL_DATA_16B`, `CARACAL_DATA_32B` or `CARACAL_DATA_64B` with the `caracal_data_*` functions to embed an authenticated 16, 32 or 64-byte payload directly on paper while recovering a 6-DoF pose. Error correction, spatial 2 × 2 glare conditioning and 40-bit `SipHash-2-4` authentication are powered privately by [`Bobcat 1.0`](https://github.com/catid/bobcat).
+Choose `CARACAL_DATA_16B`, `CARACAL_DATA_32B` or `CARACAL_DATA_64B` to print 16, 32 or 64 bytes on paper. The `caracal_data_*` functions can recover the payload and estimate the marker’s pose. [Bobcat](https://github.com/catid/bobcat) handles error correction, spatial 2 × 2 glare conditioning and the 40-bit SipHash-2-4 check. In public mode anyone can generate that check.
 
 Use the Bobcat source pinned by [`CARACAL_BOBCAT_TAG`](../CMakeLists.txt) on both the printing and reading sides. Set `CARACAL_BOBCAT_DIR` to its absolute path, or pass `-DCARACAL_BOBCAT_DIR=/path/to/bobcat` to CMake. Local paths support offline builds. The embedded CMake, WebAssembly, Python and Rust builds enable tail-biting convolutional coding for 16 and 32 bytes and quasi-cyclic LDPC for 64 bytes. The 64-byte wire fingerprint is `235c39b55e194683`. For SwiftPM, set the environment variable when resolving the package. If a parent supplies `bobcat::bobcat`, use the Linux `data_bobcat` test to check the wire fingerprints and printed grids for all three sizes. A matching ABI alone cannot establish print compatibility.
 
@@ -529,7 +533,7 @@ Save this as `data_tag.c` and compile against the [shared build](#1-how-do-i-rea
 int main(void) {
     enum { pitch = 12, padded = 32, n = padded * pitch };
     static uint8_t gray[n * n];
-    const uint8_t payload[32] = "Caracal-1.0-optical-data-tag-32";
+    const uint8_t payload[32] = "Caracal-tag-optical-data-tag-32";
 
     caracal_data_config_t cfg;
     caracal_data_config_init(&cfg);
@@ -639,7 +643,7 @@ On an ordinary planar fit, `pose_ambiguity` compares the larger and smaller RMS 
 
 A large ratio favors one. The ordinary nonplanar rig result reports infinity.
 
-To use a previous pose, copy a trusted rotation and translation into `seed_rotation` and `seed_translation` in `cfg.pose_options` and set `has_seed_pose = 1`. A seed can favor a fit within half of `sigma_px` of the best image RMS.
+To use a recent pose, copy a trusted rotation and translation into `seed_rotation` and `seed_translation` in `cfg.pose_options` and set `has_seed_pose = 1`. A seed can favor a fit within half of `sigma_px` of the best image RMS.
 
 The ordinary planar ratio is computed before this choice. Clear the seed when the association is lost.
 
@@ -772,11 +776,11 @@ Record 3–1,024 synchronized **absolute** transforms for `gripper_to_base` and 
 | Interface | What it provides |
 | --- | --- |
 | [C99](../include/caracal/caracal.h) | All 61 functions under `CARACAL_1.0`, with caller-owned output and scratch |
-| [C++20](../include/caracal/caracal.hpp) | A move-only detector that owns scratch and accepts spans |
-| [Python](../bindings/python/README.md) | `Detector`, `XRDetector`, `DataDetector`, rendering and the `Geometry` solvers, including calibration |
+| [C++20](../include/caracal/caracal.hpp) | Move-only detector and stream wrappers borrow caller-owned scratch and accept spans |
+| [Python](../bindings/python/README.md) | `caracal.video.Video`, `Detector`, `XRDetector`, `DataDetector`, rendering and the `Geometry` solvers, including calibration |
 | [Rust](../bindings/rust/README.md) | `Detector`, `xr::Detector` and `data::Detector` with borrowed input, plus [raw bindings](../bindings/rust/caracal-sys/README.md) |
 | [Go](../bindings/go/README.md) | Reusable cgo readers via `New`, `NewXR` and `NewData`, point measurements and rendering |
-| [WebAssembly](../bindings/wasm/README.md) | JavaScript `detect`, `xrDetect` and `dataDetect`, [type declarations](../bindings/wasm/caracal.d.ts) and direct access to all 61 compiled C exports |
+| [WebAssembly](../bindings/wasm/README.md) | JavaScript `createVideo`, `detect`, `xrDetect` and `dataDetect`, [type declarations](../bindings/wasm/caracal.d.ts) and direct access to all 61 compiled C exports |
 | [Swift Package Manager](../Package.swift) | The `Caracal` library product with the full C interface |
 
 <details>
