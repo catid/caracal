@@ -1,3 +1,4 @@
+#include "../tests/image.hpp"
 #include <limits>
 #ifdef _MSC_VER
 #define CARACAL_NOINLINE __declspec(noinline)
@@ -713,7 +714,7 @@ static void regressionChecks() {
           "inverted asymmetric-mask tag recovered when ALLOW_INVERTED=1");
   }
 
-  // 2. Exact +1/+1 bit ALLOW_MIRRORED / ALLOW_INVERTED VTC prior debit in mesh.cpp
+  // 2. Exact +1/+1 bit ALLOW_MIRRORED / ALLOW_INVERTED VTC hypothesis debit in mesh.cpp
   {
     constexpr int pitch = 20, w = 104;
     std::vector<uint8_t> gray(w * w, 128);
@@ -737,7 +738,7 @@ static void regressionChecks() {
     check(std::abs((h0.bits - hm.bits) - 1.0) < 1e-9 &&
               std::abs((h0.bits - hi.bits) - 1.0) < 1e-9 &&
               std::abs((h0.bits - hmi.bits) - 2.0) < 1e-9,
-          "exact +1/+1 bit MIR|INV VTC prior debit in mesh.cpp");
+          "exact +1/+1 bit MIR|INV VTC hypothesis debit in mesh.cpp");
   }
 
   // 3. 8-Family H0 Clutter Torture Suite (0 false locks across all MIR|INV modes)
@@ -854,7 +855,7 @@ static void regressionChecks() {
             caracal_detection_init(&det);
             int nf = -1;
             watching = true;
-            auto status = caracal_detect(&cfg, ws, buf.data(), W, W, W, &det, 1, &nf);
+            auto status = caracal_detect(&cfg, ws, gray_view(buf.data(), W, W, W), &det, 1, &nf);
             watching = false;
             if (status || nf || allocations)
               std::fprintf(stderr, "H0 profile %d family %d trial %d id %d\n",
@@ -915,7 +916,7 @@ static void regressionChecks() {
   // 5. ARRAY16 split-sheet multi-window deduplicated union rescue:
   //    Two separated 3x3 = 9-cell islands ([1..3]x[2..4] and [11..13]x[10..12])
   //    across an opaque occlusion band where neither 9-cell island can pass
-  //    ARRAY16's 19.5-bit prior + 6.5-bit VTC floor on its own (~5.25 bits < 6.50),
+  //    ARRAY16's 19.5-bit hypothesis cost + 6.5-bit VTC floor on its own (~5.25 bits < 6.50),
   //    while their C4-aligned deduplicated 18-cell union locks cleanly with 8 saddles.
   {
     constexpr int pitch = 20, W = 380, margin = 30;
@@ -1014,8 +1015,7 @@ static void auditClassRegressionChecks() {
       caracal_detection_t det;
       caracal_detection_init(&det);
       int count = 0;
-      check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray.data(),
-                           W, H, W, &det, 1, &count) == CARACAL_OK,
+      check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray_view(gray.data(), W, H, W), &det, 1, &count) == CARACAL_OK,
             "caracal_detect status OK");
       check(count == 1 && det.id == tid && det.inverted == 1 && det.pose_valid == 1,
             "payload-only-inverted GRID/FAR recovered with pose_valid");
@@ -1068,8 +1068,7 @@ static void auditClassRegressionChecks() {
         caracal_detection_init(&det);
         caracal_detection_t before = det;
         int n = 99;
-        check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray.data(),
-                             W, H, W, &det, 1, &n) == CARACAL_INVALID_ARGUMENT,
+        check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray_view(gray.data(), W, H, W), &det, 1, &n) == CARACAL_INVALID_ARGUMENT,
               "non-finite config/camera field rejected");
         check(n == 0 && std::memcmp(&det, &before, sizeof(det)) == 0,
               "rejected caracal_detect zeroes count and preserves output slot");
@@ -1146,8 +1145,7 @@ static void round2RegressionChecks() {
     caracal_detection_t dets[4];
     for (auto &d : dets) caracal_detection_init(&d);
     int n = 0;
-    check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray.data(),
-                         W, H, W, dets, 4, &n) == CARACAL_OK,
+    check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray_view(gray.data(), W, H, W), dets, 4, &n) == CARACAL_OK,
           "tilted multitag caracal_detect OK");
     check(n == 1 && dets[0].id == 195 && dets[0].pose_valid == 1,
           "70-deg tilted marker with capacity=4 emits exactly 1 deduplicated hit");
@@ -1170,8 +1168,7 @@ static void round2RegressionChecks() {
     caracal_detection_t det;
     caracal_detection_init(&det);
     int n = 0;
-    check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray.data(),
-                         W, H, W, &det, 1, &n) == CARACAL_OK && n == 0,
+    check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray_view(gray.data(), W, H, W), &det, 1, &n) == CARACAL_OK && n == 0,
           "border-touching stripes produce 0 false OOB saddle locks");
   }
 
@@ -1219,8 +1216,7 @@ static void round2RegressionChecks() {
     for (auto &d : exact2)
       caracal_detection_init(&d);
     int n2 = 0;
-    check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray.data(),
-                         W, H, W, exact2.data(), 2, &n2) == CARACAL_OK,
+    check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray_view(gray.data(), W, H, W), exact2.data(), 2, &n2) == CARACAL_OK,
           "C2-01 caracal_detect capacity=2 OK");
     check(n2 == 2, "C2-01 caracal_detect stops strictly at capacity=2");
 
@@ -1369,16 +1365,13 @@ static void round2RegressionChecks() {
     caracal_detection_init(&det);
     int n1 = 0, n2 = 0, nb = 0;
     renderOddIslands(true, false);
-    check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray.data(),
-                         W, W, W, &det, 1, &n1) == CARACAL_OK && n1 == 0,
+    check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray_view(gray.data(), W, W, W), &det, 1, &n1) == CARACAL_OK && n1 == 0,
           "C2-08 single left 3x3 island below VTC floor alone");
     renderOddIslands(false, true);
-    check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray.data(),
-                         W, W, W, &det, 1, &n2) == CARACAL_OK && n2 == 0,
+    check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray_view(gray.data(), W, W, W), &det, 1, &n2) == CARACAL_OK && n2 == 0,
           "C2-08 single right 3x3 island below VTC floor alone");
     renderOddIslands(true, true);
-    check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray.data(),
-                         W, W, W, &det, 1, &nb) == CARACAL_OK &&
+    check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray_view(gray.data(), W, W, W), &det, 1, &nb) == CARACAL_OK &&
               nb == 1 && det.id == true_id && det.mesh_count == 8 && det.pose_valid == 1,
           "C2-08 odd-translation (9,0) ARRAY16 islands merge and recover exact ID 913");
   }
@@ -1417,8 +1410,7 @@ static void round2RegressionChecks() {
     caracal_detection_t det;
     caracal_detection_init(&det);
     int n = 0;
-    check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray.data(),
-                         W, H, W, &det, 1, &n) == CARACAL_OK &&
+    check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray_view(gray.data(), W, H, W), &det, 1, &n) == CARACAL_OK &&
               n == 1 && det.id == 2049 && det.pose_valid == 1,
           "CAR-03 >1300 top-of-frame checkerboard crossings never starve lower ARRAY16 sheet");
   }
@@ -1500,8 +1492,7 @@ int main() {
       caracal_detection_init(&det);
       int n = 0;
       watching = true;
-      check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, frame.data(),
-                           W, H, W, &det, 1, &n) == CARACAL_OK &&
+      check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray_view(frame.data(), W, H, W), &det, 1, &n) == CARACAL_OK &&
                 n == 1 && det.id == 195,
             "B-BUG-P2-24 upper marker survives bottom-of-frame >48k run saturation");
       watching = false;
@@ -1541,15 +1532,12 @@ int main() {
       caracal_detection_init(&det);
       int n = 0;
       watching = true;
-      check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, img.data(),
-                           S, S, S, &det, 1, &n) == CARACAL_OK &&
+      check(caracal_detect(&cfg, {scratch.data(), scratch.size()}, gray_view(img.data(), S, S, S), &det, 1, &n) == CARACAL_OK &&
                 n == 1 && det.id == 195 && det.inverted == 1 && det.pose_valid == 1,
             "payload-only inverted CARACAL_FAR solves rolling-shutter pose");
       caracal_point_t pts[16]{};
       int npts = 0;
-      check(caracal_extract_points(&cfg, {scratch.data(), scratch.size()},
-                                   img.data(), S, S, S, &det, pts, 16,
-                                   &npts) == CARACAL_OK &&
+      check(caracal_extract_points(&cfg, {scratch.data(), scratch.size()}, gray_view(img.data(), S, S, S), &det, pts, 16, &npts) == CARACAL_OK &&
                 npts == 4,
             "payload-only inverted CARACAL_FAR extracts 4 guard points");
       watching = false;
@@ -1585,7 +1573,7 @@ int main() {
         caracal_detection_t det;
         caracal_detection_init(&det);
         int nd = 0;
-        check(caracal_detect(&cfg, ws, canvas.data(), 192, 192, 199, &det, 1, &nd) == CARACAL_OK &&
+        check(caracal_detect(&cfg, ws, gray_view(canvas.data(), 192, 192, 199), &det, 1, &nd) == CARACAL_OK &&
                   nd == 1 && det.id == 42,
               "R6 misaligned workspace + odd-stride detect OK");
 
@@ -1593,43 +1581,45 @@ int main() {
         int pcnt = -1;
         caracal_detection_t forged = det;
         forged.id = (prof >= CARACAL_ARRAY16) ? 4096 : 3664;
-        check(caracal_extract_points(&cfg, ws, canvas.data(), 192, 192, 199, &forged, pts, 64, &pcnt) ==
+        check(caracal_extract_points(&cfg, ws, gray_view(canvas.data(), 192, 192, 199), &forged, pts, 64, &pcnt) ==
                   CARACAL_INVALID_ARGUMENT && pcnt == 0,
               "R6 extract_points rejects out-of-range marker ID");
 
         forged = det;
         forged.board_h[0] = std::numeric_limits<double>::quiet_NaN();
-        check(caracal_extract_points(&cfg, ws, canvas.data(), 192, 192, 199, &forged, pts, 64, &pcnt) ==
+        check(caracal_extract_points(&cfg, ws, gray_view(canvas.data(), 192, 192, 199), &forged, pts, 64, &pcnt) ==
                   CARACAL_INVALID_ARGUMENT,
               "R6 extract_points rejects NaN board_h");
 
         forged = det;
         forged.pose_valid = 1;
         forged.rotation[0] = 1e250;
-        check(caracal_extract_points(&cfg, ws, canvas.data(), 192, 192, 199, &forged, pts, 64, &pcnt) ==
+        check(caracal_extract_points(&cfg, ws, gray_view(canvas.data(), 192, 192, 199), &forged, pts, 64, &pcnt) ==
                   CARACAL_INVALID_ARGUMENT,
               "R6 extract_points rejects non-SO(3) forged pose");
 
         caracal_config_t bad_cfg = cfg;
         bad_cfg.pose_options.readout_time_s = std::numeric_limits<double>::quiet_NaN();
-        check(caracal_extract_points(&bad_cfg, ws, canvas.data(), 192, 192, 199, &det, pts, 64, &pcnt) ==
+        check(caracal_extract_points(&bad_cfg, ws, gray_view(canvas.data(), 192, 192, 199), &det, pts, 64, &pcnt) ==
                   CARACAL_INVALID_ARGUMENT,
               "R6 extract_points rejects NaN pose_options");
 
         bad_cfg = cfg;
         bad_cfg.camera.struct_size = 0;
-        check(caracal_extract_points(&bad_cfg, ws, canvas.data(), 192, 192, 199, &det, pts, 64, &pcnt) ==
+        check(caracal_extract_points(&bad_cfg, ws, gray_view(canvas.data(), 192, 192, 199), &det, pts, 64, &pcnt) ==
                   CARACAL_ABI_MISMATCH,
               "R6 extract_points returns CARACAL_ABI_MISMATCH on bad camera struct_size");
 
         // C++20 caracal::detector::points() returns 0 written elements & exposes required_points() on CARACAL_BUFFER_TOO_SMALL
-        caracal::detector cpp_det(192, 192);
+        std::vector<uint8_t> cpp_det_arena(caracal_workspace_size(192, 192));
+        caracal::detector cpp_det(192, 192, cpp_det_arena);
         caracal_point_t one_pt[1];
         int written_pts = cpp_det.points(cfg, std::span<const uint8_t>(canvas), 199, det, one_pt);
         check(written_pts == 0 && cpp_det.status() == CARACAL_BUFFER_TOO_SMALL && cpp_det.required_points() >= 4,
               "R6 C++20 detector::required_points preserves required count on CARACAL_BUFFER_TOO_SMALL");
 
-        caracal::detector bad_det(15, 15);
+        std::vector<uint8_t> bad_det_arena(caracal_workspace_size(15, 15));
+        caracal::detector bad_det(15, 15, bad_det_arena);
         check(bad_det.status() == CARACAL_INVALID_ARGUMENT &&
                   bad_det.detect(cfg, std::span<const uint8_t>(canvas), 199, std::span(&det, 1)) == 0 &&
                   bad_det.status() == CARACAL_INVALID_ARGUMENT,

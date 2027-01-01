@@ -213,14 +213,14 @@ For example, with ten bullseyes in the proposed field, at least seven addresses 
 
 A coordinate is active when its best and worst symbol scores differ by at least 0.75. The decoder also requires at least 7.5 total positive evidence. Coherence is the winner divided by that total.
 
-| Search without a prior | Minimum active | Minimum lead | Minimum coherence |
+| Search without a seed | Minimum active | Minimum lead | Minimum coherence |
 | --- | ---: | ---: | ---: |
 | Bullseyes | 8 for at least 10 observations, else 7 | 5.5 | 0.61 |
 | Several rings | 7 | 5.5 | 0.61 |
 | One resolved ring | 8 for fewer than 13 observations, else 7 | 11.2 | 0.67 |
 | One distant ring with at least 11 primaries and projected outer radius at most 39 px | 7 | 4.6 | 0.54 |
 
-At seven or fewer active coordinates the floors rise to at least 5.2 for the lead and 0.62 for coherence. The lead must also reach 27% of the best score, or 22% in the distant single-ring case. A prior-assisted ring search has its own parameters.
+At seven or fewer active coordinates the floors rise to at least 5.2 for the lead and 0.62 for coherence. The lead must also reach 27% of the best score, or 22% in the distant single-ring case. A seed-assisted ring search has its own parameters.
 
 </details>
 
@@ -234,7 +234,7 @@ A tilted plane can cross the camera plane outside the image. An observed patch c
 t=t_v-R\begin{pmatrix}S\bar u\\S\bar v\\0\end{pmatrix}.
 ```
 
-The local pose fit tests the depth of each observed point. A prior also retains the physical depth row of the projection. Dividing that row by the pad center depth before testing visibility could reverse its sign.
+The local pose fit tests the depth of each observed point. A seed also retains the physical depth row of the projection. Dividing that row by the pad center depth before testing visibility could reverse its sign.
 
 ### Why correct the center of a circular dot?
 
@@ -255,7 +255,7 @@ The reader can repeat correspondence refinement twice. A new fit needs at least 
 
 ## Which result does the API return?
 
-Within one image pass, the reader tries a prior if provided, then the rings, the bullseyes and finally the frame until one succeeds. Optional passes try a horizontal reflection, inversion and both when allowed. [`caracal_detect`](../../src/caracal/api.cpp) can suppress a found quadrilateral and search again if capacity remains.
+Within one image pass, the reader tries a seed if provided, then the rings, the bullseyes and finally the frame until one succeeds. Optional passes try a horizontal reflection, inversion and both when allowed. [`caracal_detect`](../../src/caracal/api.cpp) can suppress a found quadrilateral and search again if capacity remains.
 
 | Observation | `tier` | Value shared by `margin`, `confidence` and `vtc_bits` |
 | --- | ---: | --- |

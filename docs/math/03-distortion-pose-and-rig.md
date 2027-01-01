@@ -193,13 +193,13 @@ With the smaller and larger RMS errors $`e_1,e_2`$ in pixels, the ordinary plana
 
 Errors of 0.20 and 0.21 px give 1.05. A large ratio favors the better image fit. A value near one calls for other information if the two rotations differ substantially.
 
-A previous pose can break a close tie. With default `sigma_px` of 0.25 px, the worse fit is eligible if it is within **0.125 px** of the best. The solver also tries a refinement initialized from the prior and applies the same image-error allowance.
+A previous pose can break a close tie. With default `sigma_px` of 0.25 px, the worse fit is eligible if it is within **0.125 px** of the best. The solver also tries a refinement initialized from the seed and applies the same image-error allowance.
 
 The reported ratio is computed before this selection.
 
-#### How does the prior rank eligible poses?
+#### How does the seed rank eligible poses?
 
-For prior $`(R_p,t_p)`$ the distance is
+For seed $`(R_p,t_p)`$ the distance is
 
 ```math
 d=\lVert\log(RR_p^\mathsf{T})\rVert^2+
@@ -208,7 +208,7 @@ d=\lVert\log(RR_p^\mathsf{T})\rVert^2+
 
 The rotation logarithm gives a three-component rotation vector in radians. The translation normalization makes a fixed displacement less influential at longer range.
 
-The prior selects among close fits. It doesn't add an extra observation to the final covariance.
+The seed selects among close fits. It doesn't add an extra observation to the final covariance.
 
 ## What does pose covariance describe?
 

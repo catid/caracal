@@ -418,6 +418,11 @@ __attribute__((noinline)) bool smooth_and_find_centroid(
     blur_box_fn = &caracal::data_blur_and_box_avx2;
     strip_fn    = &caracal::data_strip_extrema_avx2;
   }
+#elif defined(__aarch64__) && !defined(CARACAL_TEST_LANES)
+  if (be == CARACAL_NEON) {
+    blur_box_fn = &caracal::data_blur_and_box_neon;
+    strip_fn    = &caracal::data_strip_extrema_neon;
+  }
 #elif defined(CARACAL_WASM_SIMD128_ENABLED) && !defined(CARACAL_TEST_LANES)
   if (be == CARACAL_WASM_SIMD128) {
     blur_box_fn = &caracal::data_blur_and_box_wasm_simd128;
@@ -1139,6 +1144,12 @@ __attribute__((noinline)) bool sample_and_equalize_grid(
         }
         if (is_sat && q3_f < 224.0) q3_f = 224.0;
       }
+      // Crop fill can exceed the fitted paper white without clipping
+      // the sensor. Compare before equalization to avoid edge overshoot.
+      if (sp.size_id == CARACAL_DATA_64B && low_sensor_noise && !full_range_paper &&
+          ws.ext_luma[ei] > w_est + 0.25 * spn) {
+        is_sat = 1u;
+      }
       ws.active_sat[idx] = is_sat;
       int q3 = round_i32(clampd(q3_f, -4096.0, 30000.0));
       if (q3 == 0) q3 = (lum >= mid) ? 1 : -1;
@@ -1207,7 +1218,8 @@ __attribute__((noinline)) bool sample_and_equalize_grid(
 __attribute__((noinline)) bool condition_active_grid_bobcat(
     const DataSizeSpec &sp,
     uint8_t mask_id,
-    DataFixedWorkspace &ws) noexcept {
+    DataFixedWorkspace &ws,
+    int blanked) noexcept {
   const int S = sp.active_side;
   const int total_data = sp.n_bits;
 
@@ -1244,7 +1256,16 @@ __attribute__((noinline)) bool condition_active_grid_bobcat(
     }
   }
   for (int j = 0; j < sp.n_bits; ++j) {
-    ws.codeword_llr_q4[j] = ws.grid_llr_q4[sp.place_torus[j]];
+    int q = ws.grid_llr_q4[sp.place_torus[j]];
+    if (sp.size_id == CARACAL_DATA_64B) {
+      // Keep weak signs at opaque patch edges out of the erasure solve.
+      // Only the flat-patch detector contributes to this count.
+      if (blanked >= 128 && q > -6 && q < 6) q = 0;
+      // Scale the optical Q4 evidence for the low-memory LDPC decoder.
+      // Leave erasures at zero and keep both signs representable.
+      q = clampi(3 * q, -127, 127);
+    }
+    ws.codeword_llr_q4[j] = static_cast<int8_t>(q);
   }
   return true;
 }
@@ -1317,17 +1338,7 @@ __attribute__((noinline)) bool detect_rectify_and_condition(
     return false;
   }
 
-  if (!condition_active_grid_bobcat(sp, polished_mask, fws)) return false;
-
-  // At the edge of a large flat patch even weak, nonzero samples can
-  // have the wrong sign. Mark them as erasures for Bobcat's burst solver.
-  // Count only spatially blanked cells so crops and glare retain soft data.
-  if (sp.size_id == CARACAL_DATA_64B && blanked >= 128) {
-    for (int i = 0; i < sp.n_bits; ++i) {
-      int8_t &q = fws.codeword_llr_q4[i];
-      if (q > -6 && q < 6) q = 0;
-    }
-  }
+  if (!condition_active_grid_bobcat(sp, polished_mask, fws, blanked)) return false;
 
   rep_out.detected = true;
   rep_out.size_id  = best_lock.size_id;
@@ -1338,3 +1349,5 @@ __attribute__((noinline)) bool detect_rectify_and_condition(
 }
 
 } // namespace caracal::data
+
+#include "video_vision.inc"

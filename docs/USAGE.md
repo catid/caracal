@@ -4,6 +4,54 @@ Start with a 180 mm GRID marker, ID 195. The program below makes a grayscale ima
 
 [First read](#1-how-do-i-read-a-marker-in-c) · [Camera input](#2-what-changes-with-a-camera) · [Prints](#3-what-size-should-i-print) · [Monochrome XR](#how-do-i-print-and-track-a-monochrome-xr-marker) · [Data tags](#how-do-i-print-and-decode-an-optical-data-tag) · [Pose](#4-which-points-should-i-use-for-pose) · [Calibration](#5-how-do-i-calibrate-a-camera) · [Rigs and robots](#6-how-do-i-combine-coordinate-frames) · [Bindings](#7-which-language-interface-should-i-use) · [Troubleshooting](#8-what-if-i-get-no-result)
 
+## Tracking a camera stream
+
+Use one stream per camera and family. The stream retains identities and evidence inside a 64-byte-aligned workspace. A call borrows its image until it returns. No destructor is needed in C. The C++ stream resets tracking state on destruction. A moved-from stream releases its reference. Keep the arena at a stable address and give each concurrent reader its own storage.
+
+| Prints in view | C prefix | C++20 wrapper | Result |
+| --- | --- | --- | --- |
+| FAR, GRID, ARRAY16 or SC2 | `caracal_video_` | `caracal::position_stream` | `caracal_detection_t` |
+| XR anchors | `caracal_xr_video_` | `caracal::xr_stream` | `caracal_xr_video_detection_t` |
+| Data tags | `caracal_data_video_` | `caracal::data_stream` | `caracal_data_video_detection_t` |
+
+The following C99 example reads camera planes in place. Supply calibrated intrinsics, an arena sized from the configured limits, and eight output entries. Call `open_stream` once and `next_frame` for each capture.
+
+```c
+#include <caracal/caracal.h>
+
+caracal_status_t open_stream(caracal_camera_t camera, void *arena, size_t bytes,
+                             caracal_data_video_t **stream) {
+    caracal_data_video_config_t cfg;
+    caracal_data_video_config_init(&cfg);
+    cfg.detector.camera = camera;
+    cfg.max_width = 1920;
+    cfg.max_height = 1080;
+    cfg.max_tracks = 8;
+    size_t need = caracal_data_video_workspace_size(&cfg);
+    if (!need) return CARACAL_INVALID_ARGUMENT;
+    if (bytes < need) return CARACAL_BUFFER_TOO_SMALL;
+    return caracal_data_video_init(&cfg, arena, bytes, stream);
+}
+
+caracal_status_t next_frame(caracal_data_video_t *stream,
+                            const uint8_t *y, size_t pitch_y,
+                            const uint8_t *uv, size_t pitch_uv,
+                            caracal_data_video_detection_t out[8], int *count) {
+    caracal_image_t view = { .format = CARACAL_PIXFMT_NV12,
+        .width = 1920, .height = 1080, .data = y, .stride_bytes = pitch_y,
+        .uv_data = uv, .uv_stride_bytes = pitch_uv };
+    return caracal_data_video_push(stream, &view, out, 8, count);
+}
+```
+
+For an OpenCV BGR frame set `format` to `CARACAL_PIXFMT_BGR24`, `data` to `mat.data`, `stride_bytes` to `mat.step[0]` and clear unused plane fields. For a browser canvas use `RGBA32`. Packed alternatives include `RGB24`, `BGRA32` and `GRAY8`. The decoder ignores input alpha. NV12 stores UV pairs, NV21 stores VU pairs and I420 stores U and V in `uv_data` and `v_data`. Each 4:2:0 format requires even dimensions and separate plane spans. If the camera provides only a reliable luma plane, use that plane as `GRAY8`.
+
+Set the detector profile or print, physical size and tenant before the size query. The video minimum is 64 × 64. Choose 1–64 tracks. A successful push returns at most the output capacity, in slot order. Zero capacity with a null output advances the stream. Stable IDs start at one. An unseen track expires after more than `max_missed_frames` misses. A new marker can reuse a missed slot sooner. A missed acquisition clears Data combining history immediately. `age_frames` counts elapsed pushes from the first association. A discontinuity or size change clears all tracks.
+
+Each XR result keeps its current measurement in `anchor`. Use `stabilized_pose` and `stabilized_corners` to draw an overlay. The filter follows motion of at least 1.85 pixels RMS directly. It restarts after a missed frame. Calibration and reprojection should use the raw measurement.
+
+Use `push_with_meta` with a zero-initialized `caracal_frame_meta_t` to update the camera or motion estimate for one frame. Set `has_camera` or `has_pose_options` with the corresponding value. `timestamp_us` is informational. Set `CARACAL_FRAME_DISCONTINUITY` after seeking or switching cameras, or call `reset`. A Data result always has verified bytes. `payload_changed` compares with the last verified bytes on that track, even on a push whose output was truncated. `source` identifies a current frame, fused observations, a prefix before a tear or a stitched display update. `max_verify_calls` bounds the total verification callbacks for that track on one push.
+
 ## 1. How do I read a marker in C?
 
 The public interface is [C99](../include/caracal/caracal.h). Building the library from source requires CMake 3.22 or later and a C++20 compiler. Run these commands from the repository root.
@@ -44,13 +92,15 @@ int main(void) {
 
     size_t bytes = caracal_workspace_size(n, n);
     if (!bytes) return 1;
+    caracal_image_t image = { .format = CARACAL_PIXFMT_GRAY8, .width = n,
+                              .height = n, .data = gray, .stride_bytes = n };
     caracal_workspace_t ws = {malloc(bytes), bytes};
     if (!ws.data) return 1;
 
     caracal_detection_t hit;
     caracal_detection_init(&hit);
     int count = 0;
-    rc = caracal_detect(&cfg, ws, gray, n, n, n, &hit, 1, &count);
+    rc = caracal_detect(&cfg, ws, &image, &hit, 1, &count);
     int ok = 0;
     if (rc == CARACAL_OK && count == 1) {
         printf("ID %d\n", hit.id);
@@ -59,7 +109,7 @@ int main(void) {
 
         caracal_point_t points[49];
         int used = 0;
-        rc = caracal_extract_points(&cfg, ws, gray, n, n, n,
+        rc = caracal_extract_points(&cfg, ws, &image,
                                     &hit, points, 49, &used);
         if (rc == CARACAL_OK) {
             printf("%d measured points\n", used);
@@ -118,15 +168,15 @@ tests/consumer.sh build
 
 ## 2. What changes with a camera?
 
-Replace the generated `gray` buffer with **one byte per pixel**, rows from top to bottom. Set the profile you printed, the measured side in meters and the intrinsics for that exact frame.
+Replace the generated image with a top-down camera view. Supply each row stride in bytes. Set the profile you printed, the measured side in meters and the intrinsics for that exact frame.
 
 For `caracal_detect` the defaults are FAR, 0.100 m and a pinhole camera with unit focal lengths. Supply real focal lengths for pose. For `CARACAL_XR_ANCHOR`, use [`caracal_xr_detect`](#how-do-i-print-and-track-a-monochrome-xr-marker). For 16, 32 or 64-byte printable data tags, use [`caracal_data_detect`](#how-do-i-print-and-decode-an-optical-data-tag).
 
 | Input to `caracal_detect` | Requirement |
 | --- | --- |
 | `width` and `height` | Each 32–16,384 pixels |
-| `stride` | Row length in bytes, at least `width`, with `stride * height` no larger than `INT32_MAX` |
-| `gray` | Readable through byte `(height - 1) * stride + width - 1` |
+| `stride_bytes` | Row length in bytes, at least the number of active bytes per row, with `stride_bytes * height` at most `INT32_MAX` |
+| `data` | Readable through byte `(height - 1) * stride_bytes + active_row_bytes - 1` |
 | `side_m` | Positive and at most 1,000,000 m. One size per call. |
 | `max_detections` | 1–65,536 initialized output records |
 | Workspace | At least `caracal_workspace_size(width, height)` bytes. A zero size means the request can't be used. |
@@ -142,11 +192,11 @@ These are example workspace queries on 64-bit Linux. Query the library you ship,
 
 | Frame | Scratch in bytes |
 | --- | ---: |
-| 275 × 275 | 2,580,738 |
-| 640 × 480 | 6,902,148 |
-| 1920 × 1080 | 17,528,548 |
+| 275 × 275 | 2,656,363 |
+| 640 × 480 | 7,209,348 |
+| 1920 × 1080 | 19,602,148 |
 
-A `caracal_detection_t` occupies 4,192 bytes on this build. For 64 results that's 268,288 bytes.
+A `caracal_detection_t` occupies 4,200 bytes on this build. For 64 results that's 268,800 bytes.
 
 Allocate large buffers outside small thread stacks. See the [layout checks](../abi/layout.c) for sizes and offsets.
 
@@ -154,7 +204,7 @@ Use `caracal_config_init` for a config and `caracal_camera_init` for a separate 
 
 Initialize **every** result entry with `caracal_detection_init` and artwork with `caracal_render_options_init`. These functions set the ABI header and defaults.
 
-`caracal_abi_version()` returns `CARACAL_ABI_VERSION` (`1`). The Linux and Android [export map](../src/caracal.map) exposes all 43 functions (27 fiducial and calibration functions, eight monochrome XR functions and eight printable data-tag functions) under the single unified `CARACAL_1.0` version node.
+`caracal_abi_version()` returns `CARACAL_ABI_VERSION` (`1`). The Linux and Android [export map](../src/caracal.map) exposes all 61 functions (27 fiducial and calibration functions, eight monochrome XR functions, eight printable data-tag functions and 18 video functions) under the single unified `CARACAL_1.0` version node.
 
 </details>
 
@@ -378,6 +428,8 @@ int main(void) {
     if (rc != CARACAL_OK) return 1;
     size_t bytes = caracal_xr_workspace_size(n, n);
     if (!bytes) return 1;
+    caracal_image_t image = { .format = CARACAL_PIXFMT_GRAY8, .width = n,
+                              .height = n, .data = gray, .stride_bytes = n };
     caracal_workspace_t ws = {malloc(bytes), bytes};
     if (!ws.data) return 1;
 
@@ -385,15 +437,15 @@ int main(void) {
     caracal_xr_detection_init(&hit);
     int count = 0, reads = 0;
     for (; reads < 2; ++reads) {
-        rc = caracal_xr_detect(&cfg, ws, gray, n, n, n, &hit, &count);
+        rc = caracal_xr_detect(&cfg, ws, &image, &hit, &count);
         if (rc != CARACAL_OK || count != 1) break;
         if (memcmp(hit.payload, payload, sizeof payload)) break;
         printf("%s depth %.3f m\n", reads ? "Tracked" : "Cold",
                hit.pose.pose.translation[2]);
         caracal_pose_options_t *o = &cfg.pose_options;
-        memcpy(o->prior_rotation, hit.pose.pose.rotation, sizeof o->prior_rotation);
-        memcpy(o->prior_translation, hit.pose.pose.translation, sizeof o->prior_translation);
-        o->has_prior_pose = 1;
+        memcpy(o->seed_rotation, hit.pose.pose.rotation, sizeof o->seed_rotation);
+        memcpy(o->seed_translation, hit.pose.pose.translation, sizeof o->seed_translation);
+        o->has_seed_pose = 1;
     }
     free(ws.data);
     return reads == 2 ? 0 : 1;
@@ -409,7 +461,7 @@ LD_LIBRARY_PATH=build ./xr
 
 Both reads should give about **0.766 m**. The image is 288 px across, including the margin. The measured square spans 256 px, so the depth is `1400 × 0.140 / 256` meters.
 
-For a live stream, supply a calibrated [camera](#which-lens-settings-should-i-use) and the next grayscale frame. Set `cfg.pose_options.has_prior_pose = 1` with a valid rotation and translation. The reader tries tracking first and can fall back to cold acquisition while checks remain. Compare the returned payload to associate the marker across frames and clear the prior if you lose it.
+For a live stream, supply a calibrated [camera](#which-lens-settings-should-i-use) and the next grayscale frame. Set `cfg.pose_options.has_seed_pose = 1` with a valid rotation and translation. The reader tries tracking first and can fall back to cold acquisition while checks remain. Compare the returned payload to associate the marker across frames and clear the seed if you lose it.
 
 For rolling shutter, supply [readout and motion](#4-which-points-should-i-use-for-pose) and leave `image_height` zero or set it to the frame height.
 
@@ -444,7 +496,7 @@ Use one `caracal_xr_detection_t` initialized by `caracal_xr_detection_init` and 
 
 Use `CARACAL_DATA_16B`, `CARACAL_DATA_32B` or `CARACAL_DATA_64B` with the `caracal_data_*` functions to embed an authenticated 16, 32 or 64-byte payload directly on paper while recovering a 6-DoF pose. Error correction, spatial 2 × 2 glare conditioning and 40-bit `SipHash-2-4` authentication are powered privately by [`Bobcat 1.0`](https://github.com/catid/bobcat).
 
-Use the same unified Bobcat 1.0 source (commit `7203e8f69d71785ebefb8b0de953ae6ee1ecb560`) on the printing and reading sides. Set `CARACAL_BOBCAT_DIR` to its absolute path, or pass `-DCARACAL_BOBCAT_DIR=/path/to/bobcat` to CMake. Local paths support offline builds. The embedded CMake, WebAssembly, Python and Rust builds omit LDPC because all three tag sizes use convolutional or Plotkin codes. For SwiftPM, set the environment variable when resolving the package. If a parent supplies `bobcat::bobcat`, use the Linux `data_bobcat` test to check the wire fingerprints and printed grids for all three sizes. A matching ABI alone cannot establish print compatibility.
+Use the same unified Bobcat 1.0 source (commit `d2327a945f41dac63ca23947509178a24bbe0af5`) on the printing and reading sides. Set `CARACAL_BOBCAT_DIR` to its absolute path, or pass `-DCARACAL_BOBCAT_DIR=/path/to/bobcat` to CMake. Local paths support offline builds. The embedded CMake, WebAssembly, Python and Rust builds enable tail-biting convolutional coding for 16 and 32 bytes and quasi-cyclic LDPC for 64 bytes. The 64-byte wire fingerprint is `235c39b55e194683`. Reprint any 64-byte tags made with a different fingerprint. For SwiftPM, set the environment variable when resolving the package. If a parent supplies `bobcat::bobcat`, use the Linux `data_bobcat` test to check the wire fingerprints and printed grids for all three sizes. A matching ABI alone cannot establish print compatibility.
 
 Try the same workflow in [Python](../bindings/python/README.md#how-do-i-print-and-decode-an-optical-data-tag), [Rust](../bindings/rust/README.md#how-do-i-print-and-decode-an-optical-data-tag), [Go](../bindings/go/README.md#how-do-i-print-and-decode-an-optical-data-tag) or [JavaScript](../bindings/wasm/README.md#how-do-i-print-and-decode-an-optical-data-tag).
 
@@ -462,7 +514,7 @@ Initialize `caracal_data_print_t` with `caracal_data_print_init(&marker)` (defau
 
 - **`CARACAL_DATA_PUBLIC`** uses a deterministic public check key (`key` must be all zeros).
 - **`CARACAL_DATA_SECRET`** binds the tag to a private, nonzero 16-byte `key` and 32-bit `tenant`. The library rejects an all-zero key or the public key constant in secret mode.
-- **`cfg.effort`** accepts `CARACAL_DATA_ULTRA_FAST`, `CARACAL_DATA_FAST`, `CARACAL_DATA_BALANCED` and `CARACAL_DATA_DEEP`. Caracal forwards the requested effort to Bobcat. For 16 and 32-byte tags the convolutional decoder can search successive stages up to that effort. The 64-byte Plotkin decoder uses one low-memory profile. Set `max_verify_calls` from 1 through 64 to bound the number of candidate checks. The bound does not limit image processing or erasure completion time.
+- **`cfg.effort`** accepts `CARACAL_DATA_ULTRA_FAST`, `CARACAL_DATA_FAST`, `CARACAL_DATA_BALANCED` and `CARACAL_DATA_DEEP`. Caracal forwards the requested effort to Bobcat. For 16 and 32-byte tags the convolutional decoder can search successive stages up to that effort. The 64-byte LDPC decoder uses up to 32 KiB of scratch. Set `max_verify_calls` from 1 through 64 to bound the number of candidate checks. The bound does not limit image processing or erasure completion time.
 
 #### Render and decode a 32-byte payload in C
 
@@ -492,13 +544,15 @@ int main(void) {
 
     size_t bytes = caracal_data_workspace_size(n, n);
     if (!bytes) return 1;
+    caracal_image_t image = { .format = CARACAL_PIXFMT_GRAY8, .width = n,
+                              .height = n, .data = gray, .stride_bytes = n };
     caracal_workspace_t ws = {malloc(bytes), bytes};
     if (!ws.data) return 1;
 
     caracal_data_detection_t hit;
     caracal_data_detection_init(&hit);
     int count = 0;
-    rc = caracal_data_detect(&cfg, ws, gray, n, n, n, &hit, &count);
+    rc = caracal_data_detect(&cfg, ws, &image, &hit, &count);
     int ok = (rc == CARACAL_OK && count == 1 &&
               hit.payload_bytes == sizeof payload &&
               memcmp(hit.payload, payload, sizeof payload) == 0);
@@ -567,7 +621,7 @@ Keep the point array alive. Use 4–65,536 well-distributed planar points and a 
 caracal_status_t fit_pose(const caracal_camera_t *camera, caracal_workspace_t ws,
                           const caracal_point_t *points, int count,
                           caracal_pose_t *result) {
-    caracal_view_t view = {points, count};
+    caracal_view_t view = {.points = points, .count = count};
     return caracal_estimate_pose(camera, ws, view, NULL, result);
 }
 ```
@@ -585,9 +639,9 @@ On an ordinary planar fit, `pose_ambiguity` compares the larger and smaller RMS 
 
 A large ratio favors one. The ordinary nonplanar rig result reports infinity.
 
-To use a previous pose, copy a trusted rotation and translation into `prior_rotation` and `prior_translation` in `cfg.pose_options` and set `has_prior_pose = 1`. A prior can favor a fit within half of `sigma_px` of the best image RMS.
+To use a previous pose, copy a trusted rotation and translation into `seed_rotation` and `seed_translation` in `cfg.pose_options` and set `has_seed_pose = 1`. A seed can favor a fit within half of `sigma_px` of the best image RMS.
 
-The ordinary planar ratio is computed before this choice. Clear the prior when the association is lost.
+The ordinary planar ratio is computed before this choice. Clear the seed when the association is lost.
 
 A zero `sigma_px` selects 0.25 px. With `covariance_valid` set, `pose_cov` is a row-major 6 × 6 matrix for left rotation increments in camera axes, then additive translations in camera axes.
 
@@ -606,7 +660,7 @@ For standalone pose or rig calls with positive readout, set `image_height` to a 
 
 The time for row `v` is `readout_time_s * (v / image_height - 0.5)`. A 12 ms readout on 480 rows puts row 0 at −6 ms and row 240 at zero. Pose refers to the midpoint.
 
-Detection can compensate angular motion before searching. Pose fitting can use both angular and linear velocity. A zeroed options record requests no timed correction and no prior.
+Detection can compensate angular motion before searching. Pose fitting can use both angular and linear velocity. A zeroed options record requests no timed correction and no seed.
 
 With zero readout and positive image height the solver can also try a row-dependent shear fit. That fallback reports `pose_ambiguity = 2` and no valid covariance. [Timing, shear and the ordinary pose fit](math/03-distortion-pose-and-rig.md#what-changes-with-a-rolling-shutter)
 
@@ -717,18 +771,18 @@ Record 3–1,024 synchronized **absolute** transforms for `gripper_to_base` and 
 
 | Interface | What it provides |
 | --- | --- |
-| [C99](../include/caracal/caracal.h) | All 43 functions under `CARACAL_1.0`, with caller-owned output and scratch |
+| [C99](../include/caracal/caracal.h) | All 61 functions under `CARACAL_1.0`, with caller-owned output and scratch |
 | [C++20](../include/caracal/caracal.hpp) | A move-only detector that owns scratch and accepts spans |
 | [Python](../bindings/python/README.md) | `Detector`, `XRDetector`, `DataDetector`, rendering and the `Geometry` solvers, including calibration |
 | [Rust](../bindings/rust/README.md) | `Detector`, `xr::Detector` and `data::Detector` with borrowed input, plus [raw bindings](../bindings/rust/caracal-sys/README.md) |
 | [Go](../bindings/go/README.md) | Reusable cgo readers via `New`, `NewXR` and `NewData`, point measurements and rendering |
-| [WebAssembly](../bindings/wasm/README.md) | JavaScript `detect`, `xrDetect` and `dataDetect`, [type declarations](../bindings/wasm/caracal.d.ts) and direct access to all 43 compiled C exports |
+| [WebAssembly](../bindings/wasm/README.md) | JavaScript `detect`, `xrDetect` and `dataDetect`, [type declarations](../bindings/wasm/caracal.d.ts) and direct access to all 61 compiled C exports |
 | [Swift Package Manager](../Package.swift) | The `Caracal` library product with the full C interface |
 
 <details>
 <summary>How do I reuse a C++20 detector?</summary>
 
-Construct `caracal::detector reader(640, 480)` once and check `reader.status()`. Keep one reader per concurrent call. This helper accepts a frame with optional row padding and returns −1 on error.
+Reserve `caracal::detector::workspace_size(640, 480)` bytes in a stable byte span named `arena`. Construct `caracal::detector reader(640, 480, arena)` once and check `reader.status()`. Keep one reader per concurrent call. This helper accepts a frame with optional row padding and returns −1 on error.
 
 ```cpp
 #include <caracal/caracal.hpp>

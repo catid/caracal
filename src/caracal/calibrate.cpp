@@ -67,9 +67,9 @@ bool zhang(const View *v, int n, int w, int, Cam &c) {
   c.cy += w * y;
   return c.fx > .12 * w && c.fy > .12 * w && c.fx < 10 * w && c.fy < 10 * w;
 }
-// Polar factor of the rotation sum. Used also for Park-Martin's
+// Orthogonal factor of the rotation sum. Used also for Park-Martin's
 // log-vector cross moment after completing a rank-two basis.
-bool polar(Rot m, Rot &out) {
+bool orthogonal_factor(Rot m, Rot &out) {
   for (int i = 0; i < 45; i++) {
     Vec x = m.b.cross(m.c), y = m.c.cross(m.a), z = m.a.cross(m.b);
     double det = x.dot(m.a);
@@ -269,11 +269,11 @@ struct Survey {
             tryLink(ps[i].b[cb] * ps[i].a[ca].inv());
       }
       T avg_link{{}, t0 * (1. / count)};
-      if (polar(mean0, avg_link.r))
+      if (orthogonal_factor(mean0, avg_link.r))
         tryLink(avg_link);
       if (!(best_cost < bad))
         return false;
-      // Polar-average the branch-consistent per-view links around best_link.
+      // Rotation-average the branch-consistent per-view links around best_link.
       Rot mean_in{{}, {}, {}};
       Vec t_in{};
       int nin = 0;
@@ -294,7 +294,7 @@ struct Survey {
       }
       if (nin > 0) {
         T refined{{}, t_in * (1. / nin)};
-        if (polar(mean_in, refined.r))
+        if (orthogonal_factor(mean_in, refined.r))
           tryLink(refined);
       }
       m.link = best_link;
@@ -634,7 +634,7 @@ caracal_status_t caracal_calibrate_hand_eye(int mode, const Tf *g, const Tf *c,
     return CARACAL_DEGENERATE;
   Rot p{cross.a * (1 / scale), cross.b * (1 / scale), cross.c * (1 / scale)};
   T x;
-  if (!polar({p.a + p.b.cross(p.c), p.b + p.c.cross(p.a), p.c + p.a.cross(p.b)},
+  if (!orthogonal_factor({p.a + p.b.cross(p.c), p.b + p.c.cross(p.a), p.c + p.a.cross(p.b)},
              x.r))
     return CARACAL_DEGENERATE;
   Block<3> tr;

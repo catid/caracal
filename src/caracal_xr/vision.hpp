@@ -73,6 +73,7 @@ struct Frame {
   Image image;
   double pitch;
   Workspace &ws;
+  int sensor_y=0;
   Budget budget{};
   P project(Vec q) const;
   bool read(T &pose, Result &result);

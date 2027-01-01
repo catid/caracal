@@ -749,7 +749,7 @@ Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
         Mapping a{x, y, r, 0};
         for (int i = 0; i < n; ++i) {
           const int B = a.index(cells[i], side);
-          const int sneg = (phase(l.sheet, 3, B) < 0) ^ r;
+          const int sneg = (carrier_sign(l.sheet, 3, B) < 0) ^ r;
           a.ub += cells[i].ub[sneg];
         }
         maps[count++] = a;
@@ -769,13 +769,13 @@ Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
       fill_n(t, 4096, 0);
       for (int i = 0; i < n; ++i) {
         const int B = a.index(cells[i], side);
-        const int sneg = (phase(true, 3, B) < 0) ^ a.r;
+        const int sneg = (carrier_sign(true, 3, B) < 0) ^ a.r;
         const int c0 = column(true, 0, B);
         const int c1 = column(true, 1, B);
         const int c2 = column(true, 2, B);
-        const int s0 = phase(true, 0, B);
-        const int s1 = phase(true, 1, B) * (a.r ? -1 : 1);
-        const int s2 = phase(true, 2, B) * (a.r ? -1 : 1);
+        const int s0 = carrier_sign(true, 0, B);
+        const int s1 = carrier_sign(true, 1, B) * (a.r ? -1 : 1);
+        const int s2 = carrier_sign(true, 2, B) * (a.r ? -1 : 1);
         const auto *ht = cells[i].hat[sneg];
         t[c0] = int16_t(t[c0] + ht[0] * s0);
         t[c0 ^ c2] = int16_t(t[c0 ^ c2] + ht[1] * s0 * s2);
@@ -798,7 +798,7 @@ Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
         fill_n(t, 4096, 0);
         for (int i = 0; i < n; ++i) {
           const int B = a.index(cells[i], side);
-          const int sneg = (phase(false, 3, B) < 0) ^ a.r;
+          const int sneg = (carrier_sign(false, 3, B) < 0) ^ a.r;
           const int c0 = column(false, 0, B);
           const int c1 = column(false, 1, B);
           const int c2 = column(false, 2, B);
@@ -878,7 +878,7 @@ Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
   if (id < 0)
     return {};
 
-  // Evaluate 5-Axis Hardened H0 Gate + calibrated VTC with MIR|INV prior
+  // Evaluate 5-Axis Hardened H0 Gate + calibrated VTC with MIR|INV seed
   // debits:
   const double best_phys = best / phys_div;
   const double next_phys = next / phys_div;
@@ -895,7 +895,7 @@ Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
 
     const int B = win.index(c, side);
     const int b = symbol(l.sheet, id, 0, B);
-    const int sneg = (phase(l.sheet, 3, B) < 0) ^ win.r;
+    const int sneg = (carrier_sign(l.sheet, 3, B) < 0) ^ win.r;
     const int p = 2 * ((symbol(l.sheet, id, 1, B) < 0) ^ win.r) +
                   ((symbol(l.sheet, id, 2, B) < 0) ^ win.r);
     const int st_tr = slot(4 * sneg + p);
@@ -953,7 +953,7 @@ Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
       const auto &c = cells[i];
       const int B = win.index(c, side);
       const int b = symbol(l.sheet, id, 0, B);
-      const int sneg = (phase(l.sheet, 3, B) < 0) ^ win.r;
+      const int sneg = (carrier_sign(l.sheet, 3, B) < 0) ^ win.r;
       const int p = 2 * ((symbol(l.sheet, id, 1, B) < 0) ^ win.r) +
                     ((symbol(l.sheet, id, 2, B) < 0) ^ win.r);
       const int st_tr = slot(4 * sneg + p);
@@ -994,7 +994,7 @@ Hit scoreCells(Layout l, H h, CellRead *cells, int n) {
       continue;
     const int index = win.index(c, side);
     const int b = symbol(l.sheet, id, 0, index);
-    const int sync = (phase(l.sheet, 3, index) < 0) ^ win.r;
+    const int sync = (carrier_sign(l.sheet, 3, index) < 0) ^ win.r;
     const int p = 2 * ((symbol(l.sheet, id, 1, index) < 0) ^ win.r) +
                   ((symbol(l.sheet, id, 2, index) < 0) ^ win.r);
     const int pip = slot(4 * sync + p);

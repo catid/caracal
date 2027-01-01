@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Machine-checked Repo Spec Anchor, 43-symbol unified CARACAL_1.0 ABI sync, and perf floor verifier."""
+"""Machine-checked Repo Spec Anchor, 61-symbol unified CARACAL_1.0 ABI sync, and perf floor verifier."""
 import argparse
 import csv
 import re
@@ -65,7 +65,27 @@ EXPECTED_DATA_EXPORTS = {
     "caracal_data_detect",
 }
 
-EXPECTED_EXPORTS = EXPECTED_27_EXPORTS | EXPECTED_XR_EXPORTS | EXPECTED_DATA_EXPORTS
+EXPECTED_VIDEO_EXPORTS = {
+    "caracal_video_config_init",
+    "caracal_video_workspace_size",
+    "caracal_video_init",
+    "caracal_video_push",
+    "caracal_video_push_with_meta",
+    "caracal_video_reset",
+    "caracal_xr_video_config_init",
+    "caracal_xr_video_workspace_size",
+    "caracal_xr_video_init",
+    "caracal_xr_video_push",
+    "caracal_xr_video_push_with_meta",
+    "caracal_xr_video_reset",
+    "caracal_data_video_config_init",
+    "caracal_data_video_workspace_size",
+    "caracal_data_video_init",
+    "caracal_data_video_push",
+    "caracal_data_video_push_with_meta",
+    "caracal_data_video_reset",
+}
+EXPECTED_EXPORTS = EXPECTED_27_EXPORTS | EXPECTED_XR_EXPORTS | EXPECTED_DATA_EXPORTS | EXPECTED_VIDEO_EXPORTS
 
 BANNED_PUBLIC_SPLIT_TOKENS = [
     "libcaracal_ms",
@@ -79,7 +99,7 @@ REQUIRED_ANCHOR_PHRASES = [
     "### Repo Spec Anchor",
     "CARACAL_1.0",
     "CARACAL_ABI_VERSION = 1",
-    "43",
+    "61",
     "12,288 B",
     "CARACAL_KANNALA_BRANDT",
     "caracal_calibrate_stereo",
@@ -169,9 +189,10 @@ def check_source_tree(repo: Path) -> list[str]:
 
     re_caracal_other_release = re.compile(r"\bCaracal\s+2\.[0-9]\b")
     src_concat = ""
-    for sp in sorted((repo / "src").rglob("*.cpp")) + sorted((repo / "include").rglob("*.h*")):
+    sources = sorted((repo / "src").rglob("*.cpp")) + sorted((repo / "src").rglob("*.inc"))
+    for sp in sources + sorted((repo / "include").rglob("*.h*")):
         txt = sp.read_text(encoding="utf-8")
-        if sp.suffix == ".cpp":
+        if sp.suffix in {".cpp", ".inc"}:
             src_concat += "\n" + txt
         for tok in BANNED_PUBLIC_SPLIT_TOKENS:
             if tok in txt:
@@ -239,7 +260,7 @@ def run_self_test() -> None:
     ensure(len(EXPECTED_27_EXPORTS) == 27, f"Expected 27 exports, got {len(EXPECTED_27_EXPORTS)}")
     ensure(len(EXPECTED_XR_EXPORTS) == 8, f"Expected 8 XR exports, got {len(EXPECTED_XR_EXPORTS)}")
     ensure(len(EXPECTED_DATA_EXPORTS) == 8, f"Expected 8 DATA exports, got {len(EXPECTED_DATA_EXPORTS)}")
-    ensure(len(EXPECTED_EXPORTS) == 43, f"Expected 43 unified exports, got {len(EXPECTED_EXPORTS)}")
+    ensure(len(EXPECTED_EXPORTS) == 61, f"Expected 61 unified exports, got {len(EXPECTED_EXPORTS)}")
     sample_map = "CARACAL_1.0 { global: " + "; ".join(sorted(EXPECTED_EXPORTS)) + "; local: *; };"
     ensure(parse_map_exports(sample_map) == EXPECTED_EXPORTS, "parse_map_exports self-test failed")
     for bad in (
@@ -280,7 +301,7 @@ def main() -> int:
         else:
             print(
                 "PASS: verify_perf_gates.py --check-source clean "
-                "(43/43 unified CARACAL_1.0 exports, 12/12 printables, 17/17 Lean 4 proofs, 0 retired symbols)"
+                "(61/61 unified CARACAL_1.0 exports, 12/12 printables, 17/17 Lean 4 proofs, 0 retired symbols)"
             )
 
     if args.csv:

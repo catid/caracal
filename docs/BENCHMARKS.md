@@ -112,7 +112,7 @@ node bindings/wasm/test_node.mjs
 
 ### Camera recall and pose
 
-The [camera test](../tests/test_caracal_xr.cpp) reads each synthetic **640×640** view of `CARACAL_XR_ANCHOR` twice, first from a cold start and then with a nearby pose prior. Anchor recovers **66/66** views cold and **66/66** tracked. Across both reads, the largest errors against the [known camera pose](../tests/xr_camera.hpp) are **0.2990 mm** in position and **0.0731°** in rotation.
+The [camera test](../tests/test_caracal_xr.cpp) reads each synthetic **640×640** view of `CARACAL_XR_ANCHOR` twice, first from a cold start and then with a nearby pose seed. Anchor recovers **66/66** views cold and **66/66** tracked. Across both reads, the largest errors against the [known camera pose](../tests/xr_camera.hpp) are **0.2990 mm** in position and **0.0731°** in rotation.
 
 The sweep spans tilts from **0° to 75°** and gamma values from **1/2.4 to 2.4**. Half-plane, corner, disk and finger masks cover up to **55%** of the print. Other cases hide all four corners, add specular glare, apply Brown–Conrady or Kannala–Brandt distortion, or simulate rolling shutter. Two masks of equal area can hide different checkers and coded cells, so the recall applies to these specific views.
 
@@ -123,7 +123,7 @@ The reader records **0 / 1,214** false accepts on natural clutter and rejects **
 The [native](../tests/bench_xr.cpp) and [Node V8](../tests/bench_xr.mjs) runners each use one pinned core. Each entry is the median of **31 batch means** for `CARACAL_XR_ANCHOR`. The **56% occlusion** in this timing test covers the leftmost nine of 16 columns. The [55% example](../README.md#how-does-monochrome-xr-read-through-an-occlusion) shows a different mask.
 
 - **Decode** starts with cell evidence for 32 IDs and includes ZTCC-32 error correction and the 40-bit SipHash-2-4 check. Each batch contains 1,024 calls.
-- **Track** times 32 calls per batch to `caracal_xr_detect` on a **640×640** frame with a pose prior. Each call includes sampling, decoding and 6-DoF pose refinement. Both timings exclude cold acquisition.
+- **Track** times 32 calls per batch to `caracal_xr_detect` on a **640×640** frame with a pose seed. Each call includes sampling, decoding and 6-DoF pose refinement. Both timings exclude cold acquisition.
 
 | Backend | Decode, clean | Decode, 56% | Track, clean | Track, 56% |
 | --- | ---: | ---: | ---: | ---: |
@@ -134,13 +134,19 @@ The [native](../tests/bench_xr.cpp) and [Node V8](../tests/bench_xr.mjs) runners
 | ARMv8.0-A Scalar (`GCC 13.3`) | 0.989 µs | 1.019 µs | 91.0 µs | 60.8 µs |
 | V8 WASM SIMD128 (`Node 24`) | **0.880 µs** | **0.797 µs** | **69.4 µs** | **49.1 µs** |
 
-These medians describe fixed inputs. Individual frame times can vary with the mask and the pose prior.
+These medians describe fixed inputs. Individual frame times can vary with the mask and the pose seed.
 
 ### Detection records and module sizes
 
-The **five-way SHA-256 comparison** confirms byte-identical results across x86-64 GCC, x86-64 Clang, ARMv8.0-A GCC, V8 WASM SIMD128 and V8 WASM Scalar. The [parity fixture](../bindings/wasm/test_xr.mjs) checks six 2,616-byte detection records, covering clean, occluded and noisy tilted views, each with and without a pose prior.
+The **five-way SHA-256 comparison** confirms byte-identical results across x86-64 GCC, x86-64 Clang, ARMv8.0-A GCC, V8 WASM SIMD128 and V8 WASM Scalar. The [parity fixture](../bindings/wasm/test_xr.mjs) checks six 2,616-byte detection records, covering clean, occluded and noisy tilted views, each with and without a pose seed.
 
-ASan+UBSan+LSan report **0 leaks**. The allocation hooks count **0** heap allocations during detection. Across all 43 unified `CARACAL_1.0` exports (`27` fiducial/calibration + `8` monochrome XR + `8` printable data tag), the freestanding WASM modules have **0 host imports** (`0 B` `.bss`, `max_stack = 12,048 B <= 12,288 B`): `caracal_simd128.wasm` measures **`1,420,163 B` (`1,386.9 KiB` raw, `441.3 KiB` Brotli-11, `6,225` SIMD128 instructions, `0` relaxed-SIMD)** and `caracal_scalar.wasm` measures **`1,354,482 B` (`1,322.7 KiB` raw, `426.4 KiB` Brotli-11, `0` SIMD opcodes)**.
+ASan+UBSan+LSan report **0 leaks**. The allocation hooks count **0** heap allocations during detection. Each freestanding module exports all 61 `CARACAL_1.0` functions, including the 18 video functions, with **zero host imports**. The following sizes use WASI SDK 25 and Brotli quality 11. Set `WASM_RELAXED_SIMD=ON` when running [the build script](../scripts/build_wasm.sh) to include the third module.
+
+| Module | Raw bytes | Compressed bytes |
+| --- | ---: | ---: |
+| `caracal_scalar.wasm` | 2,685,020 | 774,130 |
+| `caracal_simd128.wasm` | 3,920,424 | 860,949 |
+| `caracal_relaxed_simd128.wasm` | 3,920,494 | 858,317 |
 
 <details>
 <summary>Run the XR camera, codec and timing fixtures</summary>
@@ -246,9 +252,9 @@ In [the metrology fixture](../tests/metrology.cpp), the planar ambiguity ratio i
 | Pose choice | Changes of sign of the normal's y component | Total angle traveled |
 | --- | ---: | ---: |
 | Independent estimates | 35 | 598.875° |
-| Previous estimate as prior, `sigma_px = 0.28` | 0 | 262.973° |
+| Previous estimate as seed, `sigma_px = 0.28` | 0 | 262.973° |
 
-The sequence starts with a close prior. A prior can also favor the wrong branch. The solver reports the same ambiguity ratio with or without that prior.
+The sequence starts with a close seed. A seed can also favor the wrong branch. The solver reports the same ambiguity ratio with or without that seed.
 
 The fixture also fits a tilted plane 600 times using 25 points and independent Gaussian noise with standard deviation 0.15 px. Summed squared tangent errors divided by summed predicted variances were 0.989, 0.920, 1.007 for rotation x, y, z and 1.013, 0.961, 0.946 for translation x, y, z.
 
@@ -356,7 +362,7 @@ Zero detections in a finite set leaves uncertainty about less common backgrounds
 
 The ordinary Linux test build links allocation hooks around selected native calls. [`integration`](../tests/integration.cpp) reported zero calls to the wrapped allocators during its watched rendering and detection sections. Input images and scratch were allocated separately.
 
-The [binary audit](../tests/audit_caracal.py) verifies all 43 exports under the single `CARACAL_1.0` symbol version (27 fiducial and calibration functions, eight monochrome XR functions and eight printable data-tag functions, with zero leaked internal symbols). Both x86-64 builds have zero BSS in the core objects. The largest reported stack frame is 8,992 bytes with GCC, 10,344 bytes with Clang and 12,048 bytes in freestanding WebAssembly. The limit is 12,288 bytes **per function**. See the [SIMD guide](../simd_details.md) for instruction checks and the [usage guide](USAGE.md) for workspace sizing.
+The [binary audit](../tests/audit_caracal.py) verifies all 61 exports under the single `CARACAL_1.0` symbol version (27 fiducial and calibration functions, eight monochrome XR functions, eight printable data-tag functions and 18 video functions, with zero leaked internal symbols). Both x86-64 builds have zero BSS in the core objects. The largest reported stack frame is 8,992 bytes with GCC, 10,344 bytes with Clang and 12,048 bytes in freestanding WebAssembly. The limit is 12,288 bytes **per function**. See the [SIMD guide](../simd_details.md) for instruction checks and the [usage guide](USAGE.md) for workspace sizing.
 
 </details>
 

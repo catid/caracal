@@ -131,10 +131,7 @@ impl Detector {
             ffi::caracal_xr_detect(
                 &self.config,
                 ws,
-                gray.as_ptr(),
-                self.w,
-                self.h,
-                stride,
+                &ffi::Image::gray(gray, self.w, self.h, stride),
                 &mut hit,
                 &mut n,
             )
@@ -179,9 +176,9 @@ fn roundtrip() {
             assert_eq!(hit.pose.covariance_valid, 1);
             assert_eq!(hit.point_count as i32, hit.pose.inliers);
             let o = &mut d.config.pose_options;
-            o.has_prior_pose = 1;
-            o.prior_rotation = hit.pose.pose.rotation;
-            o.prior_translation = hit.pose.pose.translation;
+            o.has_seed_pose = 1;
+            o.seed_rotation = hit.pose.pose.rotation;
+            o.seed_translation = hit.pose.pose.translation;
             assert_eq!(d.detect(&image, w).unwrap().unwrap().payload, id);
             d.config.marker.tenant += 1;
             assert!(d.detect(&image, w).unwrap().is_none());

@@ -106,10 +106,10 @@ hit = reader.detect(gray)
 if hit is None or bytes(hit.payload) != payload:
     raise RuntimeError("expected Anchor 195")
 
-prior = reader.config.pose_options
-prior.prior_rotation[:] = hit.pose.pose.rotation
-prior.prior_translation[:] = hit.pose.pose.translation
-prior.has_prior_pose = 1
+seed = reader.config.pose_options
+seed.seed_rotation[:] = hit.pose.pose.rotation
+seed.seed_translation[:] = hit.pose.pose.translation
+seed.has_seed_pose = 1
 tracked = reader.detect(gray)
 if tracked is not None:
     marker_id = int.from_bytes(tracked.payload, "little")
@@ -122,7 +122,7 @@ Measure `side_m` across the 16 cells of the borderless Anchor. The white margin 
 
 The default is `XR_PUBLIC` with no key argument. For `XR_SECRET`, pass `tenant=tenant_id, key_mode=caracal.XR_SECRET, key=tenant_key` to `XRPrint`. Use the same tenant and private, nonzero 16-byte key for printing and detection. The detector copies the marker into its `XRConfig`.
 
-`reader.detect(image, stride=None)` returns one `XRDetection` or `None`. The reader reuses scratch and borrows writable contiguous images. For live frames set calibrated intrinsics, reuse the prior only while the payload matches and clear `has_prior_pose` after losing the marker.
+`reader.detect(image, stride=None)` returns one `XRDetection` or `None`. The reader reuses scratch and borrows writable contiguous images. For live frames set calibrated intrinsics, reuse the seed only while the payload matches and clear `has_seed_pose` after losing the marker.
 
 Use `hit.points[:hit.point_count]` for measured points. `hit.extrapolated_mask` flags projected corners. `hit.visible_cells` counts coded cells with evidence, `hit.hard_errors` counts disagreements (at most four) and `hit.tests` counts exact 40-bit checks (at most 64). See the [XR print and result contract](../../docs/USAGE.md#how-do-i-print-and-track-a-monochrome-xr-marker).
 

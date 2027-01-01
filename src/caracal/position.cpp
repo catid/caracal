@@ -1,3 +1,4 @@
+#include "../caracal/image.hpp"
 #include "../caracal_sc2.hpp"
 #include "geometry.hpp"
 #include <bit>
@@ -372,7 +373,7 @@ struct Scene {
     evaluate(a, nullptr, sum, n);
     if (n < 4)
       return false;
-    // Compare both hypotheses on identical prior-free inliers.
+    // Compare both hypotheses on identical poseSeed-free inliers.
     T reference = a;
     auto rms = [&](T t) {
       double z;
@@ -388,11 +389,11 @@ struct Scene {
     }
     out.pose_ambiguity = !planar ? numeric_limits<double>::infinity()
                                  : max(1., second / max(first, 1e-10));
-    if (o.has_prior_pose) {
-      T prior = load(o.prior_rotation, o.prior_translation), warm = prior;
+    if (o.has_seed_pose) {
+      T poseSeed = load(o.seed_rotation, o.seed_translation), warm = poseSeed;
       auto distance = [&](T t) {
-        return logR(t.r * prior.r.tr()).sq() +
-               (t.t - prior.t).sq() / max(1e-9, prior.t.sq());
+        return logR(t.r * poseSeed.r.tr()).sq() +
+               (t.t - poseSeed.t).sq() / max(1e-9, poseSeed.t.sq());
       };
       if (planar && second <= first + sigma(o) * .5 &&
           distance(b) < distance(a))
@@ -516,15 +517,15 @@ caracal_status_t caracal_localize_rig(const Cam *c, Ws ws, const Marker *m,
     // nonlinear solve below still consumes every original measurement.
     int limit = std::min(total, 4096);
     auto buf = new (aligned(ws)) Point[limit];
-    int n = 0, phase = 0;
+    int n = 0, offset = 0;
     Vec centroid{};
     for (int k = 0; k < count; k++) {
       T f = plane.inv() * load(m[k].marker_to_rig);
       for (int j = 0; j < m[k].view.count; j++) {
-        phase += limit;
-        if (phase < total)
+        offset += limit;
+        if (offset < total)
           continue;
-        phase -= total;
+        offset -= total;
         Point p = m[k].view.points[j];
         Vec v = f * obj(p);
         centroid = centroid + Vec{v.x, v.y, 0};
@@ -825,18 +826,57 @@ void finishPose(const caracal_config_t &cfg, Ws ws, Image image,
   copy_n(p.pose_cov, 36, d.pose_cov);
 }
 } // namespace caracal::geo
+namespace {
+struct PosSpan {
+  const void *data;
+  size_t bytes;
+};
+template <size_t N> bool pos_disjoint(const PosSpan (&ranges)[N]) noexcept {
+  for (size_t i = 0; i < N; ++i) {
+    const auto a = reinterpret_cast<uintptr_t>(ranges[i].data);
+    if (ranges[i].bytes > UINTPTR_MAX - a)
+      return false;
+    for (size_t j = 0; j < i; ++j) {
+      const auto b = reinterpret_cast<uintptr_t>(ranges[j].data);
+      if (a < b + ranges[j].bytes && b < a + ranges[i].bytes)
+        return false;
+    }
+  }
+  return true;
+}
+} // namespace
 caracal_status_t caracal_extract_points(const caracal_config_t *cfg, Ws ws,
-                                        const uint8_t *gray, int w, int h,
-                                        int stride,
+                                        const caracal_image_t *image,
                                         const caracal_detection_t *d,
                                         Point *out, int cap, int *count) {
+  caracal_image_t mono{};
+  const auto prepared = caracal::video::prepare(image, ws, {cfg,sizeof(*cfg)},
+      {out, cap > 0 && size_t(cap) <= SIZE_MAX / sizeof(*out) ? size_t(cap)*sizeof(*out) : 0},
+      count, {d,d ? sizeof(*d) : 0}, image ? (caracal::video::channels(image->format)==1 ? caracal_calibration_workspace_size(1) :
+        caracal_workspace_size(image->width,image->height)) : 0, mono);
+  if (prepared != CARACAL_OK) return prepared;
+  auto *gray = mono.data;
+  int w=mono.width, h=mono.height, stride=int(mono.stride_bytes);
+
   if (!count)
     return CARACAL_INVALID_ARGUMENT;
-  *count = 0;
   if (!cfg || !gray || !d || !ws.data || !out || cap < 1 ||
+      size_t(cap) > SIZE_MAX / sizeof(*out) ||
       !caracal_workspace_size(w, h) || stride < w ||
-      int64_t(stride) * h > INT32_MAX)
+      int64_t(stride) * h > INT32_MAX) {
+    if ((!cfg || pos_disjoint({{cfg, sizeof(*cfg)}, {count, sizeof(*count)}})) &&
+        (!d || pos_disjoint({{d, sizeof(*d)}, {count, sizeof(*count)}})))
+      *count = 0;
     return CARACAL_INVALID_ARGUMENT;
+  }
+  if (!pos_disjoint({{cfg, sizeof(*cfg)},
+                     {d, sizeof(*d)},
+                     {out, size_t(cap) * sizeof(*out)},
+                     {count, sizeof(*count)},
+                     {gray, size_t(h - 1) * size_t(stride) + size_t(w)},
+                     {ws.data, ws.bytes}}))
+    return CARACAL_INVALID_ARGUMENT;
+  *count = 0;
   if (cfg->abi_version != 1 || cfg->struct_size != sizeof(*cfg) ||
       cfg->camera.abi_version != 1 ||
       cfg->camera.struct_size != sizeof(cfg->camera) ||

@@ -4,7 +4,7 @@
     1. `D4 × {±1}` 16-state discrete square & 64-bit board group action + top-2 tie-breaking
     2. Finite linear parent code `E <= GF(2)^64`, visibility masks, & translate-intersection
     3. `scoreAsymD4` 16x4 two-byte `lo/hi` split (`[-512, +512]`) & 4-term joint pip Walsh (`int16`)
-    4. Verify-Then-Commit (`VTC`) `H0` union-bound false-alarm model & `+1/+1` bit `MIR|INV` prior debit
+    4. Verify-Then-Commit (`VTC`) `H0` union-bound false-alarm model & `+1/+1` bit `MIR|INV` hypothesis debit
     5. Multi-scale `M1`/`M3` 2D prefix-bounds check & exact additive suffix upper-bound (`rem_ub`) pruning
 -/
 
@@ -463,7 +463,7 @@ def scFarContrast (num den : Int) : Int :=
 def scFarEnergyNum (num den : Int) : Int :=
   scFarContrast num den * scFarContrast num den
 
-/-- `Z_3 x Z_3` asymmetric 3-cell L-triomino orientation & phase beacon (`mask = 0x00b`: `{(0,0), (1,0), (0,1)}`). -/
+/-- `Z_3 x Z_3` asymmetric 3-cell L-triomino orientation & offset beacon (`mask = 0x00b`: `{(0,0), (1,0), (0,1)}`). -/
 def sc2OriBit (x y : Nat) : Nat :=
   let u := x % 3
   let v := y % 3
@@ -511,7 +511,7 @@ def sc2Rot3x3 (r : Fin 4) (w : Sc2Win3x3) : Sc2Win3x3 :=
 def sc2RotInv (r : Fin 4) : Fin 4 :=
   ⟨(4 - r.val) % 4, by omega⟩
 
-/-- Extract the 9-bit orientation/phase beacon mask (`bit 0` across `3 x 3`) from an observed window. -/
+/-- Extract the 9-bit orientation/offset beacon mask (`bit 0` across `3 x 3`) from an observed window. -/
 def sc2OriMask9 (w : Sc2Win3x3) : Nat :=
   ((w ⟨0, by decide⟩ ⟨0, by decide⟩).val &&& 1) +
   (((w ⟨1, by decide⟩ ⟨0, by decide⟩).val &&& 1) <<< 1) +
@@ -523,7 +523,7 @@ def sc2OriMask9 (w : Sc2Win3x3) : Nat :=
   (((w ⟨1, by decide⟩ ⟨2, by decide⟩).val &&& 1) <<< 7) +
   (((w ⟨2, by decide⟩ ⟨2, by decide⟩).val &&& 1) <<< 8)
 
-/-- Pure `bit 0` canonical `3 x 3` beacon window for translation phase `(ux, uy) in Z_3 x Z_3`. -/
+/-- Pure `bit 0` canonical `3 x 3` beacon window for translation offset `(ux, uy) in Z_3 x Z_3`. -/
 def sc2BeaconWin (ux uy : Fin 3) : Sc2Win3x3 :=
   fun dx dy => ⟨sc2OriBit (ux.val + dx.val) (uy.val + dy.val) % 8, by omega⟩
 
@@ -586,7 +586,7 @@ def sc2CyclicDistMdeg (period a b : Nat) : Nat :=
   let d := if a ≤ b then (b - a) % period else (a - b) % period
   if d ≤ period - d then d else period - d
 
-/-- Golden-angle ring phase `(j * 137.508 deg) mod 36.000 deg` in millidegrees. -/
+/-- Golden-angle ring offset `(j * 137.508 deg) mod 36.000 deg` in millidegrees. -/
 def sc2GoldenAngle10Mdeg (j : Fin 16) : Nat :=
   (j.val * 137508) % 36000
 

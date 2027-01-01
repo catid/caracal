@@ -211,7 +211,7 @@ def stmt_07_joint_pip_fwht_int16_safe : Prop :=
       vec2PowFitsInt16 (vec2PowFwht hi) ∧
       vec2PowFitsInt16 (vec2PowFwht (.node lo hi)))
 
-/-- Ledger 08 (Pillar D): Exact +1/+1 Bit ALLOW_MIRRORED | ALLOW_INVERTED Active-Hypothesis Scaling (14,656 -> 29,312 -> 58,624) and Universal Prior-Debit Invariance -/
+/-- Ledger 08 (Pillar D): Exact +1/+1 Bit ALLOW_MIRRORED | ALLOW_INVERTED Active-Hypothesis Scaling (14,656 -> 29,312 -> 58,624) and Universal Seed-Debit Invariance -/
 def stmt_08_vtc_mir_inv_prior_debit_exact : Prop :=
     vtcActiveHypotheses (kD4OrbitCount * 4) false false = 14656 ∧
     vtcActiveHypotheses (kD4OrbitCount * 4) true false = 29312 ∧

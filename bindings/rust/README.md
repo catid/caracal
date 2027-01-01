@@ -117,10 +117,10 @@ fn main() -> Result<(), Error> {
     let hit = reader.detect(&gray, n)?.expect("expected Anchor 195");
     assert_eq!(hit.payload, payload);
 
-    let prior = &mut reader.config.pose_options;
-    prior.prior_rotation = hit.pose.pose.rotation;
-    prior.prior_translation = hit.pose.pose.translation;
-    prior.has_prior_pose = 1;
+    let seed = &mut reader.config.pose_options;
+    seed.seed_rotation = hit.pose.pose.rotation;
+    seed.seed_translation = hit.pose.pose.translation;
+    seed.has_seed_pose = 1;
     if let Some(tracked) = reader.detect(&gray, n)? {
         println!("Depth {:.3} m", tracked.pose.pose.translation[2]);
     }
@@ -134,7 +134,7 @@ Measure the 16-cell side of the borderless Anchor. The one-cell white margin on 
 
 `xr::marker` creates an `xr::Print` in `xr::KeyMode::Public` with a zero key. For secret mode, make the print mutable. Set `marker.tenant`, assign `marker.key_mode = xr::KeyMode::Secret as u32` and put a private, nonzero 16-byte key in `marker.key` before rendering. Pass the same print to the detector, which takes ownership of it.
 
-`reader.detect(&gray, stride)` reuses scratch and returns `Result<Option<xr::Detection>, Error>`. A miss returns `Ok(None)`. The detector's `xr::Config` holds the camera and pose options. Use calibrated intrinsics on real frames and clear `has_prior_pose` when you lose the association.
+`reader.detect(&gray, stride)` reuses scratch and returns `Result<Option<xr::Detection>, Error>`. A miss returns `Ok(None)`. The detector's `xr::Config` holds the camera and pose options. Use calibrated intrinsics on real frames and clear `has_seed_pose` when you lose the association.
 
 Use `&hit.points[..hit.point_count as usize]` for measured points. `hit.extrapolated_mask` flags projected `corners`. Inspect `visible_cells`, `hard_errors` (at most four) and `tests` (at most 64 exact 40-bit checks). See the [XR print and result contract](../../docs/USAGE.md#how-do-i-print-and-track-a-monochrome-xr-marker).
 

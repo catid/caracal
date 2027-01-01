@@ -11,7 +11,7 @@ P Frame::project(Vec q) const {
   if (opt.readout_time_s) {
     // Solve for the observed sensor row, with pose at mid exposure.
     for (int i = 0; i < 4; ++i) {
-      double dt = opt.readout_time_s*(p.y/opt.image_height-.5);
+      double dt = opt.readout_time_s*((p.y+sensor_y)/opt.image_height-.5);
       if (!(abs(dt) < 2)) return {geo::bad,geo::bad};
       auto r = increment(geo::vec(opt.ang_vel_rad_s)*(-dt));
       p = geo::pixel(cam,r*(q-geo::vec(opt.lin_vel_m_s)*dt));

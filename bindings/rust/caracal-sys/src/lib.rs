@@ -25,10 +25,10 @@ pub struct Camera {
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct PoseOptions {
-    pub has_prior_pose: i32,
+    pub has_seed_pose: i32,
     pub image_height: i32,
-    pub prior_rotation: [f64; 9],
-    pub prior_translation: [f64; 3],
+    pub seed_rotation: [f64; 9],
+    pub seed_translation: [f64; 3],
     pub readout_time_s: f64,
     pub ang_vel_rad_s: [f64; 3],
     pub lin_vel_m_s: [f64; 3],
@@ -82,6 +82,8 @@ pub struct Detection {
     pub covariance_valid: i32,
     pub profile: i32,
     pub board_h: [f64; 8],
+    pub track_id: u32,
+    pub age_frames: u32,
 }
 #[repr(C)]
 pub struct Workspace {
@@ -103,10 +105,7 @@ extern "C" {
     pub fn caracal_extract_points(
         c: *const Config,
         ws: Workspace,
-        image: *const u8,
-        w: i32,
-        h: i32,
-        stride: i32,
+        image: *const crate::Image,
         d: *const Detection,
         points: *mut Point,
         cap: i32,
@@ -115,10 +114,7 @@ extern "C" {
     pub fn caracal_detect(
         c: *const Config,
         ws: Workspace,
-        image: *const u8,
-        w: i32,
-        h: i32,
-        stride: i32,
+        image: *const crate::Image,
         out: *mut Detection,
         cap: i32,
         n: *mut i32,
@@ -153,6 +149,30 @@ impl Default for Detection {
             let mut d = std::mem::MaybeUninit::uninit();
             caracal_detection_init(d.as_mut_ptr());
             d.assume_init()
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Image {
+    pub format: u32,
+    pub width: i32,
+    pub height: i32,
+    pub reserved: u32,
+    pub data: *const u8,
+    pub stride_bytes: usize,
+    pub uv_data: *const u8,
+    pub uv_stride_bytes: usize,
+    pub v_data: *const u8,
+    pub v_stride_bytes: usize,
+}
+impl Image {
+    pub fn gray(pixels: &[u8], width: i32, height: i32, stride: i32) -> Self {
+        Self {
+            format: 0, width, height, reserved: 0, data: pixels.as_ptr(),
+            stride_bytes: stride as usize, uv_data: core::ptr::null(), uv_stride_bytes: 0,
+            v_data: core::ptr::null(), v_stride_bytes: 0,
         }
     }
 }

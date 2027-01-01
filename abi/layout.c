@@ -41,10 +41,33 @@ OFFSET(data_detection, mask_id, 24);
 OFFSET(data_detection, payload, 32);
 OFFSET(data_detection, corners, 96);
 OFFSET(data_detection, pose, 160);
+SIZE(frame_meta, 288);
+SIZE(video_config, 336);
+SIZE(xr_video_config, 344);
+SIZE(data_video_config, 352);
+SIZE(data_video_detection, 584);
+SIZE(xr_video_detection, 2784);
+OFFSET(xr_video_detection, stabilized_corners, 2624);
+OFFSET(xr_video_detection, stabilized_pose, 2688);
+OFFSET(frame_meta, camera, 24);
+OFFSET(frame_meta, pose_options, 120);
+OFFSET(video_config, max_width, 320);
+OFFSET(xr_video_config, max_width, 328);
+OFFSET(data_video_config, max_width, 336);
+OFFSET(data_video_detection, payload, 32);
+OFFSET(data_video_detection, corners, 96);
+OFFSET(data_video_detection, pose, 160);
+OFFSET(xr_video_detection, anchor, 8);
+OFFSET(image, data, 16);
+#if UINTPTR_MAX == UINT32_MAX
+SIZE(image, 40);
+#endif
 #if UINTPTR_MAX == UINT64_MAX
 SIZE(camera, 96);
 SIZE(config, 320);
-SIZE(detection, 4192);
+SIZE(detection, 4200);
+OFFSET(detection, track_id, 4192);
+SIZE(image, 64);
 SIZE(render_options, 64);
 OFFSET(config, side_m, 24);
 OFFSET(config, erasure_mask, 32);

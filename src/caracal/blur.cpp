@@ -3194,7 +3194,7 @@ bool decodeArray16SheetExposure(const Image &im, Layout l,
   }
   double best_bx = best_L * cos(best_th), best_by = best_L * sin(best_th);
 
-  // Stage 3: Sub-cell perpendicular phase & scale search when initial quad has edge/vibration jitter
+  // Stage 3: Sub-cell perpendicular offset & scale search when initial quad has edge/vibration jitter
   if (best_coarse.pay_peak_over_rms < 6.80 || best_coarse.pay_gap_over_rms < 0.85) {
     const double bl = max(1e-3, hypot(best_bx, best_by));
     const double nxp = -best_by / bl, nyp = best_bx / bl;
@@ -3800,11 +3800,11 @@ Hit detectMotionBlur(Image im, Layout l, uint8_t *arena, size_t arena_bytes,
               fill_n(sc->fwht_t, 4096, int16_t(0));
               for (int i = 0; i < n_cells; ++i) {
                 int B = rt ? (n_cells - 1 - i) : i;
-                int sneg = (phase(true, 3, B) < 0) ^ rt;
+                int sneg = (carrier_sign(true, 3, B) < 0) ^ rt;
                 int c0 = column(true, 0, B), c1 = column(true, 1, B), c2 = column(true, 2, B);
-                int s0 = phase(true, 0, B);
-                int s1 = phase(true, 1, B) * (rt ? -1 : 1);
-                int s2 = phase(true, 2, B) * (rt ? -1 : 1);
+                int s0 = carrier_sign(true, 0, B);
+                int s1 = carrier_sign(true, 1, B) * (rt ? -1 : 1);
+                int s2 = carrier_sign(true, 2, B) * (rt ? -1 : 1);
                 const auto *ht = sc->cells[i].hat[sneg];
                 sc->fwht_t[c0] = int16_t(sc->fwht_t[c0] + ht[0] * s0);
                 sc->fwht_t[c0 ^ c2] = int16_t(sc->fwht_t[c0 ^ c2] + ht[1] * s0 * s2);
@@ -3830,7 +3830,7 @@ Hit detectMotionBlur(Image im, Layout l, uint8_t *arena, size_t arena_bytes,
                 const auto &c = sc->cells[i];
                 sum_z2 += c.z2;
                 int b = symbol(true, b_id, 0, B);
-                int sneg = (phase(true, 3, B) < 0) ^ b_r;
+                int sneg = (carrier_sign(true, 3, B) < 0) ^ b_r;
                 int pv = 2 * ((symbol(true, b_id, 1, B) < 0) ^ b_r) + ((symbol(true, b_id, 2, B) < 0) ^ b_r);
                 int st_tr = slot(4 * sneg + pv), st_an = slot(4 * (1 - sneg) + pv);
                 double eo7 = 0.0;
@@ -3850,7 +3850,7 @@ Hit detectMotionBlur(Image im, Layout l, uint8_t *arena, size_t arena_bytes,
                 for (int i = 0; i < n_cells; ++i) {
                   int B = b_r ? (n_cells - 1 - i) : i;
                   int b = symbol(true, b_id, 0, B);
-                  int sneg = (phase(true, 3, B) < 0) ^ b_r;
+                  int sneg = (carrier_sign(true, 3, B) < 0) ^ b_r;
                   int pv = 2 * ((symbol(true, b_id, 1, B) < 0) ^ b_r) + ((symbol(true, b_id, 2, B) < 0) ^ b_r);
                   sb += logEvidence(beta * 0.35 * b * (sc->cells[i].body_b - sc->cells[i].ez_mf[slot(4 * sneg + pv)]));
                 }
@@ -3923,13 +3923,13 @@ Hit detectMotionBlur(Image im, Layout l, uint8_t *arena, size_t arena_bytes,
           fill_n(sc->fwht_t, 4096, int16_t(0));
           for (int i = 0; i < n_cells; ++i) {
             int B = r_turn ? (n_cells - 1 - i) : i;
-            int sneg = (phase(true, 3, B) < 0) ^ r_turn;
+            int sneg = (carrier_sign(true, 3, B) < 0) ^ r_turn;
             int c0 = column(true, 0, B);
             int c1 = column(true, 1, B);
             int c2 = column(true, 2, B);
-            int s0 = phase(true, 0, B);
-            int s1 = phase(true, 1, B) * (r_turn ? -1 : 1);
-            int s2 = phase(true, 2, B) * (r_turn ? -1 : 1);
+            int s0 = carrier_sign(true, 0, B);
+            int s1 = carrier_sign(true, 1, B) * (r_turn ? -1 : 1);
+            int s2 = carrier_sign(true, 2, B) * (r_turn ? -1 : 1);
             const auto *ht = sc->cells[i].hat[sneg];
             sc->fwht_t[c0] = int16_t(sc->fwht_t[c0] + ht[0] * s0);
             sc->fwht_t[c0 ^ c2] =
@@ -3959,7 +3959,7 @@ Hit detectMotionBlur(Image im, Layout l, uint8_t *arena, size_t arena_bytes,
               int B = r_turn ? (n_cells - 1 - i) : i;
               if (l.mask && ((l.mask >> B) & 1ULL))
                 continue;
-              int sneg = (phase(false, 3, B) < 0) ^ r_turn;
+              int sneg = (carrier_sign(false, 3, B) < 0) ^ r_turn;
               int c0 = column(false, 0, B);
               int c1 = column(false, 1, B);
               int c2 = column(false, 2, B);
@@ -4015,7 +4015,7 @@ Hit detectMotionBlur(Image im, Layout l, uint8_t *arena, size_t arena_bytes,
         const auto &c = sc->cells[i];
         sum_z2 += c.z2;
         int b = symbol(is_sheet, best_id, 0, B);
-        int sneg = (phase(is_sheet, 3, B) < 0) ^ best_r;
+        int sneg = (carrier_sign(is_sheet, 3, B) < 0) ^ best_r;
         int p = 2 * ((symbol(is_sheet, best_id, 1, B) < 0) ^ best_r) +
                 ((symbol(is_sheet, best_id, 2, B) < 0) ^ best_r);
         int st_tr = slot(4 * sneg + p);
@@ -4051,7 +4051,7 @@ Hit detectMotionBlur(Image im, Layout l, uint8_t *arena, size_t arena_bytes,
           if (!is_sheet && l.mask && ((l.mask >> B) & 1ULL))
             continue;
           int b = symbol(is_sheet, best_id, 0, B);
-          int sneg = (phase(is_sheet, 3, B) < 0) ^ best_r;
+          int sneg = (carrier_sign(is_sheet, 3, B) < 0) ^ best_r;
           int p = 2 * ((symbol(is_sheet, best_id, 1, B) < 0) ^ best_r) +
                   ((symbol(is_sheet, best_id, 2, B) < 0) ^ best_r);
           int st_tr = slot(4 * sneg + p);
@@ -4249,7 +4249,7 @@ bool superResolveHitMotionBlur(Image im, Layout l, uint8_t *arena,
   H H_cell = pose_h.shift(-hc, -hc);
   const H H_cell_init = H_cell;
 
-  // Step 1: Pre-center H_cell against zero-phase-centered `K_dir * T_boundary`
+  // Step 1: Pre-center H_cell against zero-offset-centered `K_dir * T_boundary`
   // so outer-contour threshold offset (+L/2) never creates a double-peaked symmetric PSF!
   const int sw = side * 4 + 2 * kBlurMPad;
   const int sh = sw;

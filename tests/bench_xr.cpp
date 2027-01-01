@@ -1,3 +1,4 @@
+#include "../tests/image.hpp"
 // This translation unit is linked only into the native benchmark and a
 // separate WASM test module. Both call the same production object files.
 #include "caracal_xr/codec.hpp"
@@ -35,9 +36,9 @@ extern "C" int xr_bench_prepare(void *data, int print, int backend, int covered)
   c.camera.cx = c.camera.cy = (width-1)*.5;
   const auto &p = profile();
   auto &o = c.pose_options;
-  o.has_prior_pose = 1;
-  o.prior_rotation[0] = o.prior_rotation[4] = o.prior_rotation[8] = 1;
-  o.prior_translation[2] = .14*1400/(pitch*p.measured());
+  o.has_seed_pose = 1;
+  o.seed_rotation[0] = o.seed_rotation[4] = o.seed_rotation[8] = 1;
+  o.seed_translation[2] = .14*1400/(pitch*p.measured());
   int columns = covered ? 9 : 0;
   for (int j = 0; j < 32; ++j) {
     auto *id = s.id[j];
@@ -87,7 +88,7 @@ extern "C" int xr_bench_track(void *data,int calls) {
   int tests = 0;
   for (int i = 0; i < calls; ++i) {
     int count;
-    if (caracal_xr_detect(&s.cfg,ws,s.image,width,width,width,&s.hit,&count) ||
+    if (caracal_xr_detect(&s.cfg, ws, gray_view(s.image, width, width, width), &s.hit, &count) ||
         count!=1 || std::memcmp(s.hit.payload,s.id[0],16) || s.hit.hard_errors)
       return 0;
     tests += int(s.hit.tests);

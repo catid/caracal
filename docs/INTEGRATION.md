@@ -1,0 +1,80 @@
+# Caracal camera integration
+
+Build a shared library for Python and keep the module from the same release.
+
+```sh
+cmake -S . -B build -DBUILD_SHARED_LIBS=ON
+cmake --build build
+cmake --install build --prefix /tmp/caracal
+```
+
+Configure your CMake consumer with `-DCMAKE_PREFIX_PATH=/tmp/caracal` and use
+`find_package(caracal CONFIG REQUIRED)` followed by `target_link_libraries(app PRIVATE caracal::caracal)`.
+Alternatively, point `PKG_CONFIG_PATH` at the installed `pkgconfig` directory and query `pkg-config --cflags --libs caracal`.
+
+## OpenCV and ROS 2
+
+Put `bindings/python` on `PYTHONPATH` and set `CARACAL_LIBRARY` to the installed shared library.
+The binding uses only the Python standard library. The following callbacks take
+a 1280 × 720 BGR frame or a ROS 2 `sensor_msgs/msg/Image`. Preserve row padding
+when passing a message buffer. Use one reader per camera.
+
+```python
+from caracal.video import Video, BGR24, GRAY8
+reader = Video(1280, 720)
+
+def on_opencv(bgr):
+    if bgr.shape != (720, 1280, 3) or bgr.dtype.name != "uint8":
+        raise ValueError("expected 8-bit BGR")
+    return reader.push(bgr.tobytes(), BGR24)
+
+def on_ros(msg):
+    if (msg.width, msg.height) != (1280, 720):
+        raise ValueError("unexpected geometry")
+    fmt = {"mono8": GRAY8, "bgr8": BGR24}[msg.encoding]
+    return reader.push(msg.data, fmt, stride=msg.step)
+```
+
+The default reader tracks position tags. For XR use `kind="xr"` and pass
+`detector=cfg` with a `caracal.XRConfig` whose camera intrinsics match the input.
+For data tags use `kind="data"` and a `caracal.DataConfig` matching the print.
+Call `reader.reset()` after a seek.
+
+## Web Canvas RGBA32
+
+Serve the module files together. Use the scalar binary on browsers without SIMD128.
+
+```js
+import {createVideo, PixelFormat} from './caracal.mjs';
+const bytes = await (await fetch('./caracal_simd128.wasm')).arrayBuffer();
+const video = await createVideo(bytes, 1280, 720);
+function onCanvas(ctx) {
+  const image = ctx.getImageData(0, 0, 1280, 720);
+  return video.push(image.data, PixelFormat.RGBA32);
+}
+```
+
+## Android CameraX NV12, NV21 and I420
+
+For `YUV_420_888`, read each `ImageProxy.PlaneProxy` buffer at its current position,
+including the crop offset. Check remaining lengths and positive strides.
+Use even crop origins and dimensions. The C99 API expects full-range luma with
+unit pixel stride. Expand limited-range input if needed.
+
+```cpp
+#include <caracal/caracal.h>
+// y, u, v and uv point to the start of the cropped planes.
+// All pitch variables are byte counts of type size_t.
+caracal_image_t planar{CARACAL_PIXFMT_I420, w, h, 0, y, yPitch,
+                      u, uPitch, v, vPitch};
+caracal_image_t paired{vu ? CARACAL_PIXFMT_NV21 : CARACAL_PIXFMT_NV12,
+                      w, h, 0, y, yPitch, uv, uvPitch, nullptr, 0};
+```
+
+Use `planar` for U and V with pixel stride one. Use `paired` only when a single
+readable backing range contains complete interleaved pairs in confirmed UV
+(NV12) or VU (NV21) order. Pixel stride two alone cannot establish this.
+Otherwise copy each sample from `plane[row * rowStride + x * pixelStride]`
+into separate I420 planes. Pass the selected descriptor to
+`caracal_video_push` inside the analyzer and call `image.close()` in a
+`finally` block after the native call returns.

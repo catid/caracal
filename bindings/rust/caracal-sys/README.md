@@ -25,7 +25,7 @@ fn main() {
     // The buffers are disjoint, live for the call and cover every row.
     // The one output entry was initialized and count is writable.
     let status = unsafe {
-        ffi::caracal_detect(&config, ws, gray.as_ptr(), width, height, width,
+        ffi::caracal_detect(&config, ws, &ffi::Image::gray(&gray, width, height, width),
                             &mut hit, 1, &mut count)
     };
     assert_eq!((status, count), (0, 0));
@@ -52,7 +52,7 @@ For `CARACAL_INVALID_ARGUMENT` (1), check these limits on `Config`.
 | Sample a printed pattern | `caracal_ink` |
 | Monochrome XR & optical data tags | `XRPrint`, `XRConfig`, `XRDetection`, `caracal_xr_*`, `DataPrint`, `DataConfig`, `DataDetection`, `caracal_data_*` |
 
-The Linux and Android shared libraries export 43 functions under the unified `CARACAL_1.0` symbol version. This crate declares 29 of them.
+The Linux and Android shared libraries export 61 functions under the unified `CARACAL_1.0` symbol version. This crate declares 29 of them.
 
 For example, detection can include a pose, while the standalone pose, rig, calibration and image rendering functions require other bindings. See the [C header](https://github.com/catid/caracal/blob/main/include/caracal/caracal.h) for the full interface.
 

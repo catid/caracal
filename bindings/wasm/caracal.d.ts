@@ -57,7 +57,7 @@ export interface Point {
 }
 export interface Options {
   points?: boolean;
-  prior?: {rotation: number[]; translation: number[]};
+  seed?: {rotation: number[]; translation: number[]};
   readout_time_s?: number;
   ang_vel_rad_s?: number[];
   lin_vel_m_s?: number[];
@@ -115,7 +115,7 @@ export interface XRPrint {
   key?: Uint8Array;
 }
 export interface XROptions extends Pick<Options,
-  'prior' | 'readout_time_s' | 'ang_vel_rad_s' | 'lin_vel_m_s' | 'sigma_px' | 'backend' | 'stride'> {
+  'seed' | 'readout_time_s' | 'ang_vel_rad_s' | 'lin_vel_m_s' | 'sigma_px' | 'backend' | 'stride'> {
   marker: XRPrint;
   camera: Camera;
 }
@@ -144,7 +144,7 @@ export interface DataPrint {
   key?: Uint8Array;
 }
 export interface DataOptions extends Pick<Options,
-  'prior' | 'readout_time_s' | 'ang_vel_rad_s' | 'lin_vel_m_s' | 'sigma_px' | 'backend' | 'stride'> {
+  'seed' | 'readout_time_s' | 'ang_vel_rad_s' | 'lin_vel_m_s' | 'sigma_px' | 'backend' | 'stride'> {
   marker: DataPrint;
   camera: Camera;
   effort?: number;
@@ -208,3 +208,9 @@ export type CaracalWasmSource =
   | URL;
 export function createCaracal(binary: CaracalWasmSource): Promise<Caracal>;
 export function loadCaracalWasm(source: CaracalWasmSource): Promise<Caracal>;
+
+/** Return null from readBytes for a tier that is not installed. */
+export function loadCaracalWasmAuto(
+  readBytes: (filename: string) => ArrayBuffer | Uint8Array | null | PromiseLike<ArrayBuffer | Uint8Array | null>
+): Promise<{ tier: "relaxed_simd128" | "simd128" | "scalar"; codec: Caracal }>;
+export { createVideo, PixelFormat, type VideoHit } from './video.mjs';

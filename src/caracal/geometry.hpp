@@ -97,9 +97,9 @@ static inline bool camera(const Cam &c) {
   return caracal_undistort_point(&c, c.cx, c.cy, &u, &v) == CARACAL_OK;
 }
 static inline bool options(const Opt &o) {
-  return (o.has_prior_pose == 0 ||
-          (o.has_prior_pose == 1 &&
-           load(o.prior_rotation, o.prior_translation).valid())) &&
+  return (o.has_seed_pose == 0 ||
+          (o.has_seed_pose == 1 &&
+           load(o.seed_rotation, o.seed_translation).valid())) &&
          o.sigma_px >= 0 && o.sigma_px < 1e4 && o.readout_time_s >= 0 &&
          o.readout_time_s <= 1 &&
          (!o.readout_time_s ||

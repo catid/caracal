@@ -83,13 +83,13 @@ struct Scene {
     }
   }
 
-  void prior(caracal_pose_options_t &o) const {
-    o.has_prior_pose = 1;
+  void poseSeed(caracal_pose_options_t &o) const {
+    o.has_seed_pose = 1;
     double rows[]{a.x,b.x,normal.x,a.y,b.y,normal.y,a.z,b.z,normal.z};
-    std::copy_n(rows,9,o.prior_rotation);
-    o.prior_translation[0] = t.x+.00023;
-    o.prior_translation[1] = t.y-.00016;
-    o.prior_translation[2] = t.z+.00035;
+    std::copy_n(rows,9,o.seed_rotation);
+    o.seed_translation[0] = t.x+.00023;
+    o.seed_translation[1] = t.y-.00016;
+    o.seed_translation[2] = t.z+.00035;
   }
 
   double angle(const caracal_transform_t &pose) const {

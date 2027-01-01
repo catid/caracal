@@ -1,3 +1,4 @@
+#include "../tests/image.hpp"
 // Exercise the real detector and verifier, substituting only the channel
 // samples at the C99 boundary. Each concurrent caller owns its workspace.
 #include <bobcat/bobcat.h>
@@ -20,7 +21,7 @@ struct Tag {
 constexpr Tag tags[] = {
     {CARACAL_DATA_16B, 336, 168, 0x18cb4937u, 26, UINT64_C(0x2aa3289d6944939d)},
     {CARACAL_DATA_32B, 592, 296, 0x37b9da14u, 32, UINT64_C(0x79c3b69edfda45c5)},
-    {CARACAL_DATA_64B, 1024, 552, 0x3328fffbu, 40, UINT64_C(0x64a7f174542713b4)},
+    {CARACAL_DATA_64B, 1024, 552, 0xf1fdb111u, 40, UINT64_C(0x235c39b55e194683)},
 };
 enum class Channel { normal, minimum, clipped, erased };
 thread_local Channel channel;
@@ -98,16 +99,15 @@ static void exercise(Tag spec) {
       channel = input;
       calls = 0;
       buffer[offset - 1] = buffer[offset + need] = 0x5a;
-      const auto prior = hit;
+      const auto snapshot = hit;
       int count = -1;
-      CHECK(!caracal_data_detect(&cfg, {buffer.data() + offset, need},
-                                 image.data() + 1, w, w, stride, &hit, &count));
+      CHECK(!caracal_data_detect(&cfg, {buffer.data() + offset, need}, gray_view(image.data() + 1, w, w, stride), &hit, &count));
       CHECK(count == expected && calls == 1);
       CHECK(buffer[offset - 1] == 0x5a && buffer[offset + need] == 0x5a);
       if (count) {
         CHECK(hit.payload_bytes == len && !std::memcmp(payload, hit.payload, len));
       } else {
-        CHECK(!std::memcmp(&hit, &prior, sizeof(hit)));
+        CHECK(!std::memcmp(&hit, &snapshot, sizeof(hit)));
       }
     };
     detect(Channel::normal, 1);

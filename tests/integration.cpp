@@ -1,3 +1,4 @@
+#include "../tests/image.hpp"
 #include <algorithm>
 #include <caracal/caracal.hpp>
 #include <cmath>
@@ -86,8 +87,7 @@ void check_api() {
   Bytes buf(4096), s(caracal_workspace_size(64, 64));
   int n = 1;
   auto run = [&]() {
-    return caracal_detect(&c, {s.data(), s.size()}, buf.data(), 64, 64, 64, &d,
-                          1, &n);
+    return caracal_detect(&c, {s.data(), s.size()}, gray_view(buf.data(), 64, 64, 64), &d, 1, &n);
   };
   c.struct_size--;
   REQUIRE(run() == CARACAL_ABI_MISMATCH && !n);
@@ -123,9 +123,10 @@ void check_api() {
   s.pop_back();
   REQUIRE(run() == CARACAL_BUFFER_TOO_SMALL);
   REQUIRE(!caracal_workspace_size(-1, 640));
-  REQUIRE(caracal_detect(&c, {}, nullptr, 64, 64, 63, &d, 1, &n) ==
+  REQUIRE(caracal_detect(&c, {}, gray_view(nullptr, 64, 64, 63), &d, 1, &n) ==
           CARACAL_INVALID_ARGUMENT);
-  caracal::detector session(64, 64);
+  std::vector<uint8_t> session_arena(caracal_workspace_size(64, 64));
+  caracal::detector session(64, 64, session_arena);
   auto moved = std::move(session);
   REQUIRE(!moved.detect(c, buf, 64, span(&d, 1)) && moved.status() == 0);
   REQUIRE(!moved.detect(c, buf, 65, span(&d, 1)) &&
@@ -199,7 +200,8 @@ Bytes warp(const Bytes &tex, const caracal_camera_t &c, double side,
 int main() {
   setbuf(stdout, nullptr);
   check_api();
-  caracal::detector session(W, W);
+  std::vector<uint8_t> session_arena(caracal_workspace_size(W, W));
+  caracal::detector session(W, W, session_arena);
   caracal_detection_t d[4];
   caracal_config_t c;
   for (int p = 0; p < 4; p++) {
@@ -342,7 +344,8 @@ int main() {
       puts("");
     }
     c.detect_flags |= 3;
-    caracal::detector small(96, 96);
+    std::vector<uint8_t> small_arena(caracal_workspace_size(96, 96));
+    caracal::detector small(96, 96, small_arena);
     Bytes h0(96 * 96);
     for (int trial = 0; trial < 64; trial++) {
       for (int y = 0; y < 96; y++)

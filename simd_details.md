@@ -2,7 +2,7 @@
 
 ## SIMD architecture and kernel design
 
-Caracal 1.0 isolates every architecture-specialized vector kernel into dedicated per-ISA translation units (`-fno-exceptions -fno-rtti -fno-lto`, `-ffp-contract=off` on photometry and geometry units, `0 B` `.bss`, `0` baseline ISA leaks, `0` weak text COMDATs, `0` `%zmm` or ARM64 `Q`-register hot-loop spills, per-function stack `≤ 12,288 B`) behind runtime `CPUID` + `XGETBV` and platform capability dispatch ([`caracal_active_backend`](src/caracal/code.cpp#L85-L128)). Across native shared/static builds (`x86-64` SSE2 baseline + `AVX2` + `AVX-512BW`, baseline `ARMv8.0-A` NEON `+simd+nocrypto`) and `0`-import freestanding WebAssembly modules (`caracal_simd128.wasm` and `caracal_scalar.wasm`, each exporting the exact [`43` `CARACAL_1.0` C99 symbols](src/caracal.exports)), every backend executes bit-identical integer scoring and trellis algebra.
+Caracal 1.0 isolates every architecture-specialized vector kernel into dedicated per-ISA translation units (`-fno-exceptions -fno-rtti -fno-lto`, `-ffp-contract=off` on photometry and geometry units, `0 B` `.bss`, `0` baseline ISA leaks, `0` weak text COMDATs, `0` `%zmm` or ARM64 `Q`-register hot-loop spills, per-function stack `≤ 12,288 B`) behind runtime `CPUID` + `XGETBV` and platform capability dispatch ([`caracal_active_backend`](src/caracal/code.cpp#L85-L128)). Across native shared/static builds (`x86-64` SSE2 baseline + `AVX2` + `AVX-512BW`, baseline `ARMv8.0-A` NEON `+simd+nocrypto`) and `0`-import freestanding WebAssembly modules (`caracal_simd128.wasm` and `caracal_scalar.wasm`, each exporting the exact [`61` `CARACAL_1.0` C99 symbols](src/caracal.exports)), every backend executes bit-identical integer scoring and trellis algebra.
 
 ### Per-TU vector kernel inventory across all six marker families
 
@@ -17,7 +17,7 @@ Caracal 1.0 isolates every architecture-specialized vector kernel into dedicated
 ### Key vectorization invariants and binary audit gates
 
 - **Zero-Spill Narrow-Integer Formulations:** Coarse D4 FWHT stages stay in `int16_t` (`≤ 8,192` magnitude), asymmetric 4-cell dictionary lookups split `[-512, +512]` sums into exact `hi`/`lo` byte tables widened cleanly after `vpshufb` / `vqtbl1q_u8` / `i8x16.swizzle`, `CARACAL_XR_ANCHOR` bounds all 32 trellis state metrics within `160 × 63 = 10,080 < 32,767` (`1` `zmm` register for the entire 32-state column!), and `CARACAL_DATA_*` uses a 32,768-byte Bobcat scratch region.
-- **Mechanical ELF & WASM Verification ([`tests/audit_caracal.py`](tests/audit_caracal.py)):** Every CI and release build inspects compiled object files and linked shared/static/WASM binaries (`libcaracal.so`, `_libcaracal*.so`, `caracal_simd128.wasm`, `caracal_scalar.wasm`) to enforce: (1) `43/43` `CARACAL_1.0` exports with `local: *;` hiding all internal C++ and embedded `bobcat_*` symbols, (2) `0` AVX/AVX-512/SVE/Crypto/relaxed-SIMD leaks into baseline or scalar units, (3) `0` weak text COMDAT symbols in specialized AVX units, (4) `0` `%zmm` or ARM64 NEON `Q`-register stack spills in hot kernels, (5) `0 B` `.bss` and `0` hot-path heap allocations (`--wrap=malloc/calloc/realloc/aligned_alloc`), (6) `PT_LOAD ≥ 16 KiB` on x86-64 and `64 KiB` on AArch64, and (7) per-function stack usage `≤ 12,288 B`.
+- **Mechanical ELF & WASM Verification ([`tests/audit_caracal.py`](tests/audit_caracal.py)):** Every CI and release build inspects compiled object files and linked shared/static/WASM binaries (`libcaracal.so`, `_libcaracal*.so`, `caracal_simd128.wasm`, `caracal_scalar.wasm`) to enforce: (1) `61/61` `CARACAL_1.0` exports with `local: *;` hiding all internal C++ and embedded `bobcat_*` symbols, (2) `0` AVX/AVX-512/SVE/Crypto/relaxed-SIMD leaks into baseline or scalar units, (3) `0` weak text COMDAT symbols in specialized AVX units, (4) `0` `%zmm` or ARM64 NEON `Q`-register stack spills in hot kernels, (5) `0 B` `.bss` and `0` hot-path heap allocations (`--wrap=malloc/calloc/realloc/aligned_alloc`), (6) `PT_LOAD ≥ 16 KiB` on x86-64 and `64 KiB` on AArch64, and (7) per-function stack usage `≤ 12,288 B`.
 
 The sections below walk through the same mechanics step by step with small numerical examples; skip them if the summary above is already clear.
 
@@ -230,7 +230,7 @@ AArch64 uses ARMv8-A NEON. The common native core disables exceptions, RTTI and 
 
 Use the scalar file on an engine without SIMD128. The [JS loader](bindings/wasm/caracal.mjs) instantiates the file you supply.
 
-The SIMD build enables vector instructions only for [the Walsh scorer](src/caracal/fwht_wasm_simd128.cpp), [the XR kernels](src/caracal_xr/xr_wasm_simd128.cpp) and the privately embedded `Bobcat 1.0` data-tag kernels, and disables relaxed SIMD. Both modules export all 43 C functions, memory and `__heap_base` and require zero host imports.
+The SIMD build enables vector instructions only for [the Walsh scorer](src/caracal/fwht_wasm_simd128.cpp), [the XR kernels](src/caracal_xr/xr_wasm_simd128.cpp) and the privately embedded `Bobcat 1.0` data-tag kernels, and disables relaxed SIMD. Both modules export all 61 C functions, memory and `__heap_base` and require zero host imports.
 
 ### How does SIMD decode monochrome XR?
 
@@ -266,7 +266,7 @@ The [decoder](src/caracal_xr/decode.cpp) reads the high 16 bits to reject candid
 [DATA dispatch](src/caracal_data/data_api.cpp) maps explicit decoder requests to their Bobcat 1.0 equivalents. In automatic mode Bobcat chooses from its own compiled kernels. The glare filter has independent automatic dispatch. The shared library exports only Caracal symbols.
 
 1. `bobcat_glare_filter_quads224_q4` processes up to 56 spatial quads at a time. Caracal passes exactly the remaining symbol count for the partial final block.
-2. `bobcat_decode_soft` uses `BOBCAT_FLAG_LOW_RAM_32K` at all three dimensions. The 16 and 32-byte printers use a tail-biting convolutional code. The 64-byte printer uses a Plotkin code. The [occlusion path](codec_details.md#how-do-the-equalizer-glare-filter-and-bobcat-10-decoder-cooperate) uses Bobcat’s bounded burst-erasure solver within the same scratch buffer.
+2. `bobcat_decode_soft` uses `BOBCAT_FLAG_LOW_RAM_32K` at all three dimensions. The 16 and 32-byte printers use a tail-biting convolutional code. The 64-byte printer uses a quasi-cyclic LDPC code. The [occlusion path](codec_details.md#how-do-the-equalizer-glare-filter-and-bobcat-10-decoder-cooperate) uses Bobcat’s bounded burst-erasure solver within the same scratch buffer.
 
 ## 5. What speedup can I measure?
 

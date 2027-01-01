@@ -1,3 +1,4 @@
+#include "../tests/image.hpp"
 #include "caracal_xr/codec.hpp"
 #include "xr_camera.hpp"
 #include <array>
@@ -83,16 +84,16 @@ struct Reader {
     cfg.camera.fy = cfg.camera.fx;
     REQUIRE(caracal_xr_render_gray(&cfg.marker,id.data(),w,image.data(),step,image.size())==CARACAL_OK);
   }
-  void prior() {
+  void poseSeed() {
     auto &o = cfg.pose_options;
-    o.has_prior_pose = 1;
-    o.prior_rotation[0] = o.prior_rotation[4] = o.prior_rotation[8] = 1;
-    o.prior_translation[2] = cfg.marker.side_m*cfg.camera.fx/((w/side)*(side-2));
+    o.has_seed_pose = 1;
+    o.seed_rotation[0] = o.seed_rotation[4] = o.seed_rotation[8] = 1;
+    o.seed_translation[2] = cfg.marker.side_m*cfg.camera.fx/((w/side)*(side-2));
   }
   caracal_status_t run() {
     count = -1;
     watching = true;
-    auto status = caracal_xr_detect(&cfg,ws,image.data(),w,h,step,&hit,&count);
+    auto status = caracal_xr_detect(&cfg, ws, gray_view(image.data(), w, h, step), &hit, &count);
     watching = false;
     REQUIRE(scratch.front()==93 && scratch.back()==93 && allocations == 0);
     return status;
@@ -100,7 +101,7 @@ struct Reader {
   void reject(caracal_status_t status) {
     auto copy = hit;
     REQUIRE(run()==status);
-    REQUIRE(count == 0 && !std::memcmp(&hit,&copy,sizeof(copy)));
+    REQUIRE(count == (step<w || step>INT_MAX/h ? -1 : 0) && !std::memcmp(&hit,&copy,sizeof(copy)));
   }
   void check() const {
     REQUIRE(hit.abi_version == 1 && hit.struct_size == sizeof(hit));
@@ -192,7 +193,7 @@ void contract() {
   }
   m.side_m = .14;
   t.cfg.camera.fx = 0; t.reject(invalid); t.cfg.camera.fx = 1400;
-  t.cfg.pose_options.has_prior_pose = 1; t.reject(invalid);
+  t.cfg.pose_options.has_seed_pose = 1; t.reject(invalid);
   t.cfg.pose_options = {};
   t.cfg.pose_options.image_height = -1; t.reject(invalid);
   t.cfg.pose_options = {};
@@ -208,11 +209,8 @@ void contract() {
   ++t.ws.bytes;
   for (int k = 0; k <= 6; ++k) {
     int count = 5;
-    REQUIRE(caracal_xr_detect(k==0 ? nullptr : &t.cfg,
-        k==1 ? caracal_workspace_t{} : k==5 ? caracal_workspace_t{t.image.data(),t.ws.bytes} :
-        k==6 ? caracal_workspace_t{t.ws.data,SIZE_MAX} : t.ws,
-        k==2 ? nullptr : t.image.data(),width,width,stride,
-        k==3 ? nullptr : &t.hit,k==4 ? nullptr : &count) == invalid);
+    REQUIRE(caracal_xr_detect(k==0 ? nullptr : &t.cfg, k==1 ? caracal_workspace_t{} : k==5 ? caracal_workspace_t{t.image.data(),t.ws.bytes} :
+        k==6 ? caracal_workspace_t{t.ws.data,SIZE_MAX} : t.ws, gray_view(k==2 ? nullptr : t.image.data(), width, width, stride), k==3 ? nullptr : &t.hit, k==4 ? nullptr : &count) == invalid);
   }
   t.reject(CARACAL_OK);
   int n = -1;
@@ -344,8 +342,8 @@ void printAndRead(int pitch,bool secret) {
     }
   t.accept(true);
   REQUIRE(t.hit.visible_cells==unsigned(kAnchorCoded) && t.hit.hard_errors==0);
-  t.prior();
-  REQUIRE(std::abs(t.hit.pose.pose.translation[2]-t.cfg.pose_options.prior_translation[2])<.001);
+  t.poseSeed();
+  REQUIRE(std::abs(t.hit.pose.pose.translation[2]-t.cfg.pose_options.seed_translation[2])<.001);
   t.accept(true);
   for (int i = 0; i < 4; ++i) {
     double a = pitch-.5, b = w-pitch-.5;
@@ -367,7 +365,7 @@ void damaged() {
   int w = kAnchorPadded*pitch;
   Reader t(w,w,w);
   t.digital();
-  t.prior();
+  t.poseSeed();
   const auto &p = profile();
   for (int i = 0; i < 5; ++i) {
     int j = p.place[i];
@@ -405,19 +403,19 @@ void parityFile(const char *path) {
     }
     t.cfg.pose_options = {};
     record(t);
-    t.prior();
+    t.poseSeed();
     record(t);
   }
   Reader noisy(width,width,width);
   camera::Scene scene({55,camera::Plane,.25,2.4},4722);
   scene.render(noisy.cfg,noisy.grid,noisy.side,noisy.image.data(),width);
   record(noisy);
-  auto &prior = noisy.cfg.pose_options;
-  prior.has_prior_pose = 1;
-  std::copy_n(noisy.hit.pose.pose.rotation,9,prior.prior_rotation);
-  std::copy_n(noisy.hit.pose.pose.translation,3,prior.prior_translation);
-  prior.prior_translation[0] += .0002;
-  prior.prior_translation[2] += .0003;
+  auto &poseSeed = noisy.cfg.pose_options;
+  poseSeed.has_seed_pose = 1;
+  std::copy_n(noisy.hit.pose.pose.rotation,9,poseSeed.seed_rotation);
+  std::copy_n(noisy.hit.pose.pose.translation,3,poseSeed.seed_translation);
+  poseSeed.seed_translation[0] += .0002;
+  poseSeed.seed_translation[2] += .0003;
   record(noisy);
   REQUIRE(!std::fclose(file));
 }
@@ -428,7 +426,7 @@ void wrongChecks() {
   int w = kAnchorPadded*pitch;
   Reader t(w,w,w);
   t.digital();
-  t.prior();
+  t.poseSeed();
   const auto &p = profile();
   auto m = Check(t.cfg.marker).pack(t.id.data());
   for (int j = 0; j < 80; ++j) {
@@ -452,17 +450,17 @@ struct Sweep {
     camera::Scene scene(e,seed);
     auto &cfg = t.cfg;
     auto &m = cfg.marker;
-    cfg.pose_options.has_prior_pose = 0;
+    cfg.pose_options.has_seed_pose = 0;
     t.id[0] = uint8_t(scene.random()*256);
     t.id[1] = uint8_t(scene.random()*256) & 127;
     t.encode();
     scene.render(cfg,t.grid,t.side,t.image.data(),t.step);
     for (int i = 0; i < 2; ++i) {
-      if (i) scene.prior(cfg.pose_options);
+      if (i) scene.poseSeed(cfg.pose_options);
       REQUIRE(t.run()==CARACAL_OK);
       double mm = scene.mm(t.hit.pose.pose), angle = scene.angle(t.hit.pose.pose);
       if (t.count!=1 || mm >= (e.shape==camera::Four ? 1. : 2.) || angle >= 1) {
-        std::fprintf(stderr,"XR anchor seed=%u tilt=%g shape=%d area=%g gamma=%g blur=%g motion=%d prior=%d count=%d mm=%.4f deg=%.4f\n",
+        std::fprintf(stderr,"XR anchor seed=%u tilt=%g shape=%d area=%g gamma=%g blur=%g motion=%d poseSeed=%d count=%d mm=%.4f deg=%.4f\n",
              seed,e.tilt,e.shape,e.fraction,e.gamma,e.sigma,e.motion,i,t.count,mm,angle);
         continue;
       }

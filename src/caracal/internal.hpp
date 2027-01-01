@@ -173,7 +173,7 @@ inline int cosetOffset(int q, int plane, int i) {
     return sign(kD4Coset[q], i);
   return sign(gridFineCosetWords[plane - 1][q], i);
 }
-static inline int phase(bool sheet, int plane, int i) {
+static inline int carrier_sign(bool sheet, int plane, int i) {
   if (sheet)
     return sign(offsets[plane][i / 64], i % 64);
   return cosetOffset(0, plane, i);

@@ -131,14 +131,14 @@ bool spectrum(Cold &s,int n,Rot r,int m,Grid &grid) {
   // In a narrow visible strip a projective fit can trade tilt for a
   // different pitch at the hidden end. First constrain the spacing to
   // be equal on both axes, keeping the measured vanishing directions.
-  double f = first+peak*step, phase[2];
+  double f = first+peak*step, lattice_offset[2];
   for (int a = 0; a < 2; ++a) {
     P z = s.spectrum[a][peak];
-    // The spectrum seeds the fit. Use the same phase bin across libm
+    // The spectrum seeds the fit. Use the same lattice_offset bin across libm
     // implementations, including at the signed half-turn boundary.
     // All subsequent updates use the original subpixel observations.
-    phase[a] = round(-atan2(z.y,z.x)*(4096/(2*pi)))/4096;
-    if (phase[a] == .5) phase[a] = -.5;
+    lattice_offset[a] = round(-atan2(z.y,z.x)*(4096/(2*pi)))/4096;
+    if (lattice_offset[a] == .5) lattice_offset[a] = -.5;
   }
   for (double scale : {.23,.15,.09,.055,.03}) {
     Block<3> eq;
@@ -147,7 +147,7 @@ bool spectrum(Cold &s,int n,Rot r,int m,Grid &grid) {
       int a = p.axis;
       if (a < 0) continue;
       double z = a ? p.uv.y-center.y : p.uv.x-center.x;
-      double v = f*z+phase[a], err = round(v)-v;
+      double v = f*z+lattice_offset[a], err = round(v)-v;
       double j[]{z, double(a==0), double(a==1)};
       double w = scale*scale/(scale*scale+err*err);
       eq.add(j,err,w*w);
@@ -155,11 +155,11 @@ bool spectrum(Cold &s,int n,Rot r,int m,Grid &grid) {
     double d[3];
     if (!eq.solve(d,.000001)) return false;
     f += d[0];
-    phase[0] += d[1];
-    phase[1] += d[2];
+    lattice_offset[0] += d[1];
+    lattice_offset[1] += d[2];
   }
-  grid = {r.a*f+r.c*(phase[0]-f*center.x),
-          r.b*f+r.c*(phase[1]-f*center.y),r.c};
+  grid = {r.a*f+r.c*(lattice_offset[0]-f*center.x),
+          r.b*f+r.c*(lattice_offset[1]-f*center.y),r.c};
   return true;
 }
 

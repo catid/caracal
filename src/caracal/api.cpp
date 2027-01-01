@@ -1,3 +1,4 @@
+#include "../caracal/image.hpp"
 #include "../caracal_sc2.hpp"
 #include "geometry.hpp"
 #include "radiometry.hpp"
@@ -66,6 +67,23 @@ namespace {
 using Camera = caracal_camera_t;
 template <class T> bool compatible(const T &s) {
   return s.abi_version == 1 && s.struct_size == sizeof(T);
+}
+struct Span {
+  const void *data;
+  size_t bytes;
+};
+template <size_t N> bool disjoint(const Span (&ranges)[N]) noexcept {
+  for (size_t i = 0; i < N; ++i) {
+    const auto a = reinterpret_cast<uintptr_t>(ranges[i].data);
+    if (ranges[i].bytes > UINTPTR_MAX - a)
+      return false;
+    for (size_t j = 0; j < i; ++j) {
+      const auto b = reinterpret_cast<uintptr_t>(ranges[j].data);
+      if (a < b + ranges[j].bytes && b < a + ranges[i].bytes)
+        return false;
+    }
+  }
+  return true;
 }
 bool valid(const Camera &c) {
   if (c.model > 2 || c.reserved || !isfinite(c.fx) || !isfinite(c.fy) ||
@@ -215,7 +233,7 @@ P caracal::geo::project(const Cam &c, P p) {
   P q = lens(c, p);
   return {c.fx * q.x + c.cx, c.fy * q.y + c.cy};
 }
-size_t caracal_workspace_size(int w, int h) {
+static size_t gray_workspace_size(int w, int h) {
   if (w < 32 || h < 32 || w > 16384 || h > 16384)
     return 0;
   size_t frame = frameBytes(w, h);
@@ -230,18 +248,38 @@ size_t caracal_workspace_size(int w, int h) {
              ? 0
              : max(size_t(n), caracal_calibration_workspace_size(1));
 }
+size_t caracal_workspace_size(int w, int h) {
+  return caracal::video::with_luma(gray_workspace_size(w,h), w,h);
+}
+
 caracal_status_t caracal_detect(const caracal_config_t *cfg,
-                                caracal_workspace_t ws, const uint8_t *gray,
-                                int w, int h, int stride,
+                                caracal_workspace_t ws, const caracal_image_t *image,
                                 caracal_detection_t *out, int capacity,
                                 int *count) {
+  caracal_image_t mono{};
+  const auto prepared = caracal::video::prepare(image, ws, {cfg,sizeof(*cfg)},
+      {out, capacity > 0 && size_t(capacity) <= SIZE_MAX / sizeof(*out) ? size_t(capacity)*sizeof(*out) : 0},
+      count, {}, image ? caracal_workspace_size(image->width,image->height) : 0, mono);
+  if (prepared != CARACAL_OK) return prepared;
+  auto *gray = mono.data;
+  int w=mono.width, h=mono.height, stride=int(mono.stride_bytes);
+
   if (!count)
     return CARACAL_INVALID_ARGUMENT;
-  *count = 0;
-  size_t need = caracal_workspace_size(w, h);
+  size_t need = gray_workspace_size(w, h);
   if (!cfg || !ws.data || !out || !gray || !need || stride < w ||
-      uint64_t(stride) * h > INT32_MAX || capacity < 1 || capacity > 65536)
+      uint64_t(stride) * h > INT32_MAX || capacity < 1 || capacity > 65536) {
+    if (!cfg || disjoint({{cfg, sizeof(*cfg)}, {count, sizeof(*count)}}))
+      *count = 0;
     return CARACAL_INVALID_ARGUMENT;
+  }
+  if (!disjoint({{cfg, sizeof(*cfg)},
+                 {out, size_t(capacity) * sizeof(*out)},
+                 {count, sizeof(*count)},
+                 {gray, size_t(h - 1) * size_t(stride) + size_t(w)},
+                 {ws.data, ws.bytes}}))
+    return CARACAL_INVALID_ARGUMENT;
+  *count = 0;
   if (!compatible(*cfg) || !compatible(cfg->camera))
     return CARACAL_ABI_MISMATCH;
   auto c = cfg->camera;
@@ -575,6 +613,8 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
             }
           }
           if (kept > 0) {
+            for (int k = kept; k < c2; ++k)
+              caracal_detection_init(&out[k]);
             n = kept;
             from_stage1_rescue = true;
           } else {
@@ -656,7 +696,7 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
                                           : a.corners[1] < b.corners[1];
   };
   // A detection includes 225 mesh positions. Sort indices in the now
-  // idle workspace, then move each large record once per permutation cycle.
+  // idle workspace, then move each large record once per permutation loop.
   if (n > 1) {
     auto base = (uintptr_t(ws.data) + 63) & ~uintptr_t(63);
     auto order = new (reinterpret_cast<void *>(base)) int[n];

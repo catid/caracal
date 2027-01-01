@@ -46,7 +46,7 @@ GRID and ARRAY16 can locate the print from its interior when corners disappear. 
 
 ### Why aim for a patent-free design?
 
-Specific [multi-scale landing markers](https://patents.google.com/patent/EP4273748B1/en) and [short-block error correction methods](https://patents.google.com/patent/EP3955482B1/en) are patented. Caracal targets state-of-the-art accuracy with classic decoding methods (Walsh–Hadamard transforms, Reed–Solomon, Golay and Reed–Muller codes, and tail-biting convolutional and Plotkin codes via [`Bobcat 1.0`](https://github.com/catid/bobcat) · Zenodo [`10.5281/zenodo.25764168`](https://doi.org/10.5281/zenodo.25764168)) and projective geometry (pole–polar conic debiasing and three-side calibrated square completion). You can ship it without a proprietary SDK under [BSD-3-Clause](License.md), with a [royalty-free patent pledge](PATENTS.md) covering necessary claims the author controls.
+Specific [multi-scale landing markers](https://patents.google.com/patent/EP4273748B1/en) and [short-block error correction methods](https://patents.google.com/patent/EP3955482B1/en) are patented. Caracal targets state-of-the-art accuracy with classic decoding methods (Walsh–Hadamard transforms, Reed–Solomon, Golay and Reed–Muller codes, and tail-biting convolutional and quasi-cyclic LDPC codes via [`Bobcat 1.0`](https://github.com/catid/bobcat) · Zenodo [`10.5281/zenodo.25764168`](https://doi.org/10.5281/zenodo.25764168)) and projective geometry (conic pole debiasing and three-side calibrated square completion). You can ship it without a proprietary SDK under [BSD-3-Clause](License.md), with a [royalty-free patent pledge](PATENTS.md) covering necessary claims the author controls.
 
 ## Which marker should I use?
 
@@ -69,11 +69,11 @@ One call searches one family. `caracal_detect` can return multiple FAR, GRID, AR
 
 ![Clean CARACAL_XR_ANCHOR print on the left. On the right, libcaracal gets a cold lock on ID 42 with 55% occlusion and 4/4 corners hidden.](docs/images/08_caracal_xr_profiles.png)
 
-With **55% of the print covered**, the opening on the right exposes **72 of 160 coded cells**. The reader finds the grid from the interior checkers, verifies the ID and projects the four hidden corners from the fitted pose. In the [camera tests](docs/BENCHMARKS.md#camera-recall-and-pose), Anchor recovers **66/66** synthetic views both from a cold start and with a pose prior.
+With **55% of the print covered**, the opening on the right exposes **72 of 160 coded cells**. The reader finds the grid from the interior checkers, verifies the ID and projects the four hidden corners from the fitted pose. In the [camera tests](docs/BENCHMARKS.md#camera-recall-and-pose), Anchor recovers **66/66** synthetic views both from a cold start and with a pose seed.
 
 Anchor spreads consecutive coded bits across the print with a [2D toroidal walk](codec_details.md#how-does-the-2d-torus-walk-work). In decoder order, a single strip covering the print can leave isolated missing bits and short gaps of **2–3 bits**. The [ZTCC-32 decoder](codec_details.md#how-does-ztcc-32-bridge-a-gap) uses evidence on both sides of a gap to recover the message.
 
-The [timing test](docs/BENCHMARKS.md#single-core-latency) compares a clean `CARACAL_XR_ANCHOR` with a **56% occlusion** covering nine of 16 columns. The table gives medians on one pinned core. **Decode** includes the 40-bit SipHash-2-4 check. **Track** includes decoding and 6-DoF pose refinement on a **640×640** frame with a pose prior.
+The [timing test](docs/BENCHMARKS.md#single-core-latency) compares a clean `CARACAL_XR_ANCHOR` with a **56% occlusion** covering nine of 16 columns. The table gives medians on one pinned core. **Decode** includes the 40-bit SipHash-2-4 check. **Track** includes decoding and 6-DoF pose refinement on a **640×640** frame with a pose seed.
 
 | Backend | Decode, clean | Decode, 56% | Track, clean | Track, 56% |
 | --- | ---: | ---: | ---: | ---: |
@@ -84,7 +84,7 @@ The [timing test](docs/BENCHMARKS.md#single-core-latency) compares a clean `CARA
 
 Anchor records **0 / 1,214** false accepts on natural clutter. ASan+UBSan+LSan report **0 leaks**.
 
-The [five-way SHA-256 comparison](docs/BENCHMARKS.md#detection-records-and-module-sizes) confirms byte-identical detection records across x86-64 GCC and Clang, ARMv8.0-A GCC and both WASM modules. Across all 43 unified `CARACAL_1.0` exports, freestanding WASM SIMD128 measures **441.3 KiB** with Brotli-11 (`1,386.9 KiB` raw) and Scalar **426.4 KiB** (`1,322.7 KiB` raw), each with **0 host imports**.
+The [five-way SHA-256 comparison](docs/BENCHMARKS.md#detection-records-and-module-sizes) confirms byte-identical detection records across x86-64 GCC and Clang, ARMv8.0-A GCC and both WASM modules. The scalar, SIMD128 and optional relaxed SIMD128 modules expose all 61 `CARACAL_1.0` functions with **zero host imports**.
 
 ### How do printable data tags carry 16 to 64 bytes?
 
@@ -92,7 +92,7 @@ The [five-way SHA-256 comparison](docs/BENCHMARKS.md#detection-records-and-modul
 
 When a printed label needs to carry a self-contained record—a 16-byte device serial and calibration nonce, a 32-byte cryptographic digest or a 64-byte offline parcel—`CARACAL_DATA_16B`, `CARACAL_DATA_32B` and `CARACAL_DATA_64B` combine a `[16, 5, 8]` Reed–Muller format ring, asymmetric chiral pilots and [three-side calibrated square completion](codec_details.md#8-how-do-printable-optical-data-tags-carry-16-to-64-bytes) with [`Bobcat 1.0`](https://github.com/catid/bobcat) (`10.5281/zenodo.25764168`) spatial 2 × 2 glare conditioning, soft decoding with 32 KiB of scratch and 40-bit `SipHash-2-4` authentication.
 
-The printer and reader must agree on the DATA wire. Use [the matching Bobcat source](docs/USAGE.md#how-do-i-print-and-decode-an-optical-data-tag) for both. The 16 and 32-byte tags use tail-biting convolutional coding. The 64-byte tag uses a Plotkin code.
+The printer and reader must agree on the DATA wire. Use [the matching Bobcat source](docs/USAGE.md#how-do-i-print-and-decode-an-optical-data-tag) for both. The 16 and 32-byte tags use tail-biting convolutional coding. The 64-byte tag uses quasi-cyclic LDPC coding. Reprint 64-byte tags made with a different wire fingerprint.
 
 The figure above and table below summarize a historical camera study. For the current decoder, run the [DATA tests](docs/BENCHMARKS.md#printable-optical-data-tag-benchmarks-16--32--64-b) on the target hardware.
 
@@ -156,7 +156,7 @@ ctest --test-dir build --output-on-failure
 build/caracal_gen --sheet a4 --profile GRID --id 42 --side-mm 180 grid-42.svg
 ```
 
-All six marker families ship in one `libcaracal` (`1.0.0`). The [C99 header](include/caracal/caracal.h) declares [43 exported functions](src/caracal.map) under the single `CARACAL_1.0` symbol version: 27 for fiducials, geometry and calibration, eight for monochrome XR and eight for printable optical data tags.
+All six marker families ship in one `libcaracal` (`1.0.0`). The [C99 header](include/caracal/caracal.h) declares [61 exported functions](src/caracal.map) under the single `CARACAL_1.0` symbol version: 27 for fiducials, geometry and calibration, eight for monochrome XR, eight for printable optical data tags and 18 for [video tracking](docs/USAGE.md#tracking-a-camera-stream).
 
 Allocate a workspace once per concurrent reader and supply the output storage. The native detector makes no heap allocations during a read.
 

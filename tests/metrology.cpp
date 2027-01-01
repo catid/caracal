@@ -1,3 +1,4 @@
+#include "../tests/image.hpp"
 #include <algorithm>
 #include <caracal/caracal.hpp>
 #include <cmath>
@@ -157,15 +158,15 @@ void poseTests() {
     REQUIRE(a ? result.pose_ambiguity > 3 : result.pose_ambiguity < 1.1);
   }
   // A small distant square with nearly affine projections.
-  o.has_prior_pose = 1;
+  o.has_seed_pose = 1;
   o.sigma_px = .28;
   double raw = 0, tracked = 0;
   int jumps = 0, smooth = 0;
-  T prior{expR({.095, -.01, 0}), {0, 0, 2.8}}, prev = prior;
+  T poseSeed{expR({.095, -.01, 0}), {0, 0, 2.8}}, prev = poseSeed;
   for (int i = 0; i < 80; i++) {
-    auto expected = prior.save();
-    copy_n(expected.rotation, 9, o.prior_rotation);
-    copy_n(expected.translation, 3, o.prior_translation);
+    auto expected = poseSeed.save();
+    copy_n(expected.rotation, 9, o.seed_rotation);
+    copy_n(expected.translation, 3, o.seed_translation);
     T truth{expR({.095 + .035 * sin(.05 * i), .018 * sin(.08 * i), 0}),
             {0, 0, 2.8}};
     auto pts = sample(c, truth, 2, .135);
@@ -175,13 +176,13 @@ void poseTests() {
     REQUIRE(!caracal_estimate_pose(&c, testWorkspace, view(pts), &o, &b));
     REQUIRE(a.pose_ambiguity == b.pose_ambiguity);
     jumps += load(a.pose).r.c.y * prev.r.c.y < 0;
-    smooth += load(b.pose).r.c.y * prior.r.c.y < 0;
+    smooth += load(b.pose).r.c.y * poseSeed.r.c.y < 0;
     raw += angle(load(a.pose), prev);
-    tracked += angle(load(b.pose), prior);
+    tracked += angle(load(b.pose), poseSeed);
     prev = load(a.pose);
-    prior = load(b.pose);
+    poseSeed = load(b.pose);
   }
-  printf("prior angle travel %.3f -> %.3f degrees\n", raw, tracked);
+  printf("poseSeed angle travel %.3f -> %.3f degrees\n", raw, tracked);
   printf("flips %d -> %d\n", jumps, smooth);
   REQUIRE(tracked < raw && jumps > 0 && smooth == 0);
 }
@@ -352,15 +353,14 @@ Points read(const Bytes &a, caracal_config_t cfg, caracal_detection_t &d) {
   static Point out[CARACAL_MAX_POINTS];
   watching = true;
   auto s =
-      caracal_detect(&cfg, testWorkspace, a.data(), W, H, W, &d, 1, &count);
+      caracal_detect(&cfg, testWorkspace, gray_view(a.data(), W, H, W), &d, 1, &count);
   REQUIRE(!s);
   if (!count) {
     watching = false;
     return {};
   }
   REQUIRE(d.id == 195);
-  auto rc = caracal_extract_points(&cfg, testWorkspace, a.data(), W, H, W, &d,
-                                   out, CARACAL_MAX_POINTS, &count);
+  auto rc = caracal_extract_points(&cfg, testWorkspace, gray_view(a.data(), W, H, W), &d, out, CARACAL_MAX_POINTS, &count);
   watching = false;
   REQUIRE(!rc);
   return Points(out, out + count);
@@ -636,8 +636,7 @@ void singleEdge() {
           127.5 + 850 * (.4465 - (x - 170) / 30. - (y - 90) / 30.), 0., 255.));
   Point out[4];
   int n;
-  REQUIRE(!caracal_extract_points(&cfg, testWorkspace, image.data(), W, H, W,
-                                  &d, out, 4, &n) &&
+  REQUIRE(!caracal_extract_points(&cfg, testWorkspace, gray_view(image.data(), W, H, W), &d, out, 4, &n) &&
           n == 0);
 }
 void guardrails() {
@@ -674,22 +673,23 @@ void guardrails() {
   }
   Pose result{};
   Opt options{};
-  options.has_prior_pose = 1;
+  options.has_seed_pose = 1;
   T truth{expR({.45, -.27, 0}), {.02, .01, .7}};
   auto observations = sample(c, truth, 4);
   auto wrong = T{expR({-.45, .27, 0}), {-.05, .09, 1.1}}.save();
-  copy_n(wrong.rotation, 9, options.prior_rotation);
-  copy_n(wrong.translation, 3, options.prior_translation);
+  copy_n(wrong.rotation, 9, options.seed_rotation);
+  copy_n(wrong.translation, 3, options.seed_translation);
   REQUIRE(
       !caracal_estimate_pose(&c, ws, view(observations), &options, &result));
   REQUIRE(angle(load(result.pose), truth) < .001);
   REQUIRE(distance(load(result.pose), truth) < .001);
-  options.prior_rotation[0] = NAN;
+  options.seed_rotation[0] = NAN;
   REQUIRE(caracal_estimate_pose(&c, ws, view(observations), &options,
                                 &result) == CARACAL_INVALID_ARGUMENT);
 }
 void pointSpans() {
-  caracal::detector reader(W, H);
+  std::vector<uint8_t> reader_arena(caracal_workspace_size(W, H));
+  caracal::detector reader(W, H, reader_arena);
   Cam c = lens(0);
   auto cfg = config(c, CARACAL_ARRAY16);
   Renderer render(c);
@@ -819,10 +819,8 @@ int main() {
       caracal_detection_init(&d_off);
       int n_full = 0, n_off = 0;
       watching = true;
-      REQUIRE(caracal_detect(&cfg_full, testWorkspace, full_im.data(), W, H, W,
-                             &d_full, 1, &n_full) == CARACAL_OK);
-      REQUIRE(caracal_detect(&cfg_off, testWorkspace, full_im.data(), W, H, W,
-                             &d_off, 1, &n_off) == CARACAL_OK);
+      REQUIRE(caracal_detect(&cfg_full, testWorkspace, gray_view(full_im.data(), W, H, W), &d_full, 1, &n_full) == CARACAL_OK);
+      REQUIRE(caracal_detect(&cfg_off, testWorkspace, gray_view(full_im.data(), W, H, W), &d_off, 1, &n_off) == CARACAL_OK);
       watching = false;
       REQUIRE(n_full == 1 && n_off == 1 && d_off.id == 195 && d_off.pose_valid == 1);
       const double c_tol = (prof == CARACAL_GRID) ? 0.35 : 1.5;

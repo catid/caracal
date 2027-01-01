@@ -93,7 +93,7 @@ for row in selected:
         cap = f"CARACAL_SC2 #93 resolves {pts_cnt} subpixel 66x66 lattice crossings — sub-millimeter 6-DoF pose (Z = {tz*100:.1f} cm)."
     elif tier >= 3:
         stage = "02  /  SC2 2D-FFT + FWHT HANDOFF"
-        cap = f"At {z_gt:.2f} m, CARACAL_SC2 #93 locks 66x66 carrier phase via 2D FFT + FWHT correlation (Z = {tz:.3f} m)."
+        cap = f"At {z_gt:.2f} m, CARACAL_SC2 #93 locks 66x66 carrier angle_offset via 2D FFT + FWHT correlation (Z = {tz:.3f} m)."
     elif z_gt < 3.5:
         stage = "02  /  MID-RANGE PROJECTIVE SC2 LOCK"
         cap = f"At {z_gt:.2f} m, CARACAL_SC2 #93 tracks all 4 outer guard corners + 8x8 Walsh coset (Z = {tz:.3f} m)."

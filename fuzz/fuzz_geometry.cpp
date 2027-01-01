@@ -1,3 +1,4 @@
+#include "../tests/image.hpp"
 #include <algorithm>
 #include <caracal/caracal.h>
 #include <cmath>
@@ -20,9 +21,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n) {
   o.readout_time_s = .02;
   o.image_height = 64;
   o.ang_vel_rad_s[1] = 3;
-  o.has_prior_pose = 1;
-  o.prior_rotation[0] = o.prior_rotation[4] = o.prior_rotation[8] = 1;
-  o.prior_translation[2] = 1;
+  o.has_seed_pose = 1;
+  o.seed_rotation[0] = o.seed_rotation[4] = o.seed_rotation[8] = 1;
+  o.seed_translation[2] = 1;
   caracal_transform_t robot[4]{}, board[4]{};
   caracal_point_t p[4][9]{}, q[4][9]{};
   caracal_view_t v[4], right[4];
@@ -109,7 +110,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n) {
     int count;
     for (size_t i = 0; i < sizeof pixels; i++)
       pixels[i] = data[i % n];
-    caracal_detect(&cfg, ws, pixels, 64, 64, 64, &d, 1, &count);
+    caracal_detect(&cfg, ws, gray_view(pixels, 64, 64, 64), &d, 1, &count);
     caracal_xr_config_t x;
     caracal_xr_config_init(&x);
     x.marker.print = CARACAL_XR_ANCHOR;
@@ -117,14 +118,14 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n) {
     x.pose_options = o;
     caracal_xr_detection_t hit;
     caracal_xr_detection_init(&hit);
-    caracal_xr_detect(&x, ws, pixels, 64, 64, 64, &hit, &count);
+    caracal_xr_detect(&x, ws, gray_view(pixels, 64, 64, 64), &hit, &count);
     if (count && (hit.hard_errors > 4 || hit.tests > 64 ||
                   !std::isfinite(hit.pose.reproj_err_px)))
       __builtin_trap();
     d.id = 0;
     d.profile = cfg.profile;
     mutate(d.board_h);
-    if (caracal_extract_points(&cfg, ws, pixels, 64, 64, 64, &d, p[0], 9, &count) == CARACAL_OK) {
+    if (caracal_extract_points(&cfg, ws, gray_view(pixels, 64, 64, 64), &d, p[0], 9, &count) == CARACAL_OK) {
       assert(count >= 0 && count <= 9);
       for (int k = 0; k < count; ++k) {
         assert(std::isfinite(p[0][k].obj_x) && std::isfinite(p[0][k].obj_y) &&

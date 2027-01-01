@@ -1,3 +1,4 @@
+#include "../tests/image.hpp"
 #include <algorithm>
 #include <caracal/caracal.hpp>
 #include "caracal_sc2_tables.hpp"
@@ -283,13 +284,10 @@ int main() {
     watching = true;
     REQUIRE(caracal_render_gray(&ro, gray.data(), 275, gray.size()) == CARACAL_OK);
     REQUIRE(caracal_render_svg(&ro, svg.data(), svg.size(), &svg_need) == CARACAL_OK);
-    REQUIRE(caracal_detect(&cfg, {ws.data(), ws.size()}, gray.data(), 275, 275,
-                           275, &det, 1, &n_det) == CARACAL_OK);
+    REQUIRE(caracal_detect(&cfg, {ws.data(), ws.size()}, gray_view(gray.data(), 275, 275, 275), &det, 1, &n_det) == CARACAL_OK);
     REQUIRE(n_det == 1 && det.id == 195 && det.pose_valid == 1 &&
             det.covariance_valid == 1 && det.pose_ambiguity >= 1.0);
-    REQUIRE(caracal_extract_points(&cfg, {ws.data(), ws.size()}, gray.data(),
-                                   275, 275, 275, &det, pts.data(),
-                                   int(pts.size()), &n_pts) == CARACAL_OK);
+    REQUIRE(caracal_extract_points(&cfg, {ws.data(), ws.size()}, gray_view(gray.data(), 275, 275, 275), &det, pts.data(), int(pts.size()), &n_pts) == CARACAL_OK);
     watching = false;
     REQUIRE(alloc_calls == 0);
     REQUIRE(n_pts >= 10);
@@ -301,21 +299,17 @@ int main() {
     for (uint8_t &v : inv)
       v = uint8_t(255 - v);
 
-    REQUIRE(caracal_detect(&cfg, {ws.data(), ws.size()}, mir.data(), 275, 275,
-                           275, &det, 1, &n_det) == CARACAL_OK &&
+    REQUIRE(caracal_detect(&cfg, {ws.data(), ws.size()}, gray_view(mir.data(), 275, 275, 275), &det, 1, &n_det) == CARACAL_OK &&
             n_det == 0);
-    REQUIRE(caracal_detect(&cfg, {ws.data(), ws.size()}, inv.data(), 275, 275,
-                           275, &det, 1, &n_det) == CARACAL_OK &&
+    REQUIRE(caracal_detect(&cfg, {ws.data(), ws.size()}, gray_view(inv.data(), 275, 275, 275), &det, 1, &n_det) == CARACAL_OK &&
             n_det == 0);
 
     cfg.detect_flags |= CARACAL_FLAG_ALLOW_MIRRORED;
-    REQUIRE(caracal_detect(&cfg, {ws.data(), ws.size()}, mir.data(), 275, 275,
-                           275, &det, 1, &n_det) == CARACAL_OK &&
+    REQUIRE(caracal_detect(&cfg, {ws.data(), ws.size()}, gray_view(mir.data(), 275, 275, 275), &det, 1, &n_det) == CARACAL_OK &&
             n_det == 1 && det.id == 195 && det.mirrored == 1);
 
     cfg.detect_flags |= CARACAL_FLAG_ALLOW_INVERTED;
-    REQUIRE(caracal_detect(&cfg, {ws.data(), ws.size()}, inv.data(), 275, 275,
-                           275, &det, 1, &n_det) == CARACAL_OK &&
+    REQUIRE(caracal_detect(&cfg, {ws.data(), ws.size()}, gray_view(inv.data(), 275, 275, 275), &det, 1, &n_det) == CARACAL_OK &&
             n_det == 1 && det.id == 195 && det.inverted == 1);
 
     // 4-marker multi-detection test in 560x560 canvas (capacity = 4, default config)
@@ -339,8 +333,7 @@ int main() {
     caracal_detection_t dets[4];
     for (auto &d : dets)
       caracal_detection_init(&d);
-    REQUIRE(caracal_detect(&cfg, {ws560.data(), ws560.size()}, quad_img.data(),
-                           560, 560, 560, dets, 4, &n_det) == CARACAL_OK);
+    REQUIRE(caracal_detect(&cfg, {ws560.data(), ws560.size()}, gray_view(quad_img.data(), 560, 560, 560), dets, 4, &n_det) == CARACAL_OK);
     REQUIRE(n_det == 4);
     for (int q = 0; q < 4; ++q)
       REQUIRE(dets[q].id == 300 + q && dets[q].pose_valid == 1);
@@ -372,7 +365,8 @@ int main() {
     const int pad_id = u_id(rng);
 
     auto img = render_sc2_frame(R, t, 4.0, pad_id, z, 0.81, 0.0, seed + 3u);
-    caracal::detector det_sess(kW, kH);
+    std::vector<uint8_t> det_sess_arena(caracal_workspace_size(kW, kH));
+    caracal::detector det_sess(kW, kH, det_sess_arena);
     caracal_config_t cfg;
     caracal_config_init(&cfg);
     cfg.profile = CARACAL_SC2;
@@ -431,7 +425,8 @@ int main() {
     const int pad_id = u_id(rng);
 
     auto img = render_sc2_frame(R, t, 4.0, pad_id, z_agl, sig, 0.0, seed + 5u);
-    caracal::detector det_sess(kW, kH);
+    std::vector<uint8_t> det_sess_arena(caracal_workspace_size(kW, kH));
+    caracal::detector det_sess(kW, kH, det_sess_arena);
     caracal_config_t cfg;
     caracal_config_init(&cfg);
     cfg.profile = CARACAL_SC2;
@@ -491,7 +486,8 @@ int main() {
     const double yaw0 = u_yaw(rng);
     const int pad_id = u_id(rng);
 
-    caracal::detector det_sess(kW, kH);
+    std::vector<uint8_t> det_sess_arena(caracal_workspace_size(kW, kH));
+    caracal::detector det_sess(kW, kH, det_sess_arena);
     caracal_config_t cfg;
     caracal_config_init(&cfg);
     cfg.profile = CARACAL_SC2;
@@ -515,14 +511,14 @@ int main() {
                                   seed + uint32_t(step * 101));
 
       if (have_prior) {
-        cfg.pose_options.has_prior_pose = 1;
-        std::copy_n(prev_R, 9, cfg.pose_options.prior_rotation);
+        cfg.pose_options.has_seed_pose = 1;
+        std::copy_n(prev_R, 9, cfg.pose_options.seed_rotation);
         // Propagate altitude step delta (IMU/altimeter descent prediction from prev_z -> z_agl)
-        cfg.pose_options.prior_translation[0] = prev_t[0];
-        cfg.pose_options.prior_translation[1] = prev_t[1];
-        cfg.pose_options.prior_translation[2] = prev_t[2] - (prev_z - z_agl);
+        cfg.pose_options.seed_translation[0] = prev_t[0];
+        cfg.pose_options.seed_translation[1] = prev_t[1];
+        cfg.pose_options.seed_translation[2] = prev_t[2] - (prev_z - z_agl);
       } else {
-        cfg.pose_options.has_prior_pose = 0;
+        cfg.pose_options.has_seed_pose = 0;
       }
 
       caracal_detection_t d;
@@ -648,7 +644,8 @@ int main() {
       im_u8 = apply_camera_sensor(ink, kW, kH, 1.29, uint32_t(idx));
     }
 
-    caracal::detector det_sess(kW, kH);
+    std::vector<uint8_t> det_sess_arena(caracal_workspace_size(kW, kH));
+    caracal::detector det_sess(kW, kH, det_sess_arena);
     caracal_config_t cfg;
     caracal_config_init(&cfg);
     cfg.profile = CARACAL_SC2;
@@ -758,8 +755,7 @@ int main() {
       int cnt = 0;
       const auto t0 = std::chrono::steady_clock::now();
       watching = true;
-      REQUIRE(caracal_detect(&cfg, {ws_buf.data(), ws_buf.size()}, img.data(),
-                             W, H, W, &det, 1, &cnt) == CARACAL_OK);
+      REQUIRE(caracal_detect(&cfg, {ws_buf.data(), ws_buf.size()}, gray_view(img.data(), W, H, W), &det, 1, &cnt) == CARACAL_OK);
       watching = false;
       const double elapsed_ms =
           std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -801,8 +797,7 @@ int main() {
         caracal_detection_t det;
         caracal_detection_init(&det);
         int cnt = 0;
-        REQUIRE(caracal_detect(&cfg, {ws_buf.data(), ws_buf.size()}, img.data(),
-                               S, S, S, &det, 1, &cnt) == CARACAL_OK);
+        REQUIRE(caracal_detect(&cfg, {ws_buf.data(), ws_buf.size()}, gray_view(img.data(), S, S, S), &det, 1, &cnt) == CARACAL_OK);
         if (cut > -50.0) {
           REQUIRE(cnt == 1 && det.id == 4095 && det.pose_valid);
         } else {
@@ -870,11 +865,9 @@ int main() {
       caracal_detection_init(&d_grd);
       int n_sc2 = 0, n_grd = 0;
       cfg.profile = CARACAL_SC2;
-      REQUIRE(caracal_detect(&cfg, {ws_buf.data(), ws_buf.size()}, im_sc2.data(),
-                             W, H, W, &d_sc2, 1, &n_sc2) == CARACAL_OK);
+      REQUIRE(caracal_detect(&cfg, {ws_buf.data(), ws_buf.size()}, gray_view(im_sc2.data(), W, H, W), &d_sc2, 1, &n_sc2) == CARACAL_OK);
       cfg.profile = CARACAL_GRID;
-      REQUIRE(caracal_detect(&cfg, {ws_buf.data(), ws_buf.size()}, im_grd.data(),
-                             W, H, W, &d_grd, 1, &n_grd) == CARACAL_OK);
+      REQUIRE(caracal_detect(&cfg, {ws_buf.data(), ws_buf.size()}, gray_view(im_grd.data(), W, H, W), &d_grd, 1, &n_grd) == CARACAL_OK);
       REQUIRE(n_sc2 == 1 && d_sc2.id == 195 && d_sc2.mirrored == 1 && d_sc2.pose_valid == 1);
       REQUIRE(n_grd == 1 && d_grd.id == 195 && d_grd.mirrored == 1 && d_grd.pose_valid == 1);
       for (int c = 0; c < 8; ++c)
@@ -888,16 +881,10 @@ int main() {
       cfg.profile = CARACAL_SC2;
       std::vector<caracal_point_t> pts_pose(CARACAL_MAX_POINTS), pts_bh(CARACAL_MAX_POINTS);
       int np_pose = 0, np_bh = 0;
-      REQUIRE(caracal_extract_points(&cfg, {ws_buf.data(), ws_buf.size()},
-                                     im_sc2.data(), W, H, W, &d_sc2,
-                                     pts_pose.data(), CARACAL_MAX_POINTS,
-                                     &np_pose) == CARACAL_OK);
+      REQUIRE(caracal_extract_points(&cfg, {ws_buf.data(), ws_buf.size()}, gray_view(im_sc2.data(), W, H, W), &d_sc2, pts_pose.data(), CARACAL_MAX_POINTS, &np_pose) == CARACAL_OK);
       caracal_detection_t d_bh = d_sc2;
       d_bh.pose_valid = 0;
-      REQUIRE(caracal_extract_points(&cfg, {ws_buf.data(), ws_buf.size()},
-                                     im_sc2.data(), W, H, W, &d_bh,
-                                     pts_bh.data(), CARACAL_MAX_POINTS,
-                                     &np_bh) == CARACAL_OK);
+      REQUIRE(caracal_extract_points(&cfg, {ws_buf.data(), ws_buf.size()}, gray_view(im_sc2.data(), W, H, W), &d_bh, pts_bh.data(), CARACAL_MAX_POINTS, &np_bh) == CARACAL_OK);
       REQUIRE(np_pose >= 20 && np_bh == np_pose);
       for (int i = 0; i < np_pose; ++i) {
         REQUIRE(std::abs(pts_pose[i].obj_x - pts_bh[i].obj_x) < 1e-9);
@@ -998,25 +985,20 @@ int main() {
 
       std::vector<caracal_point_t> pts_3d(CARACAL_MAX_POINTS), pts_2d(CARACAL_MAX_POINTS);
       int n3 = 0, n2 = 0;
-      REQUIRE(caracal_extract_points(&cfg, {ws_buf.data(), ws_buf.size()},
-                                     im.data(), W, H, W, &d_tz, pts_3d.data(),
-                                     CARACAL_MAX_POINTS, &n3) == CARACAL_OK);
+      REQUIRE(caracal_extract_points(&cfg, {ws_buf.data(), ws_buf.size()}, gray_view(im.data(), W, H, W), &d_tz, pts_3d.data(), CARACAL_MAX_POINTS, &n3) == CARACAL_OK);
       d_tz.pose_valid = 0;
-      REQUIRE(caracal_extract_points(&cfg, {ws_buf.data(), ws_buf.size()},
-                                     im.data(), W, H, W, &d_tz, pts_2d.data(),
-                                     CARACAL_MAX_POINTS, &n2) == CARACAL_OK);
+      REQUIRE(caracal_extract_points(&cfg, {ws_buf.data(), ws_buf.size()}, gray_view(im.data(), W, H, W), &d_tz, pts_2d.data(), CARACAL_MAX_POINTS, &n2) == CARACAL_OK);
       REQUIRE(n3 >= 12 && n2 == n3);
 
-      // Also verify full-pipeline caracal_detect with temporal prior at t.z = -0.10
+      // Also verify full-pipeline caracal_detect with temporal seed at t.z = -0.10
       // (exercises tracked pose handoff with board origin behind camera)
-      cfg.pose_options.has_prior_pose = 1;
-      std::memcpy(cfg.pose_options.prior_rotation, d_tz.rotation, sizeof(d_tz.rotation));
-      std::memcpy(cfg.pose_options.prior_translation, d_tz.translation, sizeof(d_tz.translation));
+      cfg.pose_options.has_seed_pose = 1;
+      std::memcpy(cfg.pose_options.seed_rotation, d_tz.rotation, sizeof(d_tz.rotation));
+      std::memcpy(cfg.pose_options.seed_translation, d_tz.translation, sizeof(d_tz.translation));
       caracal_detection_t d_det;
       caracal_detection_init(&d_det);
       int n_det = 0;
-      REQUIRE(caracal_detect(&cfg, {ws_buf.data(), ws_buf.size()}, im.data(),
-                             W, H, W, &d_det, 1, &n_det) == CARACAL_OK);
+      REQUIRE(caracal_detect(&cfg, {ws_buf.data(), ws_buf.size()}, gray_view(im.data(), W, H, W), &d_det, 1, &n_det) == CARACAL_OK);
       REQUIRE(n_det == 1 && d_det.id == 195);
     }
 
@@ -1050,14 +1032,13 @@ int main() {
       caracal_detection_t det;
       caracal_detection_init(&det);
       int cnt = 0;
-      REQUIRE(caracal_detect(&cfg, {ws_buf.data(), ws_buf.size()}, frame.data(),
-                             W, H, W, &det, 1, &cnt) == CARACAL_OK);
+      REQUIRE(caracal_detect(&cfg, {ws_buf.data(), ws_buf.size()}, gray_view(frame.data(), W, H, W), &det, 1, &cnt) == CARACAL_OK);
       REQUIRE(cnt == 1 && det.id == 195);
     }
     std::printf("[SC2 Regressions] ALL ALGEBRAIC & GEOMETRIC CHECKS PASSED!\n");
   }
 
-  // Blind oblique 54-60 deg CARACAL_SC2 pole-polar
+  // Blind oblique 54-60 deg CARACAL_SC2 conic pole
   // perspective disk-center debiasing (pose + point accuracy + board_h parity).
   {
     std::vector<uint8_t> ws_buf(caracal_workspace_size(kW, kH) + 16, 0);
@@ -1163,17 +1144,17 @@ int main() {
       cfg.camera.cx = kCx;
       cfg.camera.cy = kCy;
       if (tc.z_m < 0.15) {
-        // Tier-F (< 12 cm) tracked handoff prior (+0.8 deg, +1.2 mm)
+        // Tier-F (< 12 cm) tracked handoff seed (+0.8 deg, +1.2 mm)
         const double dp = 0.8 * (kPi / 180.0);
         const Mat3 Rp = euler_zyx(tilt * std::cos(yaw * 0.5) + dp,
                                   tilt * std::sin(yaw * 0.5) - dp, yaw + dp);
-        cfg.pose_options.has_prior_pose = 1;
+        cfg.pose_options.has_seed_pose = 1;
         for (int r = 0; r < 3; ++r)
           for (int c = 0; c < 3; ++c)
-            cfg.pose_options.prior_rotation[3 * r + c] = Rp.m[r][c];
-        cfg.pose_options.prior_translation[0] = t[0] + 0.001;
-        cfg.pose_options.prior_translation[1] = t[1] - 0.001;
-        cfg.pose_options.prior_translation[2] = t[2] + 0.001;
+            cfg.pose_options.seed_rotation[3 * r + c] = Rp.m[r][c];
+        cfg.pose_options.seed_translation[0] = t[0] + 0.001;
+        cfg.pose_options.seed_translation[1] = t[1] - 0.001;
+        cfg.pose_options.seed_translation[2] = t[2] + 0.001;
       }
 
       caracal_detection_t det;
@@ -1185,16 +1166,11 @@ int main() {
 
       alloc_calls = 0;
       watching = true;
-      REQUIRE(caracal_detect(&cfg, ws_unaligned, img.data(), kW, kH, kW, &det,
-                             1, &n_det) == CARACAL_OK);
+      REQUIRE(caracal_detect(&cfg, ws_unaligned, gray_view(img.data(), kW, kH, kW), &det, 1, &n_det) == CARACAL_OK);
       REQUIRE(n_det == 1 && det.id == exp_id && det.pose_valid == 1);
-      REQUIRE(caracal_extract_points(&cfg, ws_unaligned, img.data(), kW, kH, kW,
-                                     &det, pts_pose.data(), CARACAL_MAX_POINTS,
-                                     &n_pose) == CARACAL_OK);
+      REQUIRE(caracal_extract_points(&cfg, ws_unaligned, gray_view(img.data(), kW, kH, kW), &det, pts_pose.data(), CARACAL_MAX_POINTS, &n_pose) == CARACAL_OK);
       det.pose_valid = 0;
-      REQUIRE(caracal_extract_points(&cfg, ws_unaligned, img.data(), kW, kH, kW,
-                                     &det, pts_bh.data(), CARACAL_MAX_POINTS,
-                                     &n_bh) == CARACAL_OK);
+      REQUIRE(caracal_extract_points(&cfg, ws_unaligned, gray_view(img.data(), kW, kH, kW), &det, pts_bh.data(), CARACAL_MAX_POINTS, &n_bh) == CARACAL_OK);
       watching = false;
       REQUIRE(alloc_calls == 0);
       REQUIRE(n_pose >= 100);
@@ -1242,7 +1218,7 @@ int main() {
       REQUIRE(rot_deg < tc.max_rot_deg);
       REQUIRE(mean_pt_bias < tc.max_pt_bias_px);
     }
-    std::printf("[SC2 Pole-Polar] Blind oblique 54-60 deg SC2 pole-polar debiasing & board_h parity PASSED!\n");
+    std::printf("[SC2 Conic Pole] Blind oblique 54-60 deg SC2 conic pole debiasing & board_h parity PASSED!\n");
   }
 
   std::printf("ALL CARACAL_SC2 PRODUCTION GATES PASSED!\n");

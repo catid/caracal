@@ -5,7 +5,7 @@ pub use purrfec_caracal_sys as sys;
 use purrfec_caracal_sys as ffi;
 pub use ffi::{Camera, Config, Detection, Point, PoseOptions};
 use std::mem::{size_of, MaybeUninit};
-const _: () = assert!(size_of::<Config>() == 320 && size_of::<Detection>() == 4192);
+const _: () = assert!(size_of::<Config>() == 320 && size_of::<Detection>() == 4200);
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -139,10 +139,7 @@ impl Detector {
             ffi::caracal_extract_points(
                 &self.config,
                 ws,
-                gray.as_ptr(),
-                self.w,
-                self.h,
-                stride,
+                &ffi::Image::gray(gray, self.w, self.h, stride),
                 hit,
                 out.as_mut_ptr(),
                 out.len() as i32,
@@ -184,10 +181,7 @@ impl Detector {
             ffi::caracal_detect(
                 &self.config,
                 ws,
-                gray.as_ptr(),
-                self.w,
-                self.h,
-                stride,
+                &ffi::Image::gray(gray, self.w, self.h, stride),
                 out.as_mut_ptr(),
                 out.len() as i32,
                 &mut n,

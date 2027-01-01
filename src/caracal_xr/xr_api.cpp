@@ -1,3 +1,4 @@
+#include "../caracal/image.hpp"
 #include "vision.hpp"
 
 namespace {
@@ -46,7 +47,7 @@ void caracal_xr_detection_init(caracal_xr_detection_t *out) {
   }
 }
 
-size_t caracal_xr_workspace_size(int w, int h) {
+static size_t gray_workspace_size(int w, int h) {
   if (w < 32 || w > 16384 || h < 32 || h > 16384)
     return 0;
   size_t extra = acquisitionBytes(w,h);
@@ -56,13 +57,24 @@ size_t caracal_xr_workspace_size(int w, int h) {
   return fixed + extra;
 }
 
-caracal_status_t caracal_xr_detect(const caracal_xr_config_t *cfg,
-                                  caracal_workspace_t work, const uint8_t *gray,
-                                  int w, int h, int stride,
-                                  caracal_xr_detection_t *out, int *count) {
+size_t caracal_xr_workspace_size(int w, int h) {
+  return caracal::video::with_luma(gray_workspace_size(w,h), w,h);
+}
+
+caracal_status_t caracal::video::xr_search(bool track_only, const caracal_xr_config_t *cfg,
+                                  caracal_workspace_t work, const caracal_image_t *image,
+                                  caracal_xr_detection_t *out, int *count, int sensor_y, int sensor_height) {
+  caracal_image_t mono{};
+  const auto prepared = caracal::video::prepare(image, work, {cfg,sizeof(*cfg)},
+      {out, sizeof(*out)},
+      count, {}, image ? caracal_xr_workspace_size(image->width,image->height) : 0, mono);
+  if (prepared != CARACAL_OK) return prepared;
+  auto *gray = mono.data;
+  int w=mono.width, h=mono.height, stride=int(mono.stride_bytes);
+
   if (!count)
     return CARACAL_INVALID_ARGUMENT;
-  size_t need = caracal_xr_workspace_size(w,h);
+  size_t need = gray_workspace_size(w,h);
   if (!cfg || !work.data || !out || !gray || !need || stride < w ||
       uint64_t(stride) * h > INT32_MAX) {
     *count = 0;
@@ -78,9 +90,10 @@ caracal_status_t caracal_xr_detect(const caracal_xr_config_t *cfg,
   if (status != CARACAL_OK)
     return status;
   auto opt = cfg->pose_options;
-  if (opt.image_height && opt.image_height != h)
+  if (!sensor_height) sensor_height=h;
+  if (opt.image_height && opt.image_height != sensor_height)
     return CARACAL_INVALID_ARGUMENT;
-  opt.image_height = h;
+  opt.image_height = sensor_height;
   if (cfg->reserved || out->reserved[0] || out->reserved[1] ||
       cfg->backend > CARACAL_WASM_SIMD128 || !geo::camera(cfg->camera) ||
       !geo::options(opt))
@@ -96,13 +109,18 @@ caracal_status_t caracal_xr_detect(const caracal_xr_config_t *cfg,
   const auto &p = profile();
   Check check(cfg->marker);
   Frame frame{p, check, kernels(active), cfg->camera, opt, {gray,w,h,stride},
-              cfg->marker.side_m / p.measured(), ws};
-  if ((opt.has_prior_pose && frame.track(geo::load(opt.prior_rotation, opt.prior_translation))) ||
-      (!frame.budget.exhausted() && frame.acquire(base + sizeof(ws)))) {
+              cfg->marker.side_m / p.measured(), ws, sensor_y};
+  if ((opt.has_seed_pose && frame.track(geo::load(opt.seed_rotation, opt.seed_translation))) ||
+      (!track_only && !frame.budget.exhausted() && frame.acquire(base + sizeof(ws)))) {
     ws.hit.print = cfg->marker.print;
     ws.hit.tenant = cfg->marker.tenant;
     *out = ws.hit;
     *count = 1;
   }
   return CARACAL_OK;
+}
+
+caracal_status_t caracal_xr_detect(const caracal_xr_config_t *cfg, caracal_workspace_t work,
+    const caracal_image_t *image, caracal_xr_detection_t *out, int *count) {
+  return caracal::video::xr_search(false,cfg,work,image,out,count);
 }

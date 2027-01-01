@@ -14,6 +14,10 @@ _Static_assert(sizeof(caracal_data_detection_t)==576 &&
                offsetof(caracal_data_detection_t,payload)==32 &&
                offsetof(caracal_data_detection_t,corners)==96 &&
                offsetof(caracal_data_detection_t,pose)==160, "Data detection");
+static inline caracal_status_t go_data_detect(const caracal_data_config_t *cfg, caracal_workspace_t ws,
+    caracal_image_t im, caracal_data_detection_t *out, int *n) {
+    return caracal_data_detect(cfg, ws, &im, out, n);
+}
 */
 import "C"
 import (
@@ -45,7 +49,7 @@ type DataPrint struct {
 }
 
 type DataOptions struct {
-	Prior                *DataDetection
+	Seed                 *DataDetection
 	ReadoutTime, SigmaPx float64
 	Angular, Linear      [3]float64
 	Backend              int
@@ -55,15 +59,15 @@ type DataOptions struct {
 }
 
 type DataDetection struct {
-	Size, Tenant, PayloadBytes        uint32
-	VerifyCalls, MaskID               uint32
-	Payload                           []byte
-	Corners                           [8]float64
-	Rotation                          [9]float64
-	Translation                       [3]float64
-	RMSE, Ambiguity                   float64
-	Covariance                        [36]float64
-	CovarianceValid                   bool
+	Size, Tenant, PayloadBytes          uint32
+	VerifyCalls, MaskID                 uint32
+	Payload                             []byte
+	Corners                             [8]float64
+	Rotation                            [9]float64
+	Translation                         [3]float64
+	RMSE, Ambiguity                     float64
+	Covariance                          [36]float64
+	CovarianceValid                     bool
 	MatchedMarkers, Inliers, Iterations int
 }
 
@@ -161,15 +165,15 @@ func (r *DataDetector) Detect(gray []byte, stride int, camera Camera, marker Dat
 	marker.write(&c.marker)
 	camera.write(&c.camera)
 	writeMotion(&c.pose_options, options.ReadoutTime, options.SigmaPx, options.Angular, options.Linear)
-	if options.Prior != nil {
-		writePrior(&c.pose_options, options.Prior.Rotation, options.Prior.Translation)
+	if options.Seed != nil {
+		writeSeed(&c.pose_options, options.Seed.Rotation, options.Seed.Translation)
 	}
 	var d C.caracal_data_detection_t
 	C.caracal_data_detection_init(&d)
 	var n C.int
 	r.mu.Lock()
 	ws := C.caracal_workspace_t{data: unsafe.Pointer(&r.scratch[0]), bytes: C.size_t(len(r.scratch))}
-	rc := C.caracal_data_detect(&c, ws, (*C.uint8_t)(&gray[0]), C.int(r.w), C.int(r.h), C.int(stride), &d, &n)
+	rc := C.go_data_detect(&c, ws, C.caracal_image_t{width: C.int32_t(r.w), height: C.int32_t(r.h), data: (*C.uint8_t)(&gray[0]), stride_bytes: C.size_t(stride)}, &d, &n)
 	r.mu.Unlock()
 	if rc != 0 {
 		return nil, errors.New(StatusString(int(rc)))

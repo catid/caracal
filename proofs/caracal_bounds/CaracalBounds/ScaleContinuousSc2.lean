@@ -196,7 +196,7 @@ private theorem sc2ExtractWordY_eq (bitFn : Nat → Nat) (x0 y0 : Nat) :
 
 /-- Theorem `15` (`debruijn_gf8_3x3_dihedral_unique_torus_injectivity`):
     `C_4` rotation group law on `3 x 3` `GF(8)` windows, `36/36` `Z_3 x Z_3` L-triomino (`0x00b`)
-    orientation-phase decoding, `512/512` Order-9 De Bruijn inversion, exact `O(1)` closed-form
+    orientation-offset decoding, `512/512` Order-9 De Bruijn inversion, exact `O(1)` closed-form
     left-inverse recovery across all `512 x 512 x 4 = 1,048,576` oriented windows (covering both
     `64 x 64` Tier M and `256 x 256` Tier F `262,144` windows), and universal zero-collision
     injectivity. -/

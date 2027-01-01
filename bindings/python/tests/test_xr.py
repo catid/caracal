@@ -28,9 +28,9 @@ class TestXR(unittest.TestCase):
                 self.assertEqual(hit.pose.iterations, 2)
                 self.assertTrue(hit.pose.covariance_valid)
                 o = reader.config.pose_options
-                o.has_prior_pose = 1
-                o.prior_translation[:] = hit.pose.pose.translation
-                o.prior_rotation[:] = hit.pose.pose.rotation
+                o.has_seed_pose = 1
+                o.seed_translation[:] = hit.pose.pose.translation
+                o.seed_rotation[:] = hit.pose.pose.rotation
                 self.assertEqual(bytes(reader.detect(memoryview(data)).payload), payload)
                 reader.config.marker.tenant += 1
                 self.assertIsNone(reader.detect(data))

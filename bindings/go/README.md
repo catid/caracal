@@ -56,7 +56,7 @@ func main() {
 	if hit == nil || hit.Payload != payload {
 		log.Fatal("expected Anchor 195")
 	}
-	tracked, err := reader.Detect(gray, n, camera, marker, caracal.XROptions{Prior: hit})
+	tracked, err := reader.Detect(gray, n, camera, marker, caracal.XROptions{Seed: hit})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -80,7 +80,7 @@ For a reproducible public check, use `XRPublic` with a zero `Key`. For a private
 
 Reuse the `XRDetector` for one image size. It serializes access to its scratch buffer. Pass grayscale bytes, the actual row stride in bytes and a calibrated `Camera`. A miss returns `(nil, nil)`. An invalid call returns an error.
 
-Pass the last associated `*XRDetection` in `XROptions.Prior` to try tracking first. Omit it after losing the marker. For rolling shutter, set `ReadoutTime` in seconds and `Angular` and `Linear` in camera axes, in rad/s and m/s respectively.
+Pass the last associated `*XRDetection` in `XROptions.Seed` to try tracking first. Omit it after losing the marker. For rolling shutter, set `ReadoutTime` in seconds and `Angular` and `Linear` in camera axes, in rad/s and m/s respectively.
 
 `Rotation` is row-major and `Translation` is in meters. Use `Points` for measured observations. `ExtrapolatedMask` flags projected `Corners`. `VisibleCells` counts coded cells with evidence, `HardErrors` counts disagreements (at most four) and `Tests` counts exact 40-bit checks (at most 64).
 

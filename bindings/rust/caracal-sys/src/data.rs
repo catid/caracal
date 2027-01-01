@@ -103,10 +103,7 @@ extern "C" {
     pub fn caracal_data_detect(
         c: *const DataConfig,
         workspace: Workspace,
-        gray: *const u8,
-        w: i32,
-        h: i32,
-        stride: i32,
+        image: *const crate::Image,
         out: *mut DataDetection,
         count: *mut i32,
     ) -> i32;

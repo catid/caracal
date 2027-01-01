@@ -116,10 +116,7 @@ extern "C" {
     pub fn caracal_xr_detect(
         c: *const XrConfig,
         workspace: Workspace,
-        gray: *const u8,
-        w: i32,
-        h: i32,
-        stride: i32,
+        image: *const crate::Image,
         d: *mut XrDetection,
         count: *mut i32,
     ) -> i32;

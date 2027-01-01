@@ -42,8 +42,8 @@ class Camera(C.Structure):
 
 
 class PoseOptions(C.Structure):
-    _fields_ = _fields(I, "has_prior_pose image_height") + [
-        ("prior_rotation", D*9), ("prior_translation", D*3), ("readout_time_s", D),
+    _fields_ = _fields(I, "has_seed_pose image_height") + [
+        ("seed_rotation", D*9), ("seed_translation", D*3), ("readout_time_s", D),
         ("ang_vel_rad_s", D*3), ("lin_vel_m_s", D*3), ("sigma_px", D)]
 
 
@@ -63,7 +63,13 @@ class Detection(C.Structure):
         ("corners", D*8), ("rotation", D*9), ("translation", D*3)] + _fields(
         D, "reproj_err_px confidence vtc_bits margin") + [
             ("mesh_xy", D*450), ("pose_ambiguity", D), ("pose_cov", D*36),
-            ("covariance_valid", I), ("profile", I), ("board_h", D*8)]
+            ("covariance_valid", I), ("profile", I), ("board_h", D*8), ("track_id", U), ("age_frames", U)]
+
+
+class Image(C.Structure):
+    _fields_ = [("format", U), ("width", I), ("height", I), ("reserved", U),
+                ("data", P), ("stride_bytes", S), ("uv_data", P),
+                ("uv_stride_bytes", S), ("v_data", P), ("v_stride_bytes", S)]
 
 
 class _Workspace(C.Structure):
@@ -81,14 +87,14 @@ def _fn(name, result, *args):
     return func
 
 
-if _fn("abi_version", U)() != 1 or list(map(C.sizeof, (Config, Detection, RenderOptions))) != [320, 4192, 64]:
+if _fn("abi_version", U)() != 1 or list(map(C.sizeof, (Config, Detection, RenderOptions))) != [320, 4200, 64]:
     raise ImportError("incompatible Caracal ABI")
 
 _init = _fn("config_init", None, P)
 _init_det = _fn("detection_init", None, P)
 _size = _fn("workspace_size", S, I, I)
-_detect = _fn("detect", I, P, _Workspace, P, I, I, I, P, I, P)
-_extract = _fn("extract_points", I, P, _Workspace, P, I, I, I, P, P, I, P)
+_detect = _fn("detect", I, P, _Workspace, P, P, I, P)
+_extract = _fn("extract_points", I, P, _Workspace, P, P, P, I, P)
 _message = _fn("status_string", C.c_char_p, I)
 _render_init = _fn("render_options_init", None, P)
 _render = _fn("render_gray", I, P, P, I, S)
@@ -160,7 +166,7 @@ class Detector:
         points, count = (Point*7573)(), I()
         with self._lock:
             ws = _Workspace(C.addressof(self._scratch), len(self._scratch))
-            _check(_extract(C.byref(self.config), ws, data, w, h, stride, C.byref(detection),
+            _check(_extract(C.byref(self.config), ws, C.byref(Image(0, w, h, 0, C.addressof(data), stride)), C.byref(detection),
                             points, len(points), C.byref(count)))
         return points[:count.value]
 
@@ -185,7 +191,7 @@ class Detector:
         count = I()
         with self._lock:
             ws = _Workspace(C.addressof(self._scratch), len(self._scratch))
-            _check(_detect(C.byref(self.config), ws, data, w, h, stride, result, capacity, C.byref(count)))
+            _check(_detect(C.byref(self.config), ws, C.byref(Image(0, w, h, 0, C.addressof(data), stride)), result, capacity, C.byref(count)))
         return result[:count.value]
 
 EYE_IN_HAND, EYE_TO_HAND = range(2)

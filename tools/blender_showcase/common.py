@@ -389,8 +389,8 @@ def mat_carbon_fiber():
     warp, weft = op('ADD', x, z), op('SUBTRACT', y, z)
     course = op('ADD', op('FLOOR', warp), op('FLOOR', weft))
     over = op('LESS_THAN', op('FLOORED_MODULO', course, 4), 2)
-    phase = _mix(mat, over, warp, weft)
-    dome = op('SINE', op('MULTIPLY', op('FRACT', phase), math.pi))
+    angle_offset = _mix(mat, over, warp, weft)
+    dome = op('SINE', op('MULTIPLY', op('FRACT', angle_offset), math.pi))
     weave = _mix(mat, over, (0.018, 0.026, 0.037, 1), (0.083, 0.104, 0.126, 1))
     _feed(mat, bsdf.inputs['Base Color'], _mix(mat, 0.69, weave, dome, 'MULTIPLY'))
     _feed(mat, bsdf.inputs['Roughness'], _ramp(mat, dome, [(0, 0.51), (1, 0.28)]))
@@ -473,7 +473,7 @@ def _gimbal(root, black, titanium, steel, cyan, flat=False):
     box('Gimbal | ready', (0.009,0.001,0.002), (0,-0.0216,0.021), cyan, root, 0 if flat else 0.0004)
 
 
-def _rotor(mount, direction, phase, black, titanium, copper, steel, blur, blade, lamp, flat=False):
+def _rotor(mount, direction, angle_offset, black, titanium, copper, steel, blur, blade, lamp, flat=False):
     """Motor stack relative to the 65 mm arm axis."""
     b = lambda w: 0 if flat else w
     cylinder('Motor | cradle', 0.024, 0.021, (0,0,0), black, mount, b(0.003))
@@ -496,7 +496,7 @@ def _rotor(mount, direction, phase, black, titanium, copper, steel, blur, blade,
     cylinder('Motor | recess', 0.015, 0.002, (0,0,0.037), black, mount)
     rotor = place('Propeller | shaft', None, (0,0,0.043), mount)
     # Counter-rotating diagonals at just over 5,000 rpm at 24 fps.
-    rotor.driver_add('rotation_euler', 2).driver.expression = f'{phase} + frame * {direction*22.39}'
+    rotor.driver_add('rotation_euler', 2).driver.expression = f'{angle_offset} + frame * {direction*22.39}'
     cylinder('Propeller | spinner', 0.012, 0.013, (0,0,0), black, rotor, b(0.002))
     cylinder('Propeller | lock nut', 0.006, 0.005, (0,0,0.007), steel, rotor, b(0.00065), 6)
     outline = [(0.007,-0.005), (0.027,-0.012), (0.060,-0.013), (0.108,-0.003),
@@ -518,7 +518,7 @@ def build_quadcopter(name_prefix="Drone", flat=False):
     root.empty_display_size = 0.04
     b = lambda w: 0 if flat else w
     if flat:
-        carbon = mat_flat_matte('Drone | flat charcoal', (0.095, 0.118, 0.148))
+        composite = mat_flat_matte('Drone | flat charcoal', (0.095, 0.118, 0.148))
         black = mat_flat_matte('Drone | flat obsidian', (0.048, 0.060, 0.078))
         ti = mat_flat_matte('Drone | flat titanium', (0.32, 0.37, 0.44))
         steel = mat_flat_matte('Drone | flat alloy', (0.64, 0.70, 0.77))
@@ -531,7 +531,7 @@ def build_quadcopter(name_prefix="Drone", flat=False):
         blur = mat_flat_rotor_disc(alpha=0.16)
         blade = mat_flat_translucent('Rotor | flat blade', (0.08, 0.10, 0.14), alpha=0.45)
     else:
-        carbon = mat_carbon_fiber()
+        composite = mat_carbon_fiber()
         black = mat_anodized_metal('Obsidian | matte Al', (0.021,0.029,0.041), 0.46, 0.71)
         ti = mat_anodized_metal('Smoked titanium', (0.185,0.215,0.26), 0.28, 0.92)
         steel = mat_anodized_metal('Turned alloy', (0.61,0.67,0.73), 0.23, 0.93)
@@ -548,16 +548,16 @@ def build_quadcopter(name_prefix="Drone", flat=False):
     _gimbal(root, black, ti, steel, cyan, flat=flat)
     hull = [(-0.039,-0.104), (0.039,-0.104), (0.067,-0.063), (0.061,0.071),
             (0.041,0.101), (-0.041,0.101), (-0.061,0.071), (-0.067,-0.063)]
-    prism('Chassis | keel', hull, 0.014, (0,0,0.047), carbon, root, b(0.004))
+    prism('Chassis | keel', hull, 0.014, (0,0,0.047), composite, root, b(0.004))
     prism('Chassis | avionics', [(x*0.94,y*0.98) for x,y in hull],
           0.029, (0,0,0.065), black, root, b(0.006))
     prism('Chassis | reveal', hull, 0.004, (0,0,0.079), amber, root, b(0.001))
-    prism('Chassis | deck', hull, 0.007, (0,0,0.084), carbon, root, b(0.002))
+    prism('Chassis | deck', hull, 0.007, (0,0,0.084), composite, root, b(0.002))
     hood = [(-0.034,-0.107), (0.034,-0.107), (0.065,-0.056), (0.052,0.023),
             (0.041,0.04), (-0.041,0.04), (-0.052,0.023), (-0.065,-0.056)]
     prism('Canopy | chamfer', hood, 0.026, (0,0,0.096), pearl, root, b(0.008))
     box('Canopy | wind tunnel', (0.047,0.084,0.008), (0,-0.042,0.108),
-        carbon, root, b(0.0035))
+        composite, root, b(0.0035))
     if not flat:
         for i in range(5):
             box('Canopy | vent', (0.035,0.005,0.003), (0,-0.067+i*0.011,0.112),
@@ -568,7 +568,7 @@ def build_quadcopter(name_prefix="Drone", flat=False):
             cyan, root, b(0.0004))
     box('LiPo | cassette', (0.093,0.087,0.036), (0,0.067,0.102), black, root, b(0.006))
     for y in (0.042,0.091):
-        box('LiPo | strap', (0.095,0.013,0.037), (0,y,0.103), carbon, root, b(0.002))
+        box('LiPo | strap', (0.095,0.013,0.037), (0,y,0.103), composite, root, b(0.002))
     path('LiPo | supply', [(0.03,0.108,0.104), (0.031,0.119,0.096),
                           (0.025,0.119,0.075), (0.015,0.093,0.066)], 0.003, amber, root)
     cylinder('GNSS | mast', 0.005, 0.03, (0,0.008,0.126), ti, root, b(0.0008))
@@ -579,7 +579,7 @@ def build_quadcopter(name_prefix="Drone", flat=False):
         for sy in (-1, 1):
             def arm(t):
                 return (sx*t, sy*t, 0.065)
-            tube('Boom | carbon', arm(0.039), arm(0.17), 0.0135, carbon, root, 20 if flat else 32)
+            tube('Boom | composite', arm(0.039), arm(0.17), 0.0135, composite, root, 20 if flat else 32)
             tube('Boom | boot', arm(0.052), arm(0.075), 0.016, ti, root, 16 if flat else 24)
             tube('Boom | collar', arm(0.075), arm(0.079), 0.0161, amber, root, 16 if flat else 24)
             tube('Boom | clamp', arm(0.14), arm(0.164), 0.0157, black, root, 16 if flat else 24)
@@ -589,7 +589,7 @@ def build_quadcopter(name_prefix="Drone", flat=False):
             box('Position lamp', (0.017,0.005,0.006), (sx*0.027,sy*0.104,0.064),
                 led, root, b(0.002))
             tube('Gear | strut', (sx*0.071,sy*0.071,0.059),
-                 (sx*0.145,sy*0.098,-0.048), 0.0058, carbon, root)
+                 (sx*0.145,sy*0.098,-0.048), 0.0058, composite, root)
             tube('Gear | socket', (sx*0.071,sy*0.071,0.059),
                  (sx*0.087,sy*0.077,0.036), 0.0084, ti, root)
             tube('Gear | rubber', (sx*0.145,sy*0.078,-0.048),
@@ -602,7 +602,7 @@ def build_quadcopter(name_prefix="Drone", flat=False):
                     ti, root, 0.0012).rotation_euler.x = -0.28
         skid = [(sx*0.145,y,z) for y,z in [(-0.163,-0.026), (-0.146,-0.042),
                 (-0.129,-0.048), (0.129,-0.048), (0.146,-0.042), (0.163,-0.026)]]
-        path('Gear | swept runner', skid, 0.0053, carbon, root)
+        path('Gear | swept runner', skid, 0.0053, composite, root)
         for tip, near in ((0,1),(-1,-2)):
             tube('Gear | toe', Vector(skid[tip]).lerp(Vector(skid[near]), -0.03), Vector(skid[tip]).lerp(Vector(skid[near]), 0.42),
                  0.0055, amber, root)

@@ -2926,7 +2926,7 @@ SC2_NOINLINE bool decode_framed_from_quad(
 }
 
 // ============================================================================
-// Stage O5 (Tracked Prior), Path A (Rings), Path B (Micro), Path C (Frame)
+// Stage O5 (Tracked Seed), Path A (Rings), Path B (Micro), Path C (Frame)
 // ============================================================================
 struct O5Work {
   BullMicroWork bw;
@@ -4222,9 +4222,9 @@ SC2_NOINLINE bool run_path_c_frame(const uint8_t *gray, int W, int H,
 }
 
 // ============================================================================
-// Pole-Polar Debiased Subpixel Feature Extractor & Metrology Pose Polisher
+// Conic Pole Debiased Subpixel Feature Extractor & Metrology Pose Polisher
 // ============================================================================
-inline bool extract_spot_pole_polar(const uint8_t *gray, int w, int h,
+inline bool extract_spot_conic_pole(const uint8_t *gray, int w, int h,
                                     int stride, bool inv,
                                     const double h_mat[9], double fg_sign,
                                     double un, double vn, double r_disk_u,
@@ -4376,7 +4376,7 @@ SC2_NOINLINE void polish_winning_correspondences(
           if (s <= 13.0 || s >= 650.0)
             continue;
           double um = 0, vm = 0;
-          if (extract_spot_pole_polar(gray, W, H, W, false, h_mat, fg, un, vn, rp,
+          if (extract_spot_conic_pole(gray, W, H, W, false, h_mat, fg, un, vn, rp,
                                       0.082 * ur, 0.048, 0.08 * s * s * 0.0008,
                                       um, vm)) {
             pol_uv[n_pol] = {un, vn};
@@ -4387,7 +4387,7 @@ SC2_NOINLINE void polish_winning_correspondences(
           const uint8_t slot = kAlg.id_cw[io_lock.id & 0xFFF][b] ^ kAlg.ring_wh[j][k];
           const double dun = kRingSlotPos[j][k][slot][0], dvn = kRingSlotPos[j][k][slot][1];
           if (n_pol < 256 &&
-              extract_spot_pole_polar(gray, W, H, W, false, h_mat, fg, dun, dvn,
+              extract_spot_conic_pole(gray, W, H, W, false, h_mat, fg, dun, dvn,
                                       rd, 0.072 * ur, 0.048,
                                       0.08 * s * s * 0.0007, um, vm)) {
             pol_uv[n_pol] = {dun, dvn};
@@ -4451,7 +4451,7 @@ SC2_NOINLINE void polish_winning_correspondences(
           if (tier == 1 && tier_f_cell_punctured(io_lock.id, ix, iy, un, vn))
             continue;
           double um = 0, vm = 0;
-          if (extract_spot_pole_polar(gray, W, H, W, false, h_mat, fg, un, vn,
+          if (extract_spot_conic_pole(gray, W, H, W, false, h_mat, fg, un, vn,
                                       r_disk_u, r_iso_u, 0.040, 0.032, um, vm)) {
             pol_uv[n_pol] = {un, vn};
             pol_px[n_pol] = {um, vm};
@@ -4495,7 +4495,7 @@ SC2_NOINLINE bool detect_sc2_core(
   win_px.init(px_mem, 256);
   Sc2Lock lock{};
 
-  // 0. Optional O5 Tracked Prior Fast Path
+  // 0. Optional O5 Tracked Seed Fast Path
   if (prior_R && prior_t) {
     if (run_o5_tracked(gray, W, H, cam, side_m, *prior_R, *prior_t, phase_arena,
                        win_uv, win_px, lock)) {
@@ -4956,7 +4956,7 @@ SC2_NOINLINE int sc2_detect_one(const caracal_config_t &cfg,
   const Arena phase_arena = arena;
   const bool allow_mir = (cfg.detect_flags & CARACAL_FLAG_ALLOW_MIRRORED) != 0;
   const bool allow_inv = (cfg.detect_flags & CARACAL_FLAG_ALLOW_INVERTED) != 0;
-  const bool has_prior = cfg.pose_options.has_prior_pose != 0;
+  const bool has_prior = cfg.pose_options.has_seed_pose != 0;
 
   auto run_pass = [&](bool inv, bool mir) noexcept -> bool {
     const uint8_t *img = gray;
@@ -4991,10 +4991,10 @@ SC2_NOINLINE int sc2_detect_one(const caracal_config_t &cfg,
     if (has_prior) {
       for (int r = 0; r < 3; ++r)
         for (int c = 0; c < 3; ++c)
-          R_pr.m[r][c] = cfg.pose_options.prior_rotation[3 * r + c];
-      t_pr = {cfg.pose_options.prior_translation[0],
-              cfg.pose_options.prior_translation[1],
-              cfg.pose_options.prior_translation[2]};
+          R_pr.m[r][c] = cfg.pose_options.seed_rotation[3 * r + c];
+      t_pr = {cfg.pose_options.seed_translation[0],
+              cfg.pose_options.seed_translation[1],
+              cfg.pose_options.seed_translation[2]};
       if (mir) {
         // Virtual mirrored image x_flip = (w - 1) - x_orig, object x_mir = -x_obj
         R_pr.m[0][1] = -R_pr.m[0][1];
@@ -5168,7 +5168,7 @@ SC2_NOINLINE int sc2_extract_points(const caracal_config_t &cfg,
                              double min_nm, double &out_u,
                              double &out_v) noexcept -> bool {
     if (can_homog)
-      return extract_spot_pole_polar(gray, w, h, stride, inv, h_mat, fg_sign,
+      return extract_spot_conic_pole(gray, w, h, stride, inv, h_mat, fg_sign,
                                      un, vn, r_disk_u, r_iso_u, dark_fl, min_nm,
                                      out_u, out_v);
     return extract_spot_distorted(un, vn, fallback_r, dark_fl, min_nm, out_u,

@@ -1,6 +1,6 @@
 # Caracal for WebAssembly
 
-The [JavaScript wrapper](caracal.mjs) loads a freestanding SIMD128 or scalar module. Both export all 43 `CARACAL_1.0` C functions and have zero host imports. Choose the module before instantiation. Use [`detect`](../../docs/USAGE.md#7-which-language-interface-should-i-use) for FAR, GRID, ARRAY16 and SC2, `xrDetect` for a single monochrome XR print, or `dataDetect` for 16, 32 and 64-byte printable optical data tags.
+The [JavaScript wrapper](caracal.mjs) loads a freestanding SIMD128 or scalar module. Both export all 61 `CARACAL_1.0` C functions and have zero host imports. Choose the module before instantiation. Use [`detect`](../../docs/USAGE.md#7-which-language-interface-should-i-use) for FAR, GRID, ARRAY16 and SC2, `xrDetect` for a single monochrome XR print, or `dataDetect` for 16, 32 and 64-byte printable optical data tags.
 
 From the repository root, build and test both modules with Clang, LLVM tools, `wasm-ld` and WASI headers. Set `WASI_SYSROOT` if the [build script](../../scripts/build_wasm.sh) needs help finding the headers.
 
@@ -31,7 +31,7 @@ try {
     if (!hit || !hit.payload.every((v, i) => v === payload[i])) {
         throw new Error('expected Anchor 195');
     }
-    const tracked = api.xrDetect(gray, n, n, { marker, camera, prior: hit });
+    const tracked = api.xrDetect(gray, n, n, { marker, camera, seed: hit });
     if (tracked) console.log('Depth', tracked.translation[2].toFixed(3), 'm');
 } finally {
     api.destroy();
@@ -50,7 +50,7 @@ By default `keyMode` is `XRKeyMode.PUBLIC` and you omit `key`. For secret mode, 
 
 Reuse the instance and pass `api.xrDetect(gray, width, height, { marker, camera, stride })` a grayscale `Uint8Array` and calibrated intrinsics. The byte stride defaults to the width. The wrapper copies the frame into its arena. Invalid arguments throw. A miss returns `null`.
 
-For tracking, supply `prior` with a nine-element row-major `rotation` and a three-element `translation` in meters. A previous `XRDetection` has both arrays. Omit the prior when you lose the marker. The [TypeScript declarations](caracal.d.ts) list the optional backend, rolling-shutter and measurement noise settings.
+For tracking, supply `seed` with a nine-element row-major `rotation` and a three-element `translation` in meters. A previous `XRDetection` has both arrays. Omit the seed when you lose the marker. The [TypeScript declarations](caracal.d.ts) list the optional backend, rolling-shutter and measurement noise settings.
 
 `points` holds measured sensor observations. `extrapolated_mask` flags projected `corners`. `visible_cells` counts coded cells with evidence, `hard_errors` counts disagreements (at most four) and `tests` counts exact 40-bit checks (at most 64).
 

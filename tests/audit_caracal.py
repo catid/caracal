@@ -28,12 +28,12 @@ ensure(
     len(EXPECTED_27_EXPORTS) == 27
     and len(EXPECTED_XR_EXPORTS) == 8
     and len(EXPECTED_DATA_EXPORTS) == 8
-    and len(EXPECTED_EXPORTS) == 43,
+    and len(EXPECTED_EXPORTS) == 61,
     "ABI count mismatch",
 )
 ensure(
     parse_map_exports((ROOT / "src/caracal.map").read_text()) == EXPECTED_EXPORTS,
-    "src/caracal.map does not match the frozen 43-symbol single CARACAL_1.0 version node",
+    "src/caracal.map does not match the frozen 61-symbol single CARACAL_1.0 version node",
 )
 ensure(
     parse_exports_list((ROOT / "src/caracal.exports").read_text()) == EXPECTED_EXPORTS,
@@ -222,6 +222,10 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
         member = os.path.basename(raw_path)
         fmt = parts[i + 1].lower()
         asm = parts[i + 2]
+        # With frame pointers omitted, Clang uses %rbp for row pointers
+        # including (%rbp) and (%rbp,%r11). Check every %rsp access and
+        # fixed slots below the frame pointer, as for the FEC kernels.
+        stack_operand = r"(?:%rsp\b|-(?:0x[0-9a-fA-F]+|\d+)\(\s*%rbp\s*\))"
         is_bobcat_fec = "bobcat_fec_" in member
         for leaf in ("avx2", "avx512", "neon", "wasm_simd128"):
             if f"xr_{leaf}." in member:
@@ -312,7 +316,7 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
                         f"Missing AVX-512BW vpaddw/vpsubw in {member}",
                     )
                     spills = re.findall(
-                        r"^[^\n]*(?:%[xyz]mm\d+[^\n]*%(?:rsp|rbp)|%(?:rsp|rbp)[^\n]*%[xyz]mm\d+)[^\n]*$",
+                        rf"^[^\n]*(?:%[xyz]mm\d+[^\n]*{stack_operand}|{stack_operand}[^\n]*%[xyz]mm\d+)[^\n]*$",
                         asm,
                         re.M,
                     )
@@ -327,7 +331,7 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
                         f"Missing AVX2 vpaddw/vpsubw in {member}",
                     )
                     spills = re.findall(
-                        r"^[^\n]*(?:%[xy]mm\d+[^\n]*%(?:rsp|rbp)|%(?:rsp|rbp)[^\n]*%[xy]mm\d+)[^\n]*$",
+                        rf"^[^\n]*(?:%[xy]mm\d+[^\n]*{stack_operand}|{stack_operand}[^\n]*%[xy]mm\d+)[^\n]*$",
                         asm,
                         re.M,
                     )
@@ -343,6 +347,13 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
                 not leaks,
                 f"Non-ARMv8.0-A ISA leak in {member}:\n" + "\n".join(leaks[:5]),
             )
+            hot_asm = asm
+            if "data_vision." in member:
+                functions = re.split(r"(?m)^(?=[0-9a-f]+ <)", asm)
+                hot_asm = "\n".join(
+                    f for f in functions if "::scanline(" in f.partition("\n")[0]
+                )
+                ensure(hot_asm, f"Missing AArch64 scanline sampler in {member}")
             if "neon" in member:
                 if xr:
                     require_hot([r"\bsqadd\s+v\d+\.8h", r"\bsmin\s+v\d+\.8h",
@@ -355,9 +366,10 @@ def audit_object_units(unit_paths, label, expect_wasm_simd128=True):
                     )
                 else:
                     ensure(re.search(r"\bv\d+\.(?:16b|8h|4s)\b", asm), f"Missing NEON vector ops in {member}")
+            if "neon" in member or "data_vision." in member:
                 q_spills = re.findall(
                     r"^[^\n]*(?:\b(?:str|ldr|stp|ldp|stur|ldur|stnp|ldnp)\s+q\d+\b[^\n]*\[(?:sp|x29|fp)\b|\b(?:st|ld)[1-4]\b[^\n]*(?:16b|8h|4s|2d|1q)[^\n]*\[(?:sp|x29|fp)\b)[^\n]*$",
-                    asm,
+                    hot_asm,
                     re.M,
                 )
                 ensure(

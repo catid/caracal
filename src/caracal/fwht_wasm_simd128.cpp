@@ -601,13 +601,13 @@ void data_blur_and_box_wasm_simd128(const uint8_t *gray, int w, int h,
             wasm_f32x4_add(wasm_v128_load(p2 + off), wasm_v128_load(p3 + off)));
       };
       const v128_t v0 = vsum4(4 * lx + 0);
-      const v128_t v1 = vsum4(4 * lx + 4);
-      const v128_t v2 = vsum4(4 * lx + 8);
+      const v128_t sum1 = vsum4(4 * lx + 4);
+      const v128_t sum2 = vsum4(4 * lx + 8);
       const v128_t v3 = vsum4(4 * lx + 12);
-      const v128_t p01 = wasm_f32x4_add(wasm_i32x4_shuffle(v0, v1, 0, 2, 4, 6),
-                                        wasm_i32x4_shuffle(v0, v1, 1, 3, 5, 7));
-      const v128_t p23 = wasm_f32x4_add(wasm_i32x4_shuffle(v2, v3, 0, 2, 4, 6),
-                                        wasm_i32x4_shuffle(v2, v3, 1, 3, 5, 7));
+      const v128_t p01 = wasm_f32x4_add(wasm_i32x4_shuffle(v0, sum1, 0, 2, 4, 6),
+                                        wasm_i32x4_shuffle(v0, sum1, 1, 3, 5, 7));
+      const v128_t p23 = wasm_f32x4_add(wasm_i32x4_shuffle(sum2, v3, 0, 2, 4, 6),
+                                        wasm_i32x4_shuffle(sum2, v3, 1, 3, 5, 7));
       const v128_t q = wasm_f32x4_add(wasm_i32x4_shuffle(p01, p23, 0, 2, 4, 6),
                                       wasm_i32x4_shuffle(p01, p23, 1, 3, 5, 7));
       wasm_v128_store(lrow + lx, wasm_f32x4_mul(q, v0625));
@@ -644,8 +644,14 @@ void data_strip_extrema_wasm_simd128(const float *lo_row_m2, int lw, int count,
     auto acc_row = [&](const float *rp) {
       const v128_t v = wasm_v128_load(rp + i);
       const v128_t m = wasm_f32x4_lt(v, vceil);
+#if defined(__wasm_relaxed_simd__)
+      // f32x4.lt sets all bits or none in each 32-bit lane.
+      mn = wasm_f32x4_min(mn, wasm_i32x4_relaxed_laneselect(v, v255, m));
+      mx = wasm_f32x4_max(mx, wasm_i32x4_relaxed_laneselect(v, vzero, m));
+#else
       mn = wasm_f32x4_min(mn, wasm_v128_bitselect(v, v255, m));
       mx = wasm_f32x4_max(mx, wasm_v128_bitselect(v, vzero, m));
+#endif
     };
     acc_row(r0); acc_row(r1); acc_row(r2); acc_row(r3); acc_row(r4);
     wasm_v128_store(vmin + i, mn);
@@ -703,8 +709,14 @@ caracal_score_t fwht_asym_wasm_simd128(uint8_t *asym_lut,
       v128_t acc_lo_od = wasm_u16x8_const_splat(0);
       for (int g = 0; g < 16; ++g) {
         v128_t nib = wasm_v128_load(asym_lut + size_t(g) * kAsymD4Stride + i);
+#if defined(__wasm_relaxed_simd__)
+        // Each asymmetry group encodes four signs as one nibble.
+        v128_t lo = wasm_i8x16_relaxed_swizzle(wasm_v128_load(lut_lo[g]), nib);
+        v128_t hi = wasm_i8x16_relaxed_swizzle(wasm_v128_load(lut_hi[g]), nib);
+#else
         v128_t lo = wasm_i8x16_swizzle(wasm_v128_load(lut_lo[g]), nib);
         v128_t hi = wasm_i8x16_swizzle(wasm_v128_load(lut_hi[g]), nib);
+#endif
         acc_hi = wasm_i8x16_add(acc_hi, hi);
         acc_lo_ev = wasm_i16x8_add(acc_lo_ev, wasm_v128_and(lo, mask_lo));
         acc_lo_od = wasm_i16x8_add(acc_lo_od, wasm_u16x8_shr(lo, 8));

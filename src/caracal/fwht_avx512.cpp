@@ -245,6 +245,34 @@ void data_strip_extrema_avx512(const float *lo_row_m2, int lw, int count,
     _mm512_mask_storeu_ps(mx5_out + i, tc, _mm512_max_ps(_mm512_max_ps(mx01, mx23), _mm512_maskz_loadu_ps(tc, vmax + i + 4)));
   }
 }
+// Integer shift-and-add. At most 8 x 16 x 255 per lattice element.
+void video_add_avx512(int16_t *sum, uint16_t *mass, const int16_t *in, const uint16_t *weight, int n,
+                      bool extend) noexcept {
+  using V = __m512i;
+  int i = 0;
+  for (; i + 32 <= n; i += 32) {
+    V w = _mm512_loadu_si512(reinterpret_cast<const V *>(weight + i));
+    V v = _mm512_mullo_epi16(w, _mm512_loadu_si512(reinterpret_cast<const V *>(in + i)));
+    if (extend) {
+      v = _mm512_add_epi16(v, _mm512_loadu_si512(reinterpret_cast<const V *>(sum + i)));
+      w = _mm512_add_epi16(w, _mm512_loadu_si512(reinterpret_cast<const V *>(mass + i)));
+    }
+    _mm512_storeu_si512(reinterpret_cast<V *>(sum + i), v);
+    _mm512_storeu_si512(reinterpret_cast<V *>(mass + i), w);
+  }
+  if (i < n) {
+    const __mmask32 m = (__mmask32)((1u << (n - i)) - 1);
+    V w = _mm512_maskz_loadu_epi16(m, weight + i);
+    V v = _mm512_mullo_epi16(w, _mm512_maskz_loadu_epi16(m, in + i));
+    if (extend) {
+      v = _mm512_add_epi16(v, _mm512_maskz_loadu_epi16(m, sum + i));
+      w = _mm512_add_epi16(w, _mm512_maskz_loadu_epi16(m, mass + i));
+    }
+    _mm512_mask_storeu_epi16(sum + i, m, v);
+    _mm512_mask_storeu_epi16(mass + i, m, w);
+  }
+}
+
 } // namespace caracal
 #ifdef CARACAL_POP_AVX512_CLANG
 #pragma clang attribute pop

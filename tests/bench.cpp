@@ -1,3 +1,4 @@
+#include "../tests/image.hpp"
 #include <caracal/caracal.h>
 #include <algorithm>
 #include <chrono>
@@ -27,8 +28,7 @@ int main() {
       }
     auto run = [&]() {
       int count = 0;
-      return caracal_detect(&c, {s.data(), s.size()}, a.data(), n, n, n, &d, 1,
-                            &count) == 0 &&
+      return caracal_detect(&c, {s.data(), s.size()}, gray_view(a.data(), n, n, n), &d, 1, &count) == 0 &&
              count == 1 && d.id == 195 && d.pose_valid;
     };
     if (!run()) {

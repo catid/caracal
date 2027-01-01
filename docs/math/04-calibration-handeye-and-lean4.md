@@ -163,7 +163,7 @@ The solver keeps both [IPPE seeds](03-distortion-pose-and-rig.md#why-can-a-plane
 
 Each pair proposes four combinations. The solver scores a link across **all** synchronized pairs, choosing the better left seed for each one.
 
-It also tests averaged links, using a polar factor for the rotations. The best initialization enters the joint fit.
+It also tests averaged links, using the closest orthogonal matrix for the rotations. The best initialization enters the joint fit.
 
 </details>
 
@@ -207,7 +207,7 @@ Vary the rotation axis. Translations alone, or turns about only one axis, don't 
 
 ### How does the solver estimate rotation and translation?
 
-Taking rotation logarithms gives vectors $`a=\log R_A`$ and $`b=\log R_B`$ related by $`a=R_X b`$. The Park–Martin initializer accumulates $`\sum ab^\mathsf{T}`$, completes a rank-two basis using cofactors and takes a polar factor. It skips rotations within about $`10^{-5}`$ rad of a half-turn in this step because the axis sign is unstable there.
+Taking rotation logarithms gives vectors $`a=\log R_A`$ and $`b=\log R_B`$ related by $`a=R_X b`$. The Park–Martin initializer accumulates $`\sum ab^\mathsf{T}`$, completes a rank-two basis using cofactors and takes the closest orthogonal matrix. It skips rotations within about $`10^{-5}`$ rad of a half-turn in this step because the axis sign is unstable there.
 
 With the rotation fixed, stack the translation equations and solve in least squares.
 

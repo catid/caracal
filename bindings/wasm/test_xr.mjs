@@ -14,7 +14,7 @@ export function testXR(simd, scalar) {
   const n = cells * pitch;
   const camera = {fx: 1400, fy: 1400, cx: (n - 1) / 2, cy: (n - 1) / 2};
   const side_m = 0.14;
-  const prior = {
+  const seed = {
     rotation: [1,0,0,0,1,0,0,0,1],
     translation: [0, 0, side_m * camera.fx / ((cells - 2) * pitch)],
   };
@@ -40,7 +40,7 @@ export function testXR(simd, scalar) {
         for (let row = 0; row < n; ++row) image.fill(98, row * n, row * n + end);
       }
       for (const tracked of [false, true]) {
-        const options = {marker, camera, prior: tracked ? prior : undefined};
+        const options = {marker, camera, seed: tracked ? seed : undefined};
         const hit = simd.xrDetect(image, n, n, options);
         assert.ok(hit, JSON.stringify({print, secret, occluded, tracked}));
         assert.deepEqual(hit, scalar.xrDetect(image, n, n, options));
@@ -57,10 +57,10 @@ export function testXR(simd, scalar) {
         assert.equal(hit.matched_markers, 1);
         assert.ok(hit.covariance_valid && hit.pose_cov[0] > 0);
         assert.ok(hit.points.length >= 6 && hit.points.length === hit.inliers);
-        assert.ok(Math.abs(hit.translation[2] - prior.translation[2]) < .001);
+        assert.ok(Math.abs(hit.translation[2] - seed.translation[2]) < .001);
       }
     }
-    assert.equal(simd.xrDetect(image, n, n, {marker: {...marker, tenant: 3}, camera, prior}), null);
+    assert.equal(simd.xrDetect(image, n, n, {marker: {...marker, tenant: 3}, camera, seed}), null);
     assert.throws(() => simd.xrRender(marker, payload, n - 1), RangeError);
     assert.throws(() => simd.xrDetect(image, n, n, {marker, stride: n + 1, camera}), RangeError);
     assert.throws(() => simd.xrEncodeGrid(marker, payload.slice(1)), TypeError);
@@ -77,7 +77,7 @@ export function testXR(simd, scalar) {
 export async function testNativeXR(binary, data) {
   const {instance: {exports: e}} = await WebAssembly.instantiate(binary, {});
   const config = Math.ceil(Number(e.__heap_base.value) / 64) * 64;
-  const ws = config + 328, count = ws + 8, out = ws + 16, src = out + 2616;
+  const ws = config + 328, count = ws + 8, out = ws + 16, src = out + 2616 + 40;
   let pos = 0;
   for (let i = 0; i < 6; ++i) {
     const w = data.readUInt32LE(pos);
@@ -94,7 +94,8 @@ export async function testNativeXR(binary, data) {
     v.setUint32(ws, scratch, true);
     v.setUint32(ws + 4, size, true);
     e.caracal_xr_detection_init(out);
-    assert.equal(e.caracal_xr_detect(config, ws, src, w, w, w, out, count), 0);
+    new Uint32Array(v.buffer,src-40,10).set([0,w,w,0,src,w,0,0,0,0]);
+    assert.equal(e.caracal_xr_detect(config, ws, src-40, out, count), 0);
     assert.equal(v.getInt32(count, true), 1);
     const expected = data.subarray(pos, pos + 2616);
     const actual = bytes.subarray(out, out + 2616);

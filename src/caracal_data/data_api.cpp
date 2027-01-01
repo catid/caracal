@@ -1,3 +1,4 @@
+#include "../caracal/image.hpp"
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #elif defined(__GNUC__)
@@ -159,7 +160,7 @@ void caracal_data_detection_init(caracal_data_detection_t *out) {
   }
 }
 
-size_t caracal_data_workspace_size(int width, int height) {
+static size_t gray_workspace_size(int width, int height) {
   WorkspaceLayout lay{};
   if (!compute_layout(width, height, lay)) {
     return 0u;
@@ -167,15 +168,24 @@ size_t caracal_data_workspace_size(int width, int height) {
   return static_cast<size_t>(lay.total_bytes);
 }
 
+size_t caracal_data_workspace_size(int w, int h) {
+  return caracal::video::with_luma(gray_workspace_size(w,h), w,h);
+}
+
 caracal_status_t caracal_data_detect(
     const caracal_data_config_t *cfg,
     caracal_workspace_t work,
-    const uint8_t *gray,
-    int w,
-    int h,
-    int stride,
+    const caracal_image_t *image,
     caracal_data_detection_t *out,
     int *count) {
+  caracal_image_t mono{};
+  const auto prepared = caracal::video::prepare(image, work, {cfg,sizeof(*cfg)},
+      {out, sizeof(*out)},
+      count, {}, image ? caracal_data_workspace_size(image->width,image->height) : 0, mono);
+  if (prepared != CARACAL_OK) return prepared;
+  auto *gray = mono.data;
+  int w=mono.width, h=mono.height, stride=int(mono.stride_bytes);
+
   if (!count) {
     return CARACAL_INVALID_ARGUMENT;
   }

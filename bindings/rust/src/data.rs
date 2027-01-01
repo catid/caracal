@@ -167,10 +167,7 @@ impl Detector {
             ffi::caracal_data_detect(
                 &self.config,
                 ws,
-                gray.as_ptr(),
-                self.w,
-                self.h,
-                stride,
+                &ffi::Image::gray(gray, self.w, self.h, stride),
                 &mut hit,
                 &mut n,
             )

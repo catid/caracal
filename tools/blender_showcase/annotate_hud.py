@@ -227,9 +227,9 @@ def _draw_edge_ticks(vdraw, pts, col, tick_len, w_inner, w_casing, max_coord):
             vdraw.ellipse([pt[0] - ri, pt[1] - ri, pt[0] + ri, pt[1] + ri], fill=col)
 
 
-def _draw_scan_sweep(vdraw, pts, col, phase, w_core=28, w_casing=54):
+def _draw_scan_sweep(vdraw, pts, col, angle_offset, w_core=28, w_casing=54):
     """Draw a bold, high-contrast animated optical scan beam (4-5 px core + 2 px dark halo in GIF)."""
-    u = 0.08 + 0.84 * (0.5 - 0.5 * math.cos(phase * math.tau))
+    u = 0.08 + 0.84 * (0.5 - 0.5 * math.cos(angle_offset * math.tau))
     p_left = (pts[0][0] * (1.0 - u) + pts[3][0] * u, pts[0][1] * (1.0 - u) + pts[3][1] * u)
     p_right = (pts[1][0] * (1.0 - u) + pts[2][0] * u, pts[1][1] * (1.0 - u) + pts[2][1] * u)
     L = math.hypot(p_right[0] - p_left[0], p_right[1] - p_left[1])

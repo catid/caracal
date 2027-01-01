@@ -1,10 +1,10 @@
-prefix=${pcfiledir}/../..
-libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
-includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
+prefix=@CARACAL_PC_PREFIX@
+libdir=@CARACAL_PC_LIBDIR@
+includedir=@CARACAL_PC_INCLUDEDIR@
+
 Name: caracal
 Description: Soft-decision fiducial markers and pose estimation
 Version: @PROJECT_VERSION@
-Libs: -L${libdir} -lcaracal
+Libs: -L${libdir} -lcaracal@CARACAL_PC_RUNTIME@
 @CARACAL_PC_PRIVATE@
-Libs.private: -lm
 Cflags: -I${includedir}

@@ -1,3 +1,4 @@
+import {testVideo} from "./test_video.mjs";
 import {readFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {
@@ -54,13 +55,13 @@ assert.equal(apiScalar.available(Backend.WASM_SIMD128), false);
     .trim()
     .split(/\s+/)
     .map(s => s.replace(/^_/, ''));
-  assert.equal(expectedExports.length, 43);
+  assert.equal(expectedExports.length, 61);
   assert.equal(
     expectedExports.filter(x => !x.startsWith('caracal_xr_') && !x.startsWith('caracal_data_')).length,
-    27,
+    33,
   );
-  assert.equal(expectedExports.filter(x => x.startsWith('caracal_xr_')).length, 8);
-  assert.equal(expectedExports.filter(x => x.startsWith('caracal_data_')).length, 8);
+  assert.equal(expectedExports.filter(x => x.startsWith('caracal_xr_')).length, 14);
+  assert.equal(expectedExports.filter(x => x.startsWith('caracal_data_')).length, 14);
   for (const sym of expectedExports) {
     assert.equal(typeof simdInst.exports[sym], 'function', `missing SIMD128 export ${sym}`);
     assert.equal(typeof scalarInst.exports[sym], 'function', `missing Scalar export ${sym}`);
@@ -184,6 +185,8 @@ assert.equal(apiScalar.available(Backend.WASM_SIMD128), false);
 
 testXR(apiSimd, apiScalar);
 testData(apiSimd, apiScalar);
+await testVideo(simdBinary, apiSimd);
+await testVideo(scalarBinary, apiScalar);
 if (process.env.CARACAL_XR_PARITY) {
   const vectors = await readFile(process.env.CARACAL_XR_PARITY);
   await testNativeXR(simdBinary, vectors);
@@ -305,7 +308,7 @@ for (const profile of [Profile.FAR, Profile.GRID]) {
   assert.throws(() => apiSimd.detect(validGray, n, n, {side_m: NaN}), RangeError);
   assert.throws(() => apiSimd.detect(validGray, n, n, {camera: {fx: NaN, fy: 500, cx: 63.5, cy: 63.5}}), RangeError);
   assert.throws(() => apiSimd.detect(validGray, n, n, {camera: {fx: Infinity, fy: 500, cx: 63.5, cy: 63.5}}), RangeError);
-  assert.throws(() => apiSimd.detect(validGray, n, n, {prior: {rotation: [1, 2], translation: [0, 0, 1]}}), RangeError);
+  assert.throws(() => apiSimd.detect(validGray, n, n, {seed: {rotation: [1, 2], translation: [0, 0, 1]}}), RangeError);
   assert.throws(() => apiSimd.score(new Int8Array(63)), RangeError);
   assert.throws(() => apiSimd.undistortPoint({fx: 500, fy: 500, cx: 50, cy: 50}, NaN, 10), RangeError);
 

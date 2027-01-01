@@ -638,7 +638,7 @@ def kD4SelfFreeLift : Fin 8 → Fin 16 → BitVec 16 := fun g b =>
 
 /-! ### `CARACAL_1.0` (`Caracal-SC2`) Pinned `548`-Byte Order-9 De Bruijn & `Z_3 x Z_3` L-Triomino Fixtures -/
 
-/-- Pinned 8 x 64-bit `BitVec 64` chunks of the 512-bit Order-9 binary De Bruijn cycle (`x^9 + x^4 + 1` + `0^9`). -/
+/-- Pinned 8 x 64-bit `BitVec 64` chunks of the 512-bit Order-9 binary De Bruijn sequence (`x^9 + x^4 + 1` + `0^9`). -/
 def kSc2Db9ChunkBv : Nat → BitVec 64
   | 0 => 0x3b2f61aa72188401#64
   | 1 => 0xcac9fb4937e5a851#64
@@ -2193,7 +2193,7 @@ def kSc2Db9Inv (w0 : Nat) : Nat :=
                   else
                     383
 
-/-- O(log 36 = 6-step) balanced binary-tree `Z_3 x Z_3` L-triomino (`0x00b`) orientation & phase decoder. -/
+/-- O(log 36 = 6-step) balanced binary-tree `Z_3 x Z_3` L-triomino (`0x00b`) orientation & offset decoder. -/
 def kSc2OriDecode (mask9 : Nat) : Option (Fin 3 × Fin 3 × Fin 4) :=
   if mask9 ≤ 134 then
     if mask9 ≤ 41 then

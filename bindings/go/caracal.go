@@ -5,6 +5,14 @@ package caracal
 #cgo CFLAGS: -I${SRCDIR}/../../include
 #cgo LDFLAGS: -lcaracal
 #include <caracal/caracal.h>
+static inline caracal_status_t go_detect(const caracal_config_t *cfg, caracal_workspace_t ws,
+    caracal_image_t im, caracal_detection_t *out, int cap, int *n) {
+    return caracal_detect(cfg, ws, &im, out, cap, n);
+}
+static inline caracal_status_t go_extract_points(const caracal_config_t *cfg, caracal_workspace_t ws,
+    caracal_image_t im, const caracal_detection_t *hit, caracal_point_t *out, int cap, int *n) {
+    return caracal_extract_points(cfg, ws, &im, hit, out, cap, n);
+}
 */
 import "C"
 import (
@@ -79,7 +87,7 @@ type Camera struct {
 }
 type Point struct{ ObjX, ObjY, ImgX, ImgY float64 }
 type Options struct {
-	Prior                                  *Detection
+	Seed                                   *Detection
 	ReadoutTime, SigmaPx, OffsetX, OffsetY float64
 	Angular, Linear                        [3]float64
 	ErasureMask                            uint64
@@ -128,13 +136,13 @@ func writeMotion(o *C.caracal_pose_options_t, readout, sigma float64, angular, l
 	}
 }
 
-func writePrior(o *C.caracal_pose_options_t, rotation [9]float64, translation [3]float64) {
-	o.has_prior_pose = 1
+func writeSeed(o *C.caracal_pose_options_t, rotation [9]float64, translation [3]float64) {
+	o.has_seed_pose = 1
 	for i, x := range rotation {
-		o.prior_rotation[i] = C.double(x)
+		o.seed_rotation[i] = C.double(x)
 	}
 	for i, x := range translation {
-		o.prior_translation[i] = C.double(x)
+		o.seed_translation[i] = C.double(x)
 	}
 }
 
@@ -173,8 +181,8 @@ func (r *Detector) DetectWithOptions(gray []byte, stride int, camera Camera, sid
 	cfg.offset_y_px = C.double(options.OffsetY)
 	camera.write(&cfg.camera)
 	writeMotion(&cfg.pose_options, options.ReadoutTime, options.SigmaPx, options.Angular, options.Linear)
-	if options.Prior != nil && options.Prior.PoseValid {
-		writePrior(&cfg.pose_options, options.Prior.Rotation, options.Prior.Translation)
+	if options.Seed != nil && options.Seed.PoseValid {
+		writeSeed(&cfg.pose_options, options.Seed.Rotation, options.Seed.Translation)
 	}
 	if options.RawFlags {
 		cfg.detect_flags = C.uint32_t(options.Flags)
@@ -187,7 +195,7 @@ func (r *Detector) DetectWithOptions(gray []byte, stride int, camera Camera, sid
 	}
 	ws := C.caracal_workspace_t{data: unsafe.Pointer(&r.scratch[0]), bytes: C.size_t(len(r.scratch))}
 	var n C.int
-	rc := C.caracal_detect(&cfg, ws, (*C.uint8_t)(&gray[0]), C.int(r.w), C.int(r.h), C.int(stride), &out[0], C.int(capacity), &n)
+	rc := C.go_detect(&cfg, ws, C.caracal_image_t{width: C.int32_t(r.w), height: C.int32_t(r.h), data: (*C.uint8_t)(&gray[0]), stride_bytes: C.size_t(stride)}, &out[0], C.int(capacity), &n)
 	if rc != 0 {
 		return nil, errors.New(C.GoString(C.caracal_status_string(rc)))
 	}
@@ -204,7 +212,7 @@ func (r *Detector) DetectWithOptions(gray []byte, stride int, camera Camera, sid
 		if options.Points {
 			points := make([]C.caracal_point_t, C.CARACAL_MAX_POINTS)
 			var count C.int
-			rc := C.caracal_extract_points(&cfg, ws, (*C.uint8_t)(&gray[0]), C.int(r.w), C.int(r.h), C.int(stride), d, &points[0], C.int(len(points)), &count)
+			rc := C.go_extract_points(&cfg, ws, C.caracal_image_t{width: C.int32_t(r.w), height: C.int32_t(r.h), data: (*C.uint8_t)(&gray[0]), stride_bytes: C.size_t(stride)}, d, &points[0], C.int(len(points)), &count)
 			if rc != 0 {
 				return nil, errors.New(C.GoString(C.caracal_status_string(rc)))
 			}

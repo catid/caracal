@@ -1,3 +1,4 @@
+#include "../tests/image.hpp"
 #include <caracal/caracal.h>
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n) {
   if (n < 4)
@@ -17,7 +18,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n) {
   for (auto &v : d)
     caracal_detection_init(&v);
   int count;
-  caracal_detect(&c, {mem + 1, sizeof(mem) - 1}, frame, w, h, w, d, 2, &count);
+  caracal_detect(&c, {mem + 1, sizeof(mem) - 1}, gray_view(frame, w, h, w), d, 2, &count);
   caracal_xr_config_t x;
   caracal_xr_config_init(&x);
   x.camera = c.camera;
@@ -41,13 +42,13 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n) {
     x.camera.cx = x.camera.cy = (w-1)*.5;
     x.camera.fx = x.camera.fy = 600;
     auto &o = x.pose_options;
-    o.has_prior_pose = (data[3] >> 6) & 1;
-    o.prior_rotation[0] = o.prior_rotation[4] = o.prior_rotation[8] = 1;
-    o.prior_translation[2] = x.marker.side_m * 600 / (12 * (cells-2));
+    o.has_seed_pose = (data[3] >> 6) & 1;
+    o.seed_rotation[0] = o.seed_rotation[4] = o.seed_rotation[8] = 1;
+    o.seed_translation[2] = x.marker.side_m * 600 / (12 * (cells-2));
   }
   caracal_xr_detection_t hit;
   caracal_xr_detection_init(&hit);
-  if (caracal_xr_detect(&x, {mem+1, sizeof(mem)-1}, frame, w, h, w, &hit, &count))
+  if (caracal_xr_detect(&x, {mem+1, sizeof(mem)-1}, gray_view(frame, w, h, w), &hit, &count))
     __builtin_trap();
   if (count && (count != 1 || hit.hard_errors > 4 || hit.tests > 64 ||
                 hit.point_count > 64 || hit.pose.iterations != 2))

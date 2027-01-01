@@ -241,6 +241,27 @@ void data_strip_extrema_avx2(const float *lo_row_m2, int lw, int count,
     _mm_store_ss(mx5_out + i, _mm_max_ss(_mm_max_ss(mx01, mx23), _mm_load_ss(vmax + i + 4)));
   }
 }
+// Integer shift-and-add. At most 8 x 16 x 255 per lattice element.
+void video_add_avx2(int16_t *sum, uint16_t *mass, const int16_t *in, const uint16_t *weight, int n,
+                    bool extend) noexcept {
+  using V = __m256i;
+  int i = 0;
+  for (; i + 16 <= n; i += 16) {
+    V w = _mm256_loadu_si256(reinterpret_cast<const V *>(weight + i));
+    V v = _mm256_mullo_epi16(w, _mm256_loadu_si256(reinterpret_cast<const V *>(in + i)));
+    if (extend) {
+      v = _mm256_add_epi16(v, _mm256_loadu_si256(reinterpret_cast<const V *>(sum + i)));
+      w = _mm256_add_epi16(w, _mm256_loadu_si256(reinterpret_cast<const V *>(mass + i)));
+    }
+    _mm256_storeu_si256(reinterpret_cast<V *>(sum + i), v);
+    _mm256_storeu_si256(reinterpret_cast<V *>(mass + i), w);
+  }
+  for (; i < n; i++) {
+    sum[i] = int16_t((extend ? sum[i] : 0) + weight[i] * in[i]);
+    mass[i] = uint16_t((extend ? mass[i] : 0) + weight[i]);
+  }
+}
+
 } // namespace caracal
 #ifdef CARACAL_POP_AVX2_CLANG
 #pragma clang attribute pop

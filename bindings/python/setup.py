@@ -121,7 +121,7 @@ def find_bobcat_root(caracal_root: Path, clone_fallback_dir: Path | None = None)
         if _is_complete_bobcat(cand):
             return cand.resolve()
     if clone_fallback_dir is not None:
-        revision = "7203e8f69d71785ebefb8b0de953ae6ee1ecb560"
+        revision = "d2327a945f41dac63ca23947509178a24bbe0af5"
         dest = clone_fallback_dir / f"bobcat_{revision}"
         if not _is_complete_bobcat(dest):
             subprocess.run(["git", "init", "-q", str(dest)], check=True)
@@ -213,7 +213,9 @@ class CaracalBuildExt(build_ext):
                     [
                         cl_exe,
                         *common_cl,
-                        "/UNDEBUG", "/DBOBCAT_BUILDING", "/DBOBCAT_ENABLE_REGIME_LDPC=0",
+                        "/UNDEBUG", "/DBOBCAT_BUILDING",
+                        "/DBOBCAT_ENABLE_REGIME_SHORT=0", "/DBOBCAT_ENABLE_REGIME_TBCC=1",
+                        "/DBOBCAT_ENABLE_REGIME_LDPC=1",
                         f"/I{bobcat_root / 'src' / 'fec'}",
                         "/c",
                         str(src),
@@ -258,7 +260,9 @@ class CaracalBuildExt(build_ext):
 
         bc_common = [
             "-UNDEBUG", "-fno-strict-aliasing", "-fno-tree-vectorize", "-fno-tree-slp-vectorize",
-            "-DBOBCAT_BUILDING", "-DBOBCAT_ENABLE_REGIME_LDPC=0",
+            "-DBOBCAT_BUILDING",
+            "-DBOBCAT_ENABLE_REGIME_SHORT=0", "-DBOBCAT_ENABLE_REGIME_TBCC=1",
+            "-DBOBCAT_ENABLE_REGIME_LDPC=1",
             "-DBOBCAT_HAS_TU_TARGET_FLAGS=1",
             f"-I{bobcat_root / 'src' / 'fec'}",
         ]

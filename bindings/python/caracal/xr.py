@@ -2,7 +2,7 @@
 import ctypes as C
 import threading
 
-from . import Camera, Point, Pose, PoseOptions, _Workspace, _check, _fields, _fn, D, I, P, S, U
+from . import Image, Camera, Point, Pose, PoseOptions, _Workspace, _check, _fields, _fn, D, I, P, S, U
 
 XR_ANCHOR = 1
 XR_PUBLIC, XR_SECRET = range(1, 3)
@@ -68,7 +68,7 @@ _size = _fn("xr_workspace_size", S, I, I)
 _grid = _fn("xr_encode_grid", I, C.POINTER(XRPrint), P, P, S, P)
 _render = _fn("xr_render_gray", I, C.POINTER(XRPrint), P, I, P, I, S)
 _svg = _fn("xr_render_svg", I, C.POINTER(XRPrint), P, P, S, P)
-_detect = _fn("xr_detect", I, C.POINTER(XRConfig), _Workspace, P, I, I, I, P, P)
+_detect = _fn("xr_detect", I, C.POINTER(XRConfig), _Workspace, P, P, P)
 
 
 def xr_encode_grid(marker, payload):
@@ -97,7 +97,7 @@ def xr_render_svg(marker, payload):
 
 
 class XRDetector:
-    """Set config.camera before detection. A pose prior is optional."""
+    """Set config.camera before detection. A pose seed is optional."""
     def __init__(self, width, height, marker):
         if not (32 <= width <= 16384 and 32 <= height <= 16384):
             raise ValueError("invalid XR detector dimensions")
@@ -119,5 +119,5 @@ class XRDetector:
         result, count = XRDetection(), I()
         with self._lock:
             ws = _Workspace(C.addressof(self._scratch), len(self._scratch))
-            _check(_detect(self.config, ws, data, w, h, stride, C.byref(result), C.byref(count)))
+            _check(_detect(self.config, ws, C.byref(Image(0, w, h, 0, C.addressof(data), stride)), C.byref(result), C.byref(count)))
         return result if count.value else None

@@ -2,7 +2,7 @@
   CaracalBounds/VtcH0.lean
   Pillar D (Theorems 08..09):
     08. `vtc_mir_inv_prior_debit_exact`: Exact `+1 / +1` bit `ALLOW_MIRRORED | ALLOW_INVERTED`
-        hypothesis-space prior debit invariance (`14,656 -> 29,312 -> 58,624` active hypotheses
+        hypothesis-space hypothesis debit invariance (`14,656 -> 29,312 -> 58,624` active hypotheses
         compensated identically across all 4 flag combinations by `baseBits + mirBit + invBit`).
     09. `vtc_h0_union_bound_pfa`: Verify-Then-Commit (`VTC`) multi-hypothesis, multi-`beta`-look
         `H0` union + Markov false-accept bound (`2^tau * M_{H0}(accept) <= P_{0,tot}`, i.e.
@@ -17,7 +17,7 @@ import CaracalBounds.Occlusion
 
 namespace CaracalBounds
 
-/-! ### 1. `+1 / +1` Bit `ALLOW_MIRRORED | ALLOW_INVERTED` Prior Debit Invariance (Theorem 08) -/
+/-! ### 1. `+1 / +1` Bit `ALLOW_MIRRORED | ALLOW_INVERTED` Hypothesis Debit Invariance (Theorem 08) -/
 
 theorem vtc_prior_debit_identity (baseHyps baseBits : Nat) (allowMir allowInv : Bool) :
     vtcActiveHypotheses baseHyps allowMir allowInv * 2 ^ baseBits =
@@ -37,7 +37,7 @@ theorem vtc_active_hyps_le_pow_debit (baseHyps baseBits : Nat) (allowMir allowIn
     omega
 
 /-- Theorem 08: Exact `ALLOW_MIRRORED | ALLOW_INVERTED` hypothesis scaling (`14,656 -> 29,312 -> 58,624`)
-    and universal `+1 / +1` bit prior-debit invariance across all 4 flag states. -/
+    and universal `+1 / +1` bit hypothesis-debit invariance across all 4 flag states. -/
 theorem vtc_mir_inv_prior_debit_exact :
     vtcActiveHypotheses (kD4OrbitCount * 4) false false = 14656 ∧
     vtcActiveHypotheses (kD4OrbitCount * 4) true false = 29312 ∧

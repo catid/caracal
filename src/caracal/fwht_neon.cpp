@@ -5,6 +5,119 @@
 #include <utility>
 
 namespace caracal {
+
+// Reuse the six source rows of a four-row band. The largest 4x4 sum is
+// 65280, so both the smooth pixels and the box samples are exact.
+void data_blur_and_box_neon(const uint8_t *gray, int w, int h, int stride, float *sm,
+                            float *lo) noexcept {
+  for (int y = 0; y < h; y += 4) {
+    auto a = gray + ptrdiff_t(y) * stride;
+    auto dst = sm + y * w;
+    int rows = h - y < 4 ? h - y : 4;
+    auto edge = [&](int x) {
+      for (int j = 0; j < rows; j++) {
+        auto row = a + j * stride;
+        int z = row[x] * 16;
+        if (x && x + 1 < w) {
+          auto tap = [x](const uint8_t *p) { return p[x - 1] + 2 * p[x] + p[x + 1]; };
+          z = tap(y + j ? row - stride : row) + 2 * tap(row) +
+              tap(y + j + 1 < h ? row + stride : row);
+        }
+        dst[j * w + x] = z * .0625f;
+      }
+    };
+    if (rows < 4) {
+      for (int x = 0; x < w; ++x)
+        edge(x);
+      break;
+    }
+    auto box = lo + (y / 4) * (w / 4);
+    auto finish = [&](int x) {
+      float sum = 0;
+      for (int j = 0; j < 4; j++) {
+        auto b = dst + j * w + x;
+        sum += b[0] + b[1] + b[2] + b[3];
+      }
+      box[x / 4] = sum * .0625f;
+    };
+    for (int x = 0; x < 4; x++)
+      edge(x);
+    finish(0);
+    int x = 4;
+    for (; x + 8 < w; x += 8) {
+      auto tap = [x](const uint8_t *r) {
+        auto mid = vld1_u8(r + x);
+        return vaddq_u16(vaddl_u8(vld1_u8(r + x - 1), vld1_u8(r + x + 1)), vaddl_u8(mid, mid));
+      };
+      auto r0 = tap(y ? a - stride : a), r1 = tap(a), r2 = tap(a + stride),
+           r3 = tap(a + 2 * stride), r4 = tap(a + 3 * stride),
+           r5 = tap(y + 4 < h ? a + 4 * stride : a + 3 * stride);
+      auto emit = [&](int k, uint16x8_t l, uint16x8_t m, uint16x8_t r) {
+        auto total = vaddq_u16(vaddq_u16(l, r), vshlq_n_u16(m, 1));
+        vst1q_f32(dst + k * w + x, vcvtq_n_f32_u32(vmovl_u16(vget_low_u16(total)), 4));
+        vst1q_f32(dst + k * w + x + 4, vcvtq_n_f32_u32(vmovl_high_u16(total), 4));
+        return total;
+      };
+      auto b0 = emit(0, r0, r1, r2), b1 = emit(1, r1, r2, r3), b2 = emit(2, r2, r3, r4),
+           b3 = emit(3, r3, r4, r5);
+      auto pairs = vpaddlq_u16(vaddq_u16(vaddq_u16(b0, b1), vaddq_u16(b2, b3)));
+      vst1_f32(box + x / 4,
+               vcvt_n_f32_u32(vpadd_u32(vget_low_u32(pairs), vget_high_u32(pairs)), 8));
+    }
+    for (int j = x; j < w; j++)
+      edge(j);
+    for (; x + 4 <= w; x += 4)
+      finish(x);
+  }
+}
+
+void data_strip_extrema_neon(const float *src, int stride, int count, uint32_t ceil_bits,
+                             float *low, float *high, float *mn, float *mx) noexcept {
+  auto limit = vreinterpretq_f32_u32(vdupq_n_u32(ceil_bits));
+  auto white = vdupq_n_f32(255), black = vdupq_n_f32(0);
+  int i = 0;
+  for (; i + 4 <= count + 4; i += 4) {
+    auto a = white, b = black;
+    for (int k = 0; k < 5; k++) {
+      auto z = vld1q_f32(src + k * stride + i);
+      auto keep = vcltq_f32(z, limit);
+      a = vminq_f32(a, z);
+      b = vmaxq_f32(b, vbslq_f32(keep, z, black));
+    }
+    vst1q_f32(low + i, vbslq_f32(vcltq_f32(a, limit), a, white));
+    vst1q_f32(high + i, b);
+  }
+  for (; i < count + 4; i++) {
+    float a = 255, b = 0;
+    for (int k = 0; k < 5; k++) {
+      auto z = src[k * stride + i];
+      if (z < vgetq_lane_f32(limit, 0)) {
+        if (z < a)
+          a = z;
+        if (z > b)
+          b = z;
+      }
+    }
+    low[i] = a;
+    high[i] = b;
+  }
+  i = 0;
+  for (; i + 4 <= count; i += 4) {
+    auto a = vld1q_f32(low + i), b = vld1q_f32(high + i);
+    auto c = vld1q_f32(low + i + 4), d = vld1q_f32(high + i + 4);
+    auto lo1 = vminq_f32(vextq_f32(a, c, 1), vextq_f32(a, c, 2));
+    auto hi1 = vmaxq_f32(vextq_f32(b, d, 1), vextq_f32(b, d, 2));
+    a = vminq_f32(vminq_f32(a, c), vminq_f32(lo1, vextq_f32(a, c, 3)));
+    b = vmaxq_f32(vmaxq_f32(b, d), vmaxq_f32(hi1, vextq_f32(b, d, 3)));
+    vst1q_f32(mn + i, a);
+    vst1q_f32(mx + i, b);
+  }
+  for (; i < count; i++) {
+    mn[i]=vminvq_f32(vminq_f32(vld1q_f32(low+i),vdupq_n_f32(low[i+4])));
+    mx[i]=vmaxvq_f32(vmaxq_f32(vld1q_f32(high+i),vdupq_n_f32(high[i+4])));
+  }
+}
+
 namespace {
 // 8 precomputed 8-lane Walsh rows (128 B in .rodata; coset signs pre-applied to yq = t + 4032!)
 alignas(16) inline constexpr int16_t kWalsh8Row[8][8] = {

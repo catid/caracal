@@ -51,19 +51,26 @@ int main(void){
          caracal_xr_encode_grid(&cfg.marker,id,NULL,0,&cells) || cells!=18 ||
          caracal_xr_render_svg(&cfg.marker,id,NULL,0,&size) || !size ||
          caracal_xr_render_gray(&cfg.marker,id,288,gray,288,sizeof(gray)) ||
-         caracal_xr_detect(&cfg,workspace,gray,288,288,288,&hit,&count) ||
+         caracal_xr_detect(&cfg,workspace,&(caracal_image_t){.width=288,.height=288,.data=gray,.stride_bytes=288},&hit,&count) ||
          count!=1 || hit.payload[0]!=42 ||
          !dneed || dneed>sizeof(scratch) ||
          caracal_data_encode_grid(&dcfg.marker,dpay,16,NULL,0,&dcells) || dcells!=26 ||
          caracal_data_render_svg(&dcfg.marker,dpay,16,NULL,0,&dsvg) || !dsvg ||
          caracal_data_render_gray(&dcfg.marker,dpay,16,260,dgray,260,sizeof(dgray)) ||
-         caracal_data_detect(&dcfg,dws,dgray,260,260,260,&dhit,&dcount) ||
+         caracal_data_detect(&dcfg,dws,&(caracal_image_t){.width=260,.height=260,.data=dgray,.stride_bytes=260},&dhit,&dcount) ||
          dcount!=1 || memcmp(dhit.payload,dpay,16)!=0;
 }
 END
 cat >"$src/main.cpp" <<'END'
 #include <caracal/caracal.hpp>
-int main(){caracal::detector d(640,480);return d.status();}
+#include <vector>
+int main() {
+  std::vector<uint8_t> a(caracal::detector::workspace_size(640,480));
+  caracal::detector d(640,480,a);
+  caracal::detector other(0,0,{});
+  other = std::move(d);
+  return other.status()!=CARACAL_OK || d.status()!=CARACAL_INVALID_ARGUMENT;
+}
 END
 export LD_LIBRARY_PATH="$prefix/lib:$prefix/lib64:${LD_LIBRARY_PATH:-}"
 export PKG_CONFIG_PATH="$(dirname "$(find "$prefix" -name caracal.pc -print -quit)")"

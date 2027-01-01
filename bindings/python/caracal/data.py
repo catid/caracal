@@ -3,7 +3,7 @@ import ctypes as C
 import math
 import threading
 
-from . import Camera, Pose, PoseOptions, _Workspace, _check, _fields, _fn, D, I, P, S, U
+from . import Image, Camera, Pose, PoseOptions, _Workspace, _check, _fields, _fn, D, I, P, S, U
 
 DATA_16B, DATA_32B, DATA_64B = 1, 2, 3
 DATA_PUBLIC, DATA_SECRET = 1, 2
@@ -89,7 +89,7 @@ _size = _fn("data_workspace_size", S, I, I)
 _grid = _fn("data_encode_grid", I, C.POINTER(DataPrint), P, S, P, S, P)
 _render = _fn("data_render_gray", I, C.POINTER(DataPrint), P, S, I, P, I, S)
 _svg = _fn("data_render_svg", I, C.POINTER(DataPrint), P, S, P, S, P)
-_detect = _fn("data_detect", I, C.POINTER(DataConfig), _Workspace, P, I, I, I, P, P)
+_detect = _fn("data_detect", I, C.POINTER(DataConfig), _Workspace, P, P, P)
 
 
 def data_encode_grid(marker, payload):
@@ -150,5 +150,5 @@ class DataDetector:
         result, count = DataDetection(), I()
         with self._lock:
             ws = _Workspace(C.addressof(self._scratch), len(self._scratch))
-            _check(_detect(C.byref(self.config), ws, data, w, h, stride, C.byref(result), C.byref(count)))
+            _check(_detect(C.byref(self.config), ws, C.byref(Image(0, w, h, 0, C.addressof(data), stride)), C.byref(result), C.byref(count)))
         return result if count.value else None

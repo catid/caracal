@@ -43,16 +43,16 @@ func TestXR(t *testing.T) {
 			if err != nil || d == nil || d.Payload != id || d.Tenant != m.Tenant || d.PayloadBits != uint32(p.bits) || !d.CovarianceValid || d.Iterations != 2 || len(d.Points) != d.Inliers || d.Inliers < 6 {
 				t.Fatal("cold", err)
 			}
-			prior := XROptions{Prior: d}
-			d, err = r.Detect(im, w, cam, m, prior)
+			seed := XROptions{Seed: d}
+			d, err = r.Detect(im, w, cam, m, seed)
 			if err != nil || d == nil || d.Payload != id || d.HardErrors != 0 {
 				t.Fatal("tracked", err)
 			}
 			m.Tenant++
-			if d, err = r.Detect(im, w, cam, m, prior); err != nil || d != nil {
+			if d, err = r.Detect(im, w, cam, m, seed); err != nil || d != nil {
 				t.Fatal("wrong tenant", err)
 			}
-			if _, err = r.Detect(im[:w*w-1], w, cam, m, prior); err == nil {
+			if _, err = r.Detect(im[:w*w-1], w, cam, m, seed); err == nil {
 				t.Fatal("short frame")
 			}
 			m.KeyMode = XRSecret

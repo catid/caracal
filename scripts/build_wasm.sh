@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build freestanding 0-import WebAssembly SIMD128 & Scalar modules for the unified CARACAL_1.0 C API.
 # Zero sysroot archives or host imports are linked; cmake/wasm_runtime.c supplies bounded libm/mem primitives.
+# Set WASM_RELAXED_SIMD=ON for an additional *_relaxed_simd128.wasm.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -14,7 +15,7 @@ if [[ -z "$BOBCAT_DIR" ]]; then
     "bindings/python/_csrc/_bobcat" \
     "../bobcat" \
     "build/_deps/bobcat-src" \
-    "$out/_bobcat_7203e8f"; do
+    "$out/_bobcat_d2327a9"; do
     if [[ -f "$cand/include/bobcat/bobcat.h" && -f "$cand/src/fec/detail/fec_unified.inl" ]]; then
       BOBCAT_DIR="$cand"
       break
@@ -22,9 +23,9 @@ if [[ -z "$BOBCAT_DIR" ]]; then
   done
 fi
 if [[ -z "$BOBCAT_DIR" ]]; then
-  BOBCAT_DIR="$out/_bobcat_7203e8f"
+  BOBCAT_DIR="$out/_bobcat_d2327a9"
   git init -q "$BOBCAT_DIR"
-  git -C "$BOBCAT_DIR" fetch --depth 1 https://github.com/catid/bobcat.git 7203e8f69d71785ebefb8b0de953ae6ee1ecb560
+  git -C "$BOBCAT_DIR" fetch --depth 1 https://github.com/catid/bobcat.git d2327a945f41dac63ca23947509178a24bbe0af5
   git -C "$BOBCAT_DIR" checkout -q --detach FETCH_HEAD
 fi
 if [[ ! -f "$BOBCAT_DIR/include/bobcat/bobcat.h" || ! -f "$BOBCAT_DIR/src/fec/detail/fec_unified.inl" ]]; then
@@ -86,7 +87,8 @@ if [[ -n "${WASM_CLANG_RESOURCE_DIR:-}" ]]; then
 fi
 
 compile_variant() {
-  local mode="$1" objdir="$2"
+  local mode="$1" objdir="$2" simd_flag=-mno-relaxed-simd
+  [[ "$mode" == relaxed_simd128 ]] && simd_flag=-mrelaxed-simd
   rm -f "$objdir"/*.o "$objdir"/*.su
   local pids=() pid
   local common_cxx=(
@@ -99,10 +101,11 @@ compile_variant() {
 
   for unit in src/*.cpp src/caracal/*.cpp src/caracal_xr/*.cpp src/caracal_data/*.cpp; do
     [[ "$unit" == *avx* || "$unit" == *neon* ]] && continue
+    local relaxed=-mno-relaxed-simd
     local opts="-mno-simd128" defs=() extra_fp=()
-    if [[ "$mode" == "simd128" ]]; then
+    if [[ "$mode" != scalar ]]; then
       defs+=("-DCARACAL_WASM_SIMD128_ENABLED=1")
-      [[ "$unit" == *wasm_simd128* ]] && opts="-msimd128"
+      [[ "$unit" == *wasm_simd128* ]] && { opts="-msimd128"; relaxed="$simd_flag"; }
     else
       [[ "$unit" == *wasm_simd128* ]] && continue
     fi
@@ -111,7 +114,7 @@ compile_variant() {
     fi
     local target="${unit#src/caracal/}"
     "${common_cxx[@]}" ${defs[@]+"${defs[@]}"} ${extra_fp[@]+"${extra_fp[@]}"} \
-      "$opts" -mno-relaxed-simd -c "$unit" -o "$objdir/${target//\//_}.o" &
+      "$opts" "$relaxed" -c "$unit" -o "$objdir/${target//\//_}.o" &
     pids+=("$!")
     if (( ${#pids[@]} == 8 )); then
       wait "${pids[0]}"
@@ -121,13 +124,13 @@ compile_variant() {
 
   local bc_defs=(
     -I"$BOBCAT_DIR/src/fec" -UNDEBUG -fno-strict-aliasing -fno-tree-vectorize -fno-tree-slp-vectorize
-    -DBOBCAT_ENABLE_REGIME_LDPC=0 -DBOBCAT_HAS_FEC_SCALAR=1
+    -DBOBCAT_ENABLE_REGIME_SHORT=0 -DBOBCAT_ENABLE_REGIME_TBCC=1 -DBOBCAT_ENABLE_REGIME_LDPC=1 -DBOBCAT_HAS_FEC_SCALAR=1
     -DBOBCAT_BUILDING -DBOBCAT_HAS_TU_TARGET_FLAGS=1 -DBOBCAT_HAS_WASM32=1
   )
-  if [[ "$mode" == "simd128" ]]; then
+  if [[ "$mode" != scalar ]]; then
     bc_defs+=(-DBOBCAT_HAS_FEC_WASM_SIMD128=1)
     "${common_cxx[@]}" "${bc_defs[@]}" \
-      -msimd128 -mno-relaxed-simd -x c++ -c "$BOBCAT_DIR/src/fec/bobcat_fec_wasm_simd128.inl" \
+      -msimd128 "$simd_flag" -x c++ -c "$BOBCAT_DIR/src/fec/bobcat_fec_wasm_simd128.inl" \
       -o "$objdir/bobcat_fec_wasm_simd128.o" &
     pids+=("$!")
   fi
@@ -150,6 +153,12 @@ compile_variant scalar  "$out/obj_scalar"
 mapfile -t exports < <(sed s/^_/--export=/ src/caracal.exports)
 "$LD_BIN" --no-entry --strip-all --gc-sections --stack-first -z stack-size=262144 \
   --export=__heap_base --export-memory ${exports[@]+"${exports[@]}"} "$out/obj_simd128"/*.o -o "$out/caracal_simd128.wasm"
+if [[ "${WASM_RELAXED_SIMD:-OFF}" == ON ]]; then
+  mkdir -p "$out/obj_relaxed_simd128"
+  compile_variant relaxed_simd128 "$out/obj_relaxed_simd128"
+  "$LD_BIN" --no-entry --strip-all --gc-sections --stack-first -z stack-size=262144 \
+    --export=__heap_base --export-memory ${exports[@]+"${exports[@]}"} "$out/obj_relaxed_simd128"/*.o -o "$out/caracal_relaxed_simd128.wasm"
+fi
 cp -f "$out/caracal_simd128.wasm" "$out/caracal.wasm"
 "$LD_BIN" --no-entry --strip-all --gc-sections --stack-first -z stack-size=262144 \
   --export=__heap_base --export-memory ${exports[@]+"${exports[@]}"} "$out/obj_scalar"/*.o -o "$out/caracal_scalar.wasm"

@@ -132,7 +132,7 @@ fn resolve_bobcat_root(manifest_dir: &Path, repo_root: &Path, out_dir: &Path) ->
             return cand.canonicalize().unwrap_or(cand);
         }
     }
-    let revision = "7203e8f69d71785ebefb8b0de953ae6ee1ecb560";
+    let revision = "d2327a945f41dac63ca23947509178a24bbe0af5";
     let cloned = out_dir.join(format!("bobcat_{revision}"));
     if !is_bobcat_root(&cloned) {
         fs::create_dir_all(&cloned).expect("create Bobcat source directory");
@@ -448,12 +448,16 @@ fn main() {
     if is_msvc {
         bc_common.push("/UNDEBUG".to_string());
         bc_common.push("/DBOBCAT_BUILDING".to_string());
-        bc_common.push("/DBOBCAT_ENABLE_REGIME_LDPC=0".to_string());
+        bc_common.push("/DBOBCAT_ENABLE_REGIME_SHORT=0".to_string());
+        bc_common.push("/DBOBCAT_ENABLE_REGIME_TBCC=1".to_string());
+        bc_common.push("/DBOBCAT_ENABLE_REGIME_LDPC=1".to_string());
     } else {
         bc_common.extend(["-UNDEBUG", "-fno-strict-aliasing", "-fno-tree-vectorize",
                           "-fno-tree-slp-vectorize"].into_iter().map(str::to_string));
         bc_common.push("-DBOBCAT_BUILDING".to_string());
-        bc_common.push("-DBOBCAT_ENABLE_REGIME_LDPC=0".to_string());
+        bc_common.push("-DBOBCAT_ENABLE_REGIME_SHORT=0".to_string());
+        bc_common.push("-DBOBCAT_ENABLE_REGIME_TBCC=1".to_string());
+        bc_common.push("-DBOBCAT_ENABLE_REGIME_LDPC=1".to_string());
         bc_common.push("-DBOBCAT_HAS_TU_TARGET_FLAGS=1".to_string());
         if is_wasm {
             bc_common.push("-DBOBCAT_HAS_WASM32=1".to_string());

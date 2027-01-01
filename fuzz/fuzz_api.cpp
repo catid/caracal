@@ -1,3 +1,4 @@
+#include "../tests/image.hpp"
 #include <algorithm>
 #include <caracal/caracal.h>
 #include <cmath>
@@ -53,7 +54,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n) {
     s = 0;
   if (s > 64 && s <= INT32_MAX / h)
     w = 0;
-  caracal_detect(&c, {mem, sizeof mem}, buf, w, h, s, &d, 1, &count);
+  caracal_detect(&c, {mem, sizeof mem}, gray_view(buf, w, h, s), &d, 1, &count);
   caracal_xr_config_t x;
   caracal_xr_config_init(&x);
   caracal_xr_detection_t hit;
@@ -76,7 +77,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n) {
   }
   auto before = hit;
   caracal_workspace_t ws{mem + 1, data[0] & 1 ? sizeof(mem) - 1 : size_t(data[0])};
-  caracal_xr_detect(&x, ws, buf, w, h, s, &hit, &count);
+  caracal_xr_detect(&x, ws, gray_view(buf, w, h, s), &hit, &count);
   if (count != 0 || memcmp(&before, &hit, sizeof(hit)))
     __builtin_trap();
   return 0;

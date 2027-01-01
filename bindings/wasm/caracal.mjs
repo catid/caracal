@@ -42,7 +42,11 @@ export const Logo = Object.freeze({NONE: 0, RECT: 1, CIRCLE: 2});
 export const HandMode = Object.freeze({EYE_IN_HAND: 0, EYE_TO_HAND: 1});
 
 const MAX_WASM_ALLOC = 0x7fffff00; // Strictly < 2 GiB ToInt32 sign boundary
-const RESULT_SIZE = 4192;
+const RESULT_SIZE = 4200;
+function grayView(v, src, width, height, stride) {
+  new Uint32Array(v.buffer, src - 40, 10).set([0,width,height,0,src,stride,0,0,0,0]);
+  return src - 40;
+}
 
 // Each instance owns one growable arena with >>> 0 unsigned pointer safety.
 // Zero host imports, zero malloc calls, and strict post-destroy UAF protection.
@@ -161,18 +165,18 @@ export async function createCaracal(binary) {
     const setOpt = (off, val, name) => {
       v.setFloat64((base + off) >>> 0, val === undefined ? 0 : finite(val, name), true);
     };
-    if (options.prior) {
+    if (options.seed) {
       if (
-        !Array.isArray(options.prior.rotation) ||
-        options.prior.rotation.length !== 9 ||
-        !Array.isArray(options.prior.translation) ||
-        options.prior.translation.length !== 3
+        !Array.isArray(options.seed.rotation) ||
+        options.seed.rotation.length !== 9 ||
+        !Array.isArray(options.seed.translation) ||
+        options.seed.translation.length !== 3
       ) {
-        throw new RangeError('prior requires rotation[9] and translation[3]');
+        throw new RangeError('seed requires rotation[9] and translation[3]');
       }
       v.setInt32(base, 1, true);
-      for (let j = 0; j < 9; ++j) setOpt(8 + 8 * j, options.prior.rotation[j], 'prior.rotation');
-      for (let j = 0; j < 3; ++j) setOpt(80 + 8 * j, options.prior.translation[j], 'prior.translation');
+      for (let j = 0; j < 9; ++j) setOpt(8 + 8 * j, options.seed.rotation[j], 'seed.rotation');
+      for (let j = 0; j < 3; ++j) setOpt(80 + 8 * j, options.seed.translation[j], 'seed.translation');
     }
     setOpt(104, options.readout_time_s, 'readout_time_s');
     for (let j = 0; j < 3; ++j) {
@@ -456,7 +460,7 @@ export async function createCaracal(binary) {
             gray.length > height * stride || height * stride > MAX_WASM_ALLOC) {
           throw new RangeError('invalid XR grayscale frame or stride');
         }
-        const src = out + 2616;
+        const src = out + 2616 + 40;
         const scratch = Math.ceil((src + length) / 64) * 64;
         const size = e.caracal_xr_workspace_size(width, height) >>> 0;
         const inWasm = gray.buffer === e.memory.buffer;
@@ -470,7 +474,7 @@ export async function createCaracal(binary) {
         v.setUint32(ws, scratch, true);
         v.setUint32(ws + 4, size, true);
         e.caracal_xr_detection_init(out);
-        check(e.caracal_xr_detect(config, ws, src, width, height, stride, out, countPtr));
+        check(e.caracal_xr_detect(config, ws, grayView(v, src, width, height, stride), out, countPtr));
         if (v.getInt32(countPtr, true) === 0) return null;
         const field = i => v.getUint32(out + i, true);
         const number = i => v.getFloat64(out + i, true);
@@ -535,7 +539,7 @@ export async function createCaracal(binary) {
         ) {
           throw new RangeError('invalid Data tag grayscale frame or stride');
         }
-        const src = out + 576;
+        const src = out + 576 + 40;
         const scratch = Math.ceil((src + length) / 64) * 64;
         const size = e.caracal_data_workspace_size(width, height) >>> 0;
         const inWasm = gray.buffer === e.memory.buffer;
@@ -552,7 +556,7 @@ export async function createCaracal(binary) {
         v.setUint32(ws, scratch, true);
         v.setUint32(ws + 4, size, true);
         e.caracal_data_detection_init(out);
-        check(e.caracal_data_detect(config, ws, src, width, height, stride, out, countPtr));
+        check(e.caracal_data_detect(config, ws, grayView(v, src, width, height, stride), out, countPtr));
         if (v.getInt32(countPtr, true) === 0) return null;
         const field = i => v.getUint32(out + i, true);
         const sfield = i => v.getInt32(out + i, true);
@@ -665,7 +669,7 @@ export async function createCaracal(binary) {
       }
 
       const outBase = (Math.ceil(userBump / 64) * 64) >>> 0;
-      const srcBase = outBase + detBytes;
+      const srcBase = outBase + detBytes + 40;
       const scratchBase = Math.ceil((srcBase + gray.length) / 64) * 64;
       const pointsBase = Math.ceil((scratchBase + wsBytes) / 8) * 8;
       const totalEnd = pointsBase + (options.points ? 7573 * 32 : 0);
@@ -718,11 +722,7 @@ export async function createCaracal(binary) {
       new Uint8Array(v.buffer, src >>> 0, grayLen).set(srcGray);
       check(e.caracal_detect(
         config >>> 0,
-        ws >>> 0,
-        src >>> 0,
-        width,
-        height,
-        stride,
+        ws, grayView(v, src, width, height, stride),
         out >>> 0,
         capacity,
         countPtr >>> 0,
@@ -740,11 +740,7 @@ export async function createCaracal(binary) {
         if (options.points) {
           check(e.caracal_extract_points(
             config >>> 0,
-            ws >>> 0,
-            src >>> 0,
-            width,
-            height,
-            stride,
+            ws, grayView(v, src, width, height, stride),
             p >>> 0,
             points >>> 0,
             7573,
@@ -796,3 +792,15 @@ export async function createCaracal(binary) {
   };
   return api;
 }
+
+/** readBytes(filename) returns a BufferSource, or null if the variant is absent. */
+export async function loadCaracalWasmAuto(readBytes) {
+  for (const tier of ["relaxed_simd128", "simd128", "scalar"]) {
+    const bytes = await readBytes("caracal_" + tier + ".wasm");
+    if (bytes != null && WebAssembly.validate(bytes)) {
+      return { tier, codec: await loadCaracalWasm(bytes) };
+    }
+  }
+  throw new WebAssembly.CompileError("No compatible Caracal module");
+}
+export { createVideo, PixelFormat } from './video.mjs';

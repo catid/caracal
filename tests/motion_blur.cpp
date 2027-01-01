@@ -1,3 +1,4 @@
+#include "../tests/image.hpp"
 // Production Verification & Benchmark Suite for CARACAL_FLAG_MOTION_BLUR:
 // - Zero heap allocations (enforced via -Wl,--wrap=malloc/calloc/realloc/aligned_alloc)
 // - Unaligned caller workspace safety (ws + 1 under ASan/UBSan)
@@ -273,8 +274,7 @@ int main(int argc, char **argv) {
       g_alloc_calls = 0;
       g_watching = true;
       caracal_status_t st =
-          caracal_detect(&cfg, {small_ws.data() + 1, small_need},
-                         small_img.data(), 64, 64, 64, &det, 1, &cnt);
+          caracal_detect(&cfg, {small_ws.data() + 1, small_need}, gray_view(small_img.data(), 64, 64, 64), &det, 1, &cnt);
       g_watching = false;
       REQUIRE(st == CARACAL_OK);
       REQUIRE(cnt == 0);
@@ -306,7 +306,7 @@ int main(int argc, char **argv) {
         g_alloc_calls = 0;
         g_watching = true;
         caracal_status_t st =
-            caracal_detect(&cfg, ws, h0.data(), kW, kH, kW, &det, 1, &cnt);
+            caracal_detect(&cfg, ws, gray_view(h0.data(), kW, kH, kW), &det, 1, &cnt);
         g_watching = false;
         REQUIRE(st == CARACAL_OK);
         REQUIRE(g_alloc_calls == 0);
@@ -357,8 +357,7 @@ int main(int argc, char **argv) {
         int cnt = 0;
         g_alloc_calls = 0;
         g_watching = true;
-        REQUIRE(caracal_detect(&cfg, ws, blurred.data(), kW, kH, kW, &det, 1,
-                               &cnt) == CARACAL_OK);
+        REQUIRE(caracal_detect(&cfg, ws, gray_view(blurred.data(), kW, kH, kW), &det, 1, &cnt) == CARACAL_OK);
         g_watching = false;
         REQUIRE(g_alloc_calls == 0);
         REQUIRE(cnt == 1);
@@ -405,16 +404,14 @@ int main(int argc, char **argv) {
       caracal_detection_init(&det);
       int cnt = 0;
       // Must reject when ALLOW_INVERTED / ALLOW_MIRRORED is OFF
-      REQUIRE(caracal_detect(&cfg, ws, blurred.data(), kW, kH, kW, &det, 1,
-                             &cnt) == CARACAL_OK);
+      REQUIRE(caracal_detect(&cfg, ws, gray_view(blurred.data(), kW, kH, kW), &det, 1, &cnt) == CARACAL_OK);
       REQUIRE(cnt == 0);
 
       // Must recover exact ID when corresponding flag is ON
       cfg.detect_flags |=
           inv ? CARACAL_FLAG_ALLOW_INVERTED : CARACAL_FLAG_ALLOW_MIRRORED;
       caracal_detection_init(&det);
-      REQUIRE(caracal_detect(&cfg, ws, blurred.data(), kW, kH, kW, &det, 1,
-                             &cnt) == CARACAL_OK);
+      REQUIRE(caracal_detect(&cfg, ws, gray_view(blurred.data(), kW, kH, kW), &det, 1, &cnt) == CARACAL_OK);
       REQUIRE(cnt == 1);
       REQUIRE(det.id == 119);
       REQUIRE(det.inverted == (inv ? 1 : 0));
@@ -504,7 +501,7 @@ int main(int argc, char **argv) {
           caracal_detection_init(&det);
           int cnt = 0;
           caracal_status_t st =
-              caracal_detect(&cfg, ws, s.img.data(), kW, kH, kW, &det, 1, &cnt);
+              caracal_detect(&cfg, ws, gray_view(s.img.data(), kW, kH, kW), &det, 1, &cnt);
           REQUIRE(st == CARACAL_OK);
           if (cnt > 0 && det.id == s.id && det.pose_valid) {
             ++locks;
@@ -596,7 +593,7 @@ int main(int argc, char **argv) {
       caracal_detection_init(&det);
       int cnt = 0;
       g_watching = true;
-      REQUIRE(caracal_detect(&cfg, r3_ws, blurred.data(), kW, kH, kW, &det, 1, &cnt) == CARACAL_OK);
+      REQUIRE(caracal_detect(&cfg, r3_ws, gray_view(blurred.data(), kW, kH, kW), &det, 1, &cnt) == CARACAL_OK);
       g_watching = false;
       REQUIRE(g_alloc_calls == 0);
       REQUIRE(cnt == 1 && det.id == 195 && det.pose_valid == 1);
@@ -628,7 +625,7 @@ int main(int argc, char **argv) {
       caracal_detection_init(&det);
       int cnt = 0;
       g_watching = true;
-      REQUIRE(caracal_detect(&cfg, r3_ws, blurred.data(), kW, kH, kW, &det, 1, &cnt) == CARACAL_OK);
+      REQUIRE(caracal_detect(&cfg, r3_ws, gray_view(blurred.data(), kW, kH, kW), &det, 1, &cnt) == CARACAL_OK);
       g_watching = false;
       REQUIRE(g_alloc_calls == 0);
       REQUIRE(cnt == 1 && det.id == 195 && det.mirrored == 1 && det.pose_valid == 1);
@@ -676,8 +673,8 @@ int main(int argc, char **argv) {
         caracal_detection_init(&dm);
         int nu = 0, nm = 0;
         g_watching = true;
-        REQUIRE(caracal_detect(&cfg, r3_ws, blur_u.data(), kW, kH, kW, &du, 1, &nu) == CARACAL_OK);
-        REQUIRE(caracal_detect(&cfg, r3_ws, blur_m.data(), kW, kH, kW, &dm, 1, &nm) == CARACAL_OK);
+        REQUIRE(caracal_detect(&cfg, r3_ws, gray_view(blur_u.data(), kW, kH, kW), &du, 1, &nu) == CARACAL_OK);
+        REQUIRE(caracal_detect(&cfg, r3_ws, gray_view(blur_m.data(), kW, kH, kW), &dm, 1, &nm) == CARACAL_OK);
         g_watching = false;
         REQUIRE(g_alloc_calls == 0);
         REQUIRE(nu == 1 && nm == 1 && du.id == 195 && dm.id == 195 &&
@@ -724,7 +721,7 @@ int main(int argc, char **argv) {
         caracal_detection_init(&d);
       int cnt = 0;
       g_watching = true;
-      REQUIRE(caracal_detect(&cfg, r3_ws, blurred.data(), kW, kH, kW, dets, 4, &cnt) == CARACAL_OK);
+      REQUIRE(caracal_detect(&cfg, r3_ws, gray_view(blurred.data(), kW, kH, kW), dets, 4, &cnt) == CARACAL_OK);
       g_watching = false;
       REQUIRE(g_alloc_calls == 0);
       REQUIRE(cnt == 2);
@@ -760,7 +757,7 @@ int main(int argc, char **argv) {
       caracal_detection_t det;
       caracal_detection_init(&det);
       int cnt = 0;
-      REQUIRE(caracal_detect(&cfg, r3_ws, blurred.data(), kW, kH, kW, &det, 1, &cnt) == CARACAL_OK);
+      REQUIRE(caracal_detect(&cfg, r3_ws, gray_view(blurred.data(), kW, kH, kW), &det, 1, &cnt) == CARACAL_OK);
       REQUIRE(cnt == 1 && det.id == 73);
     }
 
@@ -786,7 +783,7 @@ int main(int argc, char **argv) {
       caracal_detection_init(&det);
       int cnt = 0;
       g_watching = true;
-      REQUIRE(caracal_detect(&cfg, r3_ws, blurred.data(), kW, kH, kW, &det, 1, &cnt) == CARACAL_OK);
+      REQUIRE(caracal_detect(&cfg, r3_ws, gray_view(blurred.data(), kW, kH, kW), &det, 1, &cnt) == CARACAL_OK);
       g_watching = false;
       REQUIRE(g_alloc_calls == 0);
       REQUIRE(cnt == 1 && det.id == 195 && det.pose_valid == 0);
@@ -896,8 +893,7 @@ int main(int argc, char **argv) {
       caracal_detection_init(&det);
       int cnt = 0;
       g_watching = true;
-      REQUIRE(caracal_detect(&cfg, r4_ws, blurred.data(), kW, kH, kW, &det, 1,
-                             &cnt) == CARACAL_OK);
+      REQUIRE(caracal_detect(&cfg, r4_ws, gray_view(blurred.data(), kW, kH, kW), &det, 1, &cnt) == CARACAL_OK);
       g_watching = false;
       REQUIRE(g_alloc_calls == 0);
       REQUIRE(cnt == 1 && det.id == tc.id && det.pose_valid == 1);
@@ -958,8 +954,7 @@ int main(int argc, char **argv) {
         caracal_detection_init(&d);
       int cnt = 0;
       g_watching = true;
-      REQUIRE(caracal_detect(&cfg, r4_ws, blurred.data(), kW, kH, kW, dets, 4,
-                             &cnt) == CARACAL_OK);
+      REQUIRE(caracal_detect(&cfg, r4_ws, gray_view(blurred.data(), kW, kH, kW), dets, 4, &cnt) == CARACAL_OK);
       g_watching = false;
       REQUIRE(g_alloc_calls == 0);
       REQUIRE(cnt == 0);

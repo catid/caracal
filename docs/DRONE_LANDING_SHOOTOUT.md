@@ -12,7 +12,7 @@ They measure the detector with known camera parameters. They don't establish a f
 
 Both GCC and Clang Release runs gave these counts on x86-64. Each success required one returned detection with the correct ID, a valid pose and the error checks described below.
 
-| View | Depth | Prior pose | Observed successes | Test requirement |
+| View | Depth | Seed pose | Observed successes | Test requirement |
 | --- | --- | --- | ---: | --- |
 | Near the center, clean | 12 depths from 50 m to 3 cm | None | 96/96 | 96/96 and Z RMS error ≤ 3.5 µm at 3 cm |
 | Offset 180 mm, clean | 6 depths from 50 cm to 3 cm | None | 96/96 | ≥ 94/96 overall and 16/16 at 3 cm |
@@ -54,7 +54,7 @@ The clean offset set also requires $`\sqrt{\hat q_x^2+\hat q_y^2}\lt0.010`$ m. T
 
 ## What information does tracking receive?
 
-In the dirt sequences, the camera looks at the same offset point at **15, 10, 7, 5 and 3 cm**. The first image has no prior. On later frames the test can reuse the last qualifying rotation and translation, subtracting the **known change in simulated depth** from the predicted Z.
+In the dirt sequences, the camera looks at the same offset point at **15, 10, 7, 5 and 3 cm**. The first image has no seed. On later frames the test can reuse the last qualifying rotation and translation, subtracting the **known change in simulated depth** from the predicted Z.
 
 The test uses ground truth to decide whether a depth estimate qualifies for propagation. It retains the last qualifying pose through a missed frame. ID equality is checked when counting the endpoints.
 

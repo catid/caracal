@@ -1,3 +1,4 @@
+#include "../tests/image.hpp"
 // Deterministic Regression & Zero-Allocation Suite for Radiometric, Grazing, Defocus, and Rolling-Shutter Upgrades:
 //   1. 3-width (+-3, +-9, +-21 px) whitened normal ramp probe & diagonal grazing ARRAY16
 //   2. Censored Tobit radiometry, 8.3:1 cast shadow, Log31/PQ tone curves, & H0 rank martingale
@@ -417,7 +418,7 @@ int main() {
     int before = g_alloc_calls;
     g_watching = true;
     caracal_status_t st =
-        caracal_detect(&cfg, ws, img.data(), W, H, W, &det, 1, &cnt);
+        caracal_detect(&cfg, ws, gray_view(img.data(), W, H, W), &det, 1, &cnt);
     g_watching = false;
     REQUIRE(st == CARACAL_OK);
     REQUIRE(g_alloc_calls == before);

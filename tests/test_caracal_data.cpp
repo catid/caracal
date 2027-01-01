@@ -1,3 +1,4 @@
+#include "../tests/image.hpp"
 #include "caracal/caracal.h"
 #include "caracal/geometry.hpp"
 #include <array>
@@ -117,7 +118,7 @@ struct DataHarness {
     allocations = 0;
     watching = true;
     const caracal_status_t st =
-        caracal_data_detect(&cfg, ws, image.data(), w, h, stride, &hit, &count);
+        caracal_data_detect(&cfg, ws, gray_view(image.data(), w, h, stride), &hit, &count);
     watching = false;
     REQUIRE(scratch.front() == 93u && scratch.back() == 93u);
     REQUIRE(allocations == 0);
@@ -127,7 +128,7 @@ struct DataHarness {
   void expect_reject(caracal_status_t expected) {
     const caracal_data_detection_t snap = hit;
     REQUIRE(run() == expected);
-    REQUIRE(count == 0);
+    REQUIRE(count == (stride<w || stride>INT_MAX/h ? -7 : 0));
     REQUIRE(std::memcmp(&hit, &snap, sizeof(snap)) == 0);
   }
 };
@@ -264,14 +265,10 @@ void test_contract_and_abi() {
   // Null pointers and overlapping spans
   for (int k = 0; k <= 6; ++k) {
     int cnt = 5;
-    const caracal_status_t st = caracal_data_detect(
-        k == 0 ? nullptr : &t.cfg,
-        k == 1 ? caracal_workspace_t{}
+    const caracal_status_t st = caracal_data_detect(k == 0 ? nullptr : &t.cfg, k == 1 ? caracal_workspace_t{}
                : (k == 5 ? caracal_workspace_t{t.image.data(), t.ws.bytes}
                          : (k == 6 ? caracal_workspace_t{t.ws.data, SIZE_MAX}
-                                   : t.ws)),
-        k == 2 ? nullptr : t.image.data(), t.w, t.h, t.stride,
-        k == 3 ? nullptr : &t.hit, k == 4 ? nullptr : &cnt);
+                                   : t.ws)), gray_view(k == 2 ? nullptr : t.image.data(), t.w, t.h, t.stride), k == 3 ? nullptr : &t.hit, k == 4 ? nullptr : &cnt);
     REQUIRE(st == CARACAL_INVALID_ARGUMENT);
   }
 
@@ -815,10 +812,8 @@ void test_projective_torture_and_noise() {
         ++ok;
       }
     }
-    if (std::getenv("CARACAL_DATA_FULL_BENCH")) {
-      std::printf("comb_crop110_glare size=%uB hits=%d/%d\n",
-                  static_cast<unsigned>(si.payload_bytes), ok, comb_trials);
-    }
+    std::printf("comb_crop110_glare size=%uB hits=%d/%d\n",
+                static_cast<unsigned>(si.payload_bytes), ok, comb_trials);
     REQUIRE(ok >= min_hits[vi]);
   }
 

@@ -44,7 +44,7 @@ func TestMetrology(t *testing.T) {
 			if hit.ID != 195 || len(hit.Points) < 4 || !hit.CovarianceValid || !hit.PoseValid || !(hit.Ambiguity >= 1) {
 				t.Fatal(p, frame, hit.ID, len(hit.Points))
 			}
-			opts.Prior = hit
+			opts.Seed = hit
 		}
 	}
 }
@@ -218,12 +218,12 @@ func TestFlagsAndRenderBounds(t *testing.T) {
 	noPose, err := det.DetectWithOptions(blur, w, cam, 0.16, 4, Options{
 		Flags:    FlagMotionBlur,
 		RawFlags: true,
-		Prior:    &noPosePrior,
+		Seed:    &noPoseSeed,
 		Backend:  BackendScalar,
 	})
 	if err != nil || len(noPose) != 2 || noPose[0].PoseValid {
-		t.Fatalf("RawFlags/unvalid Prior check failed: err=%v hits=%+v", err, noPose)
+		t.Fatalf("RawFlags/unvalid Seed check failed: err=%v hits=%+v", err, noPose)
 	}
 }
 
-var noPosePrior = Detection{ID: 41, PoseValid: false}
+var noPoseSeed = Detection{ID: 41, PoseValid: false}

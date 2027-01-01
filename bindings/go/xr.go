@@ -8,6 +8,10 @@ _Static_assert(sizeof(caracal_xr_config_t)==328 && offsetof(caracal_xr_config_t,
 _Static_assert(sizeof(caracal_xr_detection_t)==2616 &&
                offsetof(caracal_xr_detection_t,pose)==144 &&
                offsetof(caracal_xr_detection_t,points)==560, "XR detection");
+static inline caracal_status_t go_xr_detect(const caracal_xr_config_t *cfg, caracal_workspace_t ws,
+    caracal_image_t im, caracal_xr_detection_t *out, int *n) {
+    return caracal_xr_detect(cfg, ws, &im, out, n);
+}
 */
 import "C"
 import (
@@ -31,7 +35,7 @@ type XRPrint struct {
 }
 
 type XROptions struct {
-	Prior                *XRDetection
+	Seed                 *XRDetection
 	ReadoutTime, SigmaPx float64
 	Angular, Linear      [3]float64
 	Backend              int
@@ -133,15 +137,15 @@ func (r *XRDetector) Detect(gray []byte, stride int, camera Camera, marker XRPri
 	marker.write(&c.marker)
 	camera.write(&c.camera)
 	writeMotion(&c.pose_options, options.ReadoutTime, options.SigmaPx, options.Angular, options.Linear)
-	if options.Prior != nil {
-		writePrior(&c.pose_options, options.Prior.Rotation, options.Prior.Translation)
+	if options.Seed != nil {
+		writeSeed(&c.pose_options, options.Seed.Rotation, options.Seed.Translation)
 	}
 	var d C.caracal_xr_detection_t
 	C.caracal_xr_detection_init(&d)
 	var n C.int
 	r.mu.Lock()
 	ws := C.caracal_workspace_t{data: unsafe.Pointer(&r.scratch[0]), bytes: C.size_t(len(r.scratch))}
-	rc := C.caracal_xr_detect(&c, ws, (*C.uint8_t)(&gray[0]), C.int(r.w), C.int(r.h), C.int(stride), &d, &n)
+	rc := C.go_xr_detect(&c, ws, C.caracal_image_t{width: C.int32_t(r.w), height: C.int32_t(r.h), data: (*C.uint8_t)(&gray[0]), stride_bytes: C.size_t(stride)}, &d, &n)
 	r.mu.Unlock()
 	if rc != 0 {
 		return nil, errors.New(StatusString(int(rc)))
