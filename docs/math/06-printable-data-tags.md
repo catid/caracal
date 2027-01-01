@@ -19,7 +19,13 @@ On an $`S \times S`$ grid indexed by $`(x,y)\in(\mathbb{Z}/S\mathbb{Z})^2`$, sca
 \pmod{S}.
 ```
 
-Over the commutative ring $`\mathbb{Z}/S\mathbb{Z}`$, $`A`$ is invertible if and only if its determinant $`\Delta = ad - bc`$ is a unit modulo $`S`$, meaning $`\gcd(\Delta \bmod S, S) = 1`$. When this holds, Cramér's rule $`A^{-1} \equiv \Delta^{-1}\begin{pmatrix}d & -b\\-c & a\end{pmatrix}\pmod S`$ gives an explicit two-sided inverse, so $`(u,v)\mapsto(x,y)`$ is a bijection on all $`S^2`$ grid cells.
+Over the commutative ring $`\mathbb{Z}/S\mathbb{Z}`$, $`A`$ is invertible if and only if its determinant $`\Delta = ad - bc`$ is a unit modulo $`S`$, meaning $`\gcd(\Delta \bmod S, S) = 1`$. When this holds, Cramér's rule gives an explicit two-sided inverse:
+
+```math
+A^{-1} \equiv \Delta^{-1}\begin{pmatrix}d & -b\\-c & a\end{pmatrix}\pmod S,
+```
+
+so $`(u,v)\mapsto(x,y)`$ is a bijection on all $`S^2`$ grid cells.
 
 Skipping the fixed pilot and format cells during that walk produces a sequence $`T[0..N-1]`$ of the $`N`$ coded data cells that visits every data cell once. Consecutive entries can share a row or column after fixed cells are skipped.
 
@@ -70,7 +76,7 @@ c_i = \kappa_i \oplus b_0 \oplus \bigoplus_{r=1}^{4} b_r\, i_{r-1},
 
 Distinct descriptors differ in at least $`8`$ of the $`16`$ format cells. Soft maximum-likelihood correlation over the four candidate masks $`m\in\{0,1,2,3\}`$ for each candidate size recovers `mask_id` and contributes to the orientation lock score.
 
-3. **DC-balanced 2D spatial coset masking:** Large solid ink or paper patches bias local adaptive thresholding and glare histograms. Before printing, [`encode_printed_grid`](../../src/caracal_data/data_print.cpp) evaluates four structured 2D masks $`\mu_m(x,y)\in\{0,1\}`$—checkerboard $`(x+y)\bmod 2`$, horizontal pair-checker $`(\lfloor x/2\rfloor + y)\bmod 2`$, vertical pair-checker $`(x + \lfloor y/2\rfloor)\bmod 2`$, and nonlinear $`((x\oplus y) + (x\mathbin{\&} y))\bmod 2`$—and selects
+3. **DC-balanced 2D spatial coset masking:** Large solid ink or paper patches bias local adaptive thresholding and glare histograms. Before printing, [`encode_printed_grid`](../../src/caracal_data/data_print.cpp) evaluates four structured 2D masks $`\mu_m(x,y)\in\{0,1\}`$—checkerboard $`(x+y)\bmod 2`$, horizontal pair-checker $`(\lfloor x/2\rfloor + y)\bmod 2`$, vertical pair-checker $`(x + \lfloor y/2\rfloor)\bmod 2`$, and nonlinear $`((x\oplus y) + (x\land y))\bmod 2`$—and selects
 
 ```math
 m^* = \arg\min_{m\in\{0,1,2,3\}} \bigl\lvert 2\,\#\text{ink}(m) - S^2 \bigr\rvert,
@@ -155,6 +161,6 @@ Both occluded families pair soft decoding with a 40-bit `SipHash-2-4` verificati
 
 This bound covers one budget. Count each track and each push separately for Data video. Public checks detect accidental errors and offer no guarantee against deliberately constructed labels.
 
-- **Parity-labeled check expansion & visible ball disjointness (`CARACAL_XR_ANCHOR`):** On the smaller `(160, 55)` code, [`check.cpp`](../../src/caracal_xr/check.cpp) applies the involutive parity map $`\phi : \mathbb{F}_2^{40}\to\mathbb{F}_2^{40}`$ that complements all 40 tag bits whenever their parity is odd. Flipping one logical check bit flips its parity and therefore complements the remaining 39 bits, changing **39 of 40** encoder inputs. Before decoding a masked observation with visible support $`V \subseteq \{0,\dots,159\}`$, [`separated`](../../src/caracal_xr/decode.cpp) verifies that every single logical check-bit basis vector maps to a codeword differential of visible weight at least $`9`$ on $`V`$, and [`checkMargin`](../../src/caracal_xr/decode.cpp) separately tests the visible rows of the post-label code matrix (`p.rows[j] & visible`) for strict correlation margin $`2\,\mathrm{wt}(e \mathbin{\&} \delta) \lt \mathrm{wt}(\delta)`$ when visible hard errors $`\mathrm{wt}(e) \gt 0`$. Because accepted candidates satisfy $`\mathrm{wt}_V(e) \le 4`$ and $`4 + 4 \lt 9`$, the radius-4 visible Hamming balls around any two single-check-bit neighbors are disjoint.
+- **Parity-labeled check expansion & visible ball disjointness (`CARACAL_XR_ANCHOR`):** On the smaller `(160, 55)` code, [`check.cpp`](../../src/caracal_xr/check.cpp) applies the involutive parity map $`\phi : \mathbb{F}_2^{40}\to\mathbb{F}_2^{40}`$ that complements all 40 tag bits whenever their parity is odd. Flipping one logical check bit flips its parity and therefore complements the remaining 39 bits, changing **39 of 40** encoder inputs. Before decoding a masked observation with visible support $`V \subseteq \{0,\dots,159\}`$, [`separated`](../../src/caracal_xr/decode.cpp) verifies that every single logical check-bit basis vector maps to a codeword differential of visible weight at least $`9`$ on $`V`$, and [`checkMargin`](../../src/caracal_xr/decode.cpp) separately tests the visible rows of the post-label code matrix (`p.rows[j] & visible`) for strict correlation margin $`2\,\mathrm{wt}(e \land \delta) \lt \mathrm{wt}(\delta)`$ when visible hard errors $`\mathrm{wt}(e) \gt 0`$. Because accepted candidates satisfy $`\mathrm{wt}_V(e) \le 4`$ and $`4 + 4 \lt 9`$, the radius-4 visible Hamming balls around any two single-check-bit neighbors are disjoint.
 
 [Return to the math chapters →](../../math_details.md)
