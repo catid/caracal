@@ -1,4 +1,4 @@
-"""Self-contained C++20 per-TU ISA-isolated setuptools build for purrfec-caracal 1.0.0 (CARACAL_1.0)."""
+"""Self-contained C++20 per-TU ISA-isolated setuptools build for purrfec-caracal 1.1.0 (CARACAL_1.0)."""
 from __future__ import annotations
 
 import os

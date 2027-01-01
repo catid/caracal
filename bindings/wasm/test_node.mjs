@@ -42,7 +42,7 @@ const apiSimd = await createCaracal(simdBinary);
 const apiScalar = await createCaracal(scalarBinary);
 assert.equal(apiSimd.backend, Backend.WASM_SIMD128);
 assert.equal(apiScalar.backend, Backend.SCALAR);
-assert.equal(apiSimd.version, '1.0.0');
+assert.equal(apiSimd.version, '1.1.0');
 assert.equal(apiSimd.abiVersion, 1);
 assert.equal(apiSimd.available(Backend.WASM_SIMD128), true);
 assert.equal(apiScalar.available(Backend.WASM_SIMD128), false);

@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #define CARACAL_VERSION_MAJOR 1
-#define CARACAL_VERSION_MINOR 0
+#define CARACAL_VERSION_MINOR 1
 #define CARACAL_VERSION_PATCH 0
 #define CARACAL_ABI_VERSION 1u
 #define CARACAL_MAX_POINTS 7573

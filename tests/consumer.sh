@@ -46,7 +46,7 @@ int main(void){
   size_t dsvg=0, dneed=caracal_data_workspace_size(260,260);
   caracal_workspace_t dws={scratch, dneed};
 
-  return caracal_abi_version()!=1 || strcmp(caracal_version_string(),"1.0.0")!=0 ||
+  return caracal_abi_version()!=1 || strcmp(caracal_version_string(),"1.1.0")!=0 ||
          !caracal_workspace_size(640,480) || !need || need>sizeof(scratch) ||
          caracal_xr_encode_grid(&cfg.marker,id,NULL,0,&cells) || cells!=18 ||
          caracal_xr_render_svg(&cfg.marker,id,NULL,0,&size) || !size ||
