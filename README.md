@@ -17,6 +17,35 @@ Track a printed marker in 3D even when all four corners leave the camera view. R
 
 ![A clean XR Anchor next to a camera view with 55% covered. The reader estimates the four missing corners from visible interior features.](docs/images/08_caracal_xr_profiles.png)
 
+## How Caracal compares
+
+![Caracal compared with AprilTag 3, OpenCV ArUco, OpenCV AprilTag, OpenCV ChArUco and STag on latency, pose error, hard-case recall and landing descent](docs/images/10_caracal_competitor_comparison.png)
+
+All 22,272 timed evaluations across 6 paired suites ran on one AMD Zen 5 core (Threadripper PRO 9985WX, pinned CPU 24, GCC 13.3 `-O3`). The synthetic pinhole scenes used known camera intrinsics and matched poses, blur and occlusion.
+
+| Detector | 640×480 tilted (ms / mm) | 80° tilt | 4/4 corners hidden / 70% covered | 40 px blur (% / mm) | 50 m → 3 cm landing | 288 clutter frames (FP / crashes) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Caracal FAR | 2.165 / 0.290 | 100% | 67.19% / 0% | 100% / 15.672 | — | 0 / 0 |
+| Caracal GRID | 2.814 / 0.265 | 100% | 100% / 75% | 100% / 5.625 | — | 0 / 0 |
+| Caracal ARRAY16 | 3.519 / 0.014 | 1.56% | 100% / 100% | 70.31% / 2.267 | — | 0 / 0 |
+| Caracal SC2 | 2.670 / 0.076 | 53.12% | — | — | 100% / 99.78% | 0 / 0 |
+| Caracal XR Anchor | 4.813 / 0.040 | — | 0% / 0% | — | — | — |
+| AprilTag 3 (C, dec=1) | 17.370 / 1.099 | 95.31% | 0% / 0% | 0% | — | 0 / 0 |
+| AprilTag 3 (C, dec=2) | 3.914 / 1.097 | 98.44% | — | 29.69% / 4.828 | — | 0 / 0 |
+| AprilTag 3 (recursive) | — | — | — | — | 72.10% / 57.59% | — |
+| OpenCV ArUco 6×6 | 1.483 / 0.652 | 84.38% | 0% / 0% | 95.31% / 71.235 | — | 0 / 0 |
+| OpenCV AprilTag 36h11 | 45.586 / 0.908 | 81.25% | 0% / 0% | 0% | — | 0 / 0 |
+| OpenCV ChArUco 5×5 | 2.396 / 1.110 | 32.81% | 100% / 0% | 0% | — | 0 / 0 |
+| STag HD15 | 4.078 / 1.371 | 0% | 0% / 0% | 0% | — | 0 / 10 |
+
+**OpenCV ArUco was fastest** on clean tilted frames at 1.483 ms with 87.50% recall. STag reached 98.44% recall and all other detectors reached 100%. ARRAY16 had the lowest median position error at 0.014 mm.
+
+Times and position errors are medians. Percentages show recall, with landing measured on-axis / 180 mm off-axis. A dash means no result was reported.
+
+Tilted views use `max_det=1` for FAR, GRID, ARRAY16 and SC2. XR Anchor starts cold and reached 100% recall (0.076 mm) under 50% half-plane occlusion; see the full tables for all nine occlusion masks. The 40 px results for GRID and ARRAY16 include blur recovery.
+
+[Full shootout tables](docs/BENCHMARKS.md#competitor-fiducial-shootout-single-core-same-machine)
+
 ## Which print fits the job?
 
 | Print | Use it for | Capacity |
@@ -78,4 +107,20 @@ One library covers all six marker families, calibration and video. The Linux sha
 
 [API and language bindings](docs/USAGE.md) · [Camera integration](docs/INTEGRATION.md) · [Benchmarks](docs/BENCHMARKS.md) · [Math and proofs](math.md)
 
-[BSD-3-Clause license](License.md) · [Patent pledge](PATENTS.md)
+## Credits
+
+Christopher A. Taylor created Caracal as part of [PurrFEC](https://purrfec.com/). AI research tools, including Google Gemini and OpenAI models, assisted with algorithm exploration, proof search and benchmarking. All [17 Lean 4 theorems](proofs/caracal_bounds/README.md) were machine-checked, and all implementations were independently tested and verified.
+
+### Foundational papers
+
+- **AprilTag** by Olson (2011) and Wang & Olson (2016).
+- **ArUco** by Garrido-Jurado et al. (2014) and **STag** by Benligiray et al. (2019).
+- **Infinitesimal plane-based pose estimation (IPPE)** by Collins & Bartoli (2014).
+- **Camera calibration** by Zhang (2000) and the **wide-angle camera model** by Kannala & Brandt (2006).
+- **Hand-eye calibration** by Tsai & Lenz (1989).
+
+Read PurrFEC’s open technical whitepaper [Scale-Continuous Optical Diodes and Altitude-Continuous Fiducial Markers](https://purrfec.com/papers/05-scale-continuous-optical-diodes-and-fiducials/) · [PDF](https://purrfec.com/papers/05_scale_continuous_optical_diodes_and_fiducials.pdf).
+
+## License
+
+Caracal is released under the [BSD-3-Clause license](License.md) with an irrevocable [patent grant and non-assertion pledge](PATENTS.md).

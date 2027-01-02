@@ -4,7 +4,7 @@ In the [standalone motion test](#when-does-blur-recovery-help), the GRID reader 
 
 These measurements use generated images and known camera parameters. They describe specific inputs to the [C API](USAGE.md). Time your own frames, including the ones with no marker, before choosing a frame budget.
 
-[Printable data tags](#printable-optical-data-tag-benchmarks-16--32--64-b) · [Monochrome XR](#monochrome-xr--2d-toroidal-ztcc-32-benchmarks) · [One frame](#how-long-does-one-frame-take) · [Exposure blur](#when-does-blur-recovery-help) · [Pose](#how-close-is-the-pose-to-the-known-answer) · [Calibration](#how-well-did-the-camera-fits-generalize) · [SC2](#what-range-did-sc2-cover) · [False detections](#what-happened-in-images-without-a-marker)
+[Competitor shootout](#competitor-fiducial-shootout-single-core-same-machine) · [Printable data tags](#printable-optical-data-tag-benchmarks-16--32--64-b) · [Monochrome XR](#monochrome-xr--2d-toroidal-ztcc-32-benchmarks) · [One frame](#how-long-does-one-frame-take) · [Exposure blur](#when-does-blur-recovery-help) · [Pose](#how-close-is-the-pose-to-the-known-answer) · [Calibration](#how-well-did-the-camera-fits-generalize) · [SC2](#what-range-did-sc2-cover) · [False detections](#what-happened-in-images-without-a-marker)
 
 ## How do I run the same workloads?
 
@@ -53,6 +53,180 @@ A centered, aligned ARRAY16 sheet is particularly favorable. The [blur experimen
 For just the codebook search, see the [separate scorer timing](../simd_details.md#5-what-speedup-can-i-measure). A call to `caracal_score` accepts 64 measured votes. It doesn't look for a marker in an image.
 
 </details>
+
+## Competitor Fiducial Shootout (Single Core, Same Machine)
+
+![Caracal compared with AprilTag 3, OpenCV ArUco, OpenCV AprilTag, OpenCV ChArUco and STag across latency, hard-case recall, landing descent and stress pose error](images/10_caracal_competitor_comparison.png)
+
+### Hardware, upstream versions and fairness protocol
+
+The six paired suites produced **280 rows from 22,272 timed detector evaluations**. All runs used one AMD Ryzen Threadripper PRO 9985WX core (Zen 5, Ubuntu 24.04.2), pinned to CPU 24 with `os.sched_setaffinity(0, {24})`. Native builds used GCC 13.3.0 with `-O3 -DNDEBUG`.
+
+| Implementation | Build or dictionary | License |
+| --- | --- | --- |
+| Caracal | `catid/caracal` at `12615fa4`, AVX-512BW | BSD-3-Clause |
+| AprilTag 3.4.5 | `AprilRobotics/apriltag` at `8948f95`, C, `nthreads=1` | BSD-2-Clause |
+| STag HD15 | `bbenligiray/stag` at `53a3667`, C++ | MIT |
+| OpenCV 4.13.0 ArUco | `DICT_6X6_1000` | Apache-2.0 |
+| OpenCV 4.13.0 AprilTag | `DICT_APRILTAG_36h11` | Apache-2.0 |
+| OpenCV 4.13.0 ChArUco | 5×5 board, `DICT_4X4_50` | Apache-2.0 |
+
+OpenCV’s Python binding used `setNumThreads(1)`. For the C AprilTag detector, `dec=1` uses full resolution and `dec=2` halves each image dimension for detection.
+
+The synthetic pinhole renderer used **16 samples per pixel** and known camera intrinsics. Common random numbers paired the 3D poses, optics, masks and motion blur across prints. The results describe these simulated scenes. A different print size, lens or background can change the ranking.
+
+**Recall** counts frames with the correct ID and a valid 3D pose. Timings include misses. Position and rotation errors summarize successful poses only. The median is p50, and p90 and p95 are the 90th and 95th percentiles. A dash indicates that no pose was available to score.
+
+### Suite A — Clean 640×480 tilted views
+
+Each detector saw 128 unoccluded views of a 0.40 m target at 0.85–1.05 m, with 12°–26° tilt and noise σ = 2.5. Caracal can stop at the first detection with `max_det=1` or keep searching for up to eight with `max_det=8`. XR Anchor started cold on each frame.
+
+| Detector and search limit | Recall | p50 / p95 (ms) | FPS at p50 | Position p50 / p90 (mm) | Rotation p50 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Caracal FAR `max_det=1` | 100.00% (128/128) | 2.165 / 3.236 | 461.9 | 0.290 / 0.332 | 0.015° |
+| Caracal SC2 `max_det=1` | 100.00% (128/128) | 2.670 / 5.749 | 374.5 | 0.076 / 0.148 | 0.017° |
+| Caracal GRID `max_det=1` | 100.00% (128/128) | 2.814 / 4.657 | 355.4 | 0.265 / 0.298 | 0.006° |
+| Caracal ARRAY16 `max_det=1` | 100.00% (128/128) | 3.519 / 3.895 | 284.2 | 0.014 / 0.038 | 0.005° |
+| Caracal XR Anchor (cold) | 100.00% (128/128) | 4.813 / 4.935 | 207.8 | 0.040 / 0.095 | 0.015° |
+| Caracal SC2 `max_det=8` | 100.00% (128/128) | 6.005 / 9.724 | 166.5 | 0.076 / 0.148 | 0.017° |
+| Caracal ARRAY16 `max_det=8` | 100.00% (128/128) | 8.511 / 9.266 | 117.5 | 0.014 / 0.038 | 0.005° |
+| Caracal FAR `max_det=8` | 100.00% (128/128) | 11.704 / 13.016 | 85.4 | 0.290 / 0.332 | 0.015° |
+| Caracal GRID `max_det=8` | 100.00% (128/128) | 14.155 / 16.096 | 70.6 | 0.265 / 0.298 | 0.006° |
+| OpenCV ArUco 6×6 | 87.50% (112/128) | 1.483 / 1.530 | 674.3 | 0.652 / 0.882 | 0.088° |
+| OpenCV ChArUco 5×5 | 100.00% (128/128) | 2.396 / 2.634 | 417.4 | 1.110 / 1.213 | 0.082° |
+| AprilTag 3 (C, dec=2) | 100.00% (128/128) | 3.914 / 4.340 | 255.5 | 1.097 / 1.195 | 0.042° |
+| STag HD15 | 98.44% (126/128) | 4.078 / 4.940 | 245.2 | 1.371 / 1.601 | 0.081° |
+| AprilTag 3 (C, dec=1) | 100.00% (128/128) | 17.370 / 18.598 | 57.6 | 1.099 / 1.199 | 0.038° |
+| OpenCV AprilTag 36h11 | 100.00% (128/128) | 45.586 / 53.328 | 21.9 | 0.908 / 0.991 | 0.059° |
+
+**OpenCV ArUco** had the lowest median latency (1.483 ms) and returned 112/128 poses. **FAR** was fastest among the configurations with 128/128 poses (2.165 ms). **ARRAY16** had the smallest median position error (0.014 mm).
+
+**480×480 highlights.** The pixel-aligned and frontal sets each used 128 frames. With `max_det=1`, ARRAY16 took 0.236 ms on the pixel-aligned set and 3.173 ms on the frontal set. SC2 took 1.475 ms and 1.549 ms respectively. On frontal views, AprilTag 3 at `dec=2` took 0.667 ms with 1.607 mm median position error. Recall was 100% in each of these cases.
+
+### Suite B — Extreme grazing tilt from 0° to 80°
+
+Each angle used 64 frames at 640×480 with a 0.50 m target. The angle columns show recall. At 80°, the results include median and p90 position errors and median rotation error.
+
+| Detector | 0° | 45° | 60° | 70° | 75° | 80° | 80° position p50 / p90 (mm) | 80° rotation p50 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Caracal FAR | 100% | 100% | 100% | 100% | 100% | 100% | 0.319 / 0.413 | 0.005° |
+| Caracal GRID | 100% | 100% | 100% | 100% | 100% | 100% | 0.227 / 0.373 | 0.005° |
+| Caracal SC2 | 100% | 100% | 100% | 98.44% | 95.31% | 53.12% | 0.117 / 0.307 | 0.013° |
+| Caracal ARRAY16 | 100% | 100% | 100% | 84.38% | 25% | 1.56% | 0.578 / 0.578 | 0.056° |
+| AprilTag 3 (C, dec=2) | 100% | 100% | 100% | 100% | 100% | 98.44% | 1.057 / 1.114 | 0.069° |
+| AprilTag 3 (C, dec=1) | 100% | 100% | 98.44% | 100% | 100% | 95.31% | 1.055 / 1.106 | 0.068° |
+| OpenCV ArUco 6×6 | 71.88% | 67.19% | 76.56% | 76.56% | 82.81% | 84.38% | 3.220 / 16.450 | 0.404° |
+| OpenCV AprilTag 36h11 | 78.12% | 67.19% | 82.81% | 78.12% | 85.94% | 81.25% | 0.901 / 1.023 | 0.056° |
+| OpenCV ChArUco 5×5 | 100% | 100% | 100% | 100% | 65.62% | 32.81% | 3.496 / 14.257 | 0.445° |
+| STag HD15 | 100% | 4.69% | 0% | 0% | 0% | 0% | — | — |
+
+FAR and GRID returned a pose on every frame. At 80°, AprilTag 3 at `dec=2` retained 98.44% recall. ARRAY16 returned just one pose at that angle, so its median and p90 describe the same frame.
+
+### Suite C — Occlusion and missing outer corners
+
+Each mask used 64 frames at 640×480 with a 0.45 m target. The first five columns count hidden outer corners. The next three give the area covered by a half-plane mask. The last mask covers an interior patch. All entries are recall.
+
+| Detector | 0 | 1 | 2 | 3 | 4 | 30% | 50% | 70% | Blob 20% |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Caracal ARRAY16 | 100% | 100% | 100% | 100% | 100% | 100% | 100% | 100% | 100% |
+| Caracal GRID | 100% | 100% | 100% | 100% | 100% | 100% | 100% | 75% | 100% |
+| Caracal FAR | 100% | 96.88% | 85.94% | 70.31% | 67.19% | 0% | 0% | 0% | 100% |
+| Caracal XR Anchor | 100% | 50% | 0% | 0% | 0% | 48.44% | 100% | 0% | 0% |
+| OpenCV ChArUco 5×5 | 100% | 100% | 100% | 100% | 100% | 100% | 54.69% | 0% | 100% |
+| STag HD15 | 100% | 85.94% | 0% | 0% | 0% | 23.44% | 0% | 0% | 1.56% |
+| AprilTag 3 (C, dec=1) | 100% | 0% | 0% | 0% | 0% | 0% | 0% | 0% | 0% |
+| OpenCV AprilTag 36h11 | 98.44% | 0% | 0% | 0% | 0% | 0% | 0% | 0% | 0% |
+| OpenCV ArUco 6×6 | 87.50% | 0% | 0% | 0% | 0% | 0% | 0% | 0% | 0% |
+
+- **ARRAY16** kept 100% recall with all four corners hidden (0.222 mm median position error) and with 70% of the print covered (1.893 mm).
+- **OpenCV ChArUco** also reached 100% with all four corners hidden. Half-plane recall fell to 54.69% at 50% coverage and 0% at 70%.
+- **XR Anchor** reached 100% recall with 0.076 mm median position error at 50% coverage. The 30% mask gave 48.44% recall. Mask placement matters as well as area.
+
+### Suite D — Heavy linear motion blur from 0 to 40 px at 800×800
+
+Each blur length used 64 views of a 0.40 m target. The first four columns give recall. Rows marked “+ recovery” enable `CARACAL_FLAG_MOTION_BLUR`. The [standalone motion test](#when-does-blur-recovery-help) uses a separate set of scenes.
+
+| Detector | 0 px | 10 px | 20 px | 40 px | 40 px position p50 / p90 (mm) | 40 px rotation p50 | 40 px time p50 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Caracal GRID + recovery | 100% | 100% | 100% | 100% | 5.625 / 7.912 | 0.838° | 12.295 |
+| Caracal GRID | 100% | 100% | 100% | 100% | 59.664 / 96.747 | 1.890° | 9.967 |
+| Caracal ARRAY16 + recovery | 100% | 98.44% | 98.44% | 70.31% | 2.267 / 12.974 | 1.885° | 58.270 |
+| Caracal FAR | 100% | 100% | 100% | 100% | 15.672 / 32.663 | 1.342° | 9.412 |
+| AprilTag 3 (C, dec=2) | 100% | 100% | 100% | 29.69% | 4.828 / 7.189 | 1.631° | 9.780 |
+| AprilTag 3 (C, dec=1) | 100% | 100% | 1.56% | 0% | — | — | 40.717 |
+| OpenCV ArUco 6×6 | 100% | 100% | 100% | 95.31% | 71.235 / 83.740 | 15.802° | 6.692 |
+| OpenCV AprilTag 36h11 | 100% | 100% | 10.94% | 0% | — | — | 98.284 |
+| OpenCV ChArUco 5×5 | 100% | 98.44% | 0% | 0% | — | — | 6.959 |
+| STag HD15 | 98.44% | 57.81% | 3.12% | 0% | — | — | 4.111 |
+
+At **40 px**, GRID kept 100% recall with either setting. Recovery reduced median position error from 59.664 to 5.625 mm (**10.6×**) and p90 from 96.747 to 7.912 mm (**12.2×**). Median latency rose from 9.967 to 12.295 ms.
+
+OpenCV ArUco still returned poses on 95.31% of frames, with median errors of **71.235 mm and 15.802°**. AprilTag 3 at `dec=2` reached 29.69% recall. Full-resolution AprilTag 3, OpenCV AprilTag, ChArUco and STag returned no valid poses.
+
+### Suite E — Precision landing from 50 m to 3 cm (1,667× scale span)
+
+A 640×480 camera viewed a 4.0 m pad at seven heights, with 64 frames per height and offset. AprilTag 3 used a single 36h11 tag, a three-level center-nested layout (4.0, 0.60 and 0.09 m) or a three-level recursive layout (Custom48h12 and 36h11). Each cell gives **recall / median position error in mm**.
+
+#### On-axis descent
+
+| Height | Caracal SC2 | Single AprilTag 3 | Nested AprilTag 3 | Recursive AprilTag 3 |
+| --- | ---: | ---: | ---: | ---: |
+| 50 m | 100% / 79.361 | 100% / 45.423 | 98.44% / 45.245 | 100% / 55.770 |
+| 15 m | 100% / 0.925 | 100% / 13.111 | 100% / 23.549 | 100% / 102.399 |
+| 5 m | 100% / 0.350 | 0% / — | 75% / 199.950 | 100% / 151.478 |
+| 1.5 m | 100% / 0.070 | 0% / — | 100% / 1.501 | 100% / 1.543 |
+| 0.5 m | 100% / 0.009 | 0% / — | 100% / 0.441 | 100% / 0.443 |
+| 0.15 m | 100% / 0.012 | 0% / — | 4.69% / 3.255 | 4.69% / 3.268 |
+| 0.03 m | 100% / 0.001 | 0% / — | 0% / — | 0% / — |
+| **Total recall** | 448/448 (100.00%) | 128/448 (28.57%) | 306/448 (68.30%) | 323/448 (72.10%) |
+
+At **50 m**, the pad spanned just 64 px. The single AprilTag 3 had lower median error than SC2 (45.4 mm versus 79.4 mm). At **15 m**, SC2 had **14.2× lower error** (0.925 mm versus 13.111 mm). Both had 100% recall at both heights.
+
+At the **5 m scale handoff**, the recursive layout kept 100% recall but its median error reached 151.478 mm. The nested layout reached 199.950 mm at 75% recall. SC2 measured 0.350 mm at 100% recall.
+
+#### Descent with a 180 mm lateral wind offset
+
+| Height | Caracal SC2 | Single AprilTag 3 | Nested AprilTag 3 | Recursive AprilTag 3 |
+| --- | ---: | ---: | ---: | ---: |
+| 50 m | 100% / 96.696 | 100% / 45.686 | 93.75% / 45.162 | 100% / 50.116 |
+| 15 m | 100% / 0.803 | 100% / 13.182 | 100% / 24.503 | 100% / 107.085 |
+| 5 m | 100% / 0.335 | 0% / — | 70.31% / 183.564 | 100% / 114.118 |
+| 1.5 m | 100% / 0.100 | 0% / — | 100% / 2.179 | 100% / 1.869 |
+| 0.5 m | 100% / 0.013 | 0% / — | 3.12% / 4.446 | 3.12% / 4.461 |
+| 0.15 m | 100% / 0.016 | 0% / — | 0% / — | 0% / — |
+| 0.03 m | 98.44% / 0.001 | 0% / — | 0% / — | 0% / — |
+| **Total recall** | 447/448 (99.78%) | 128/448 (28.57%) | 235/448 (52.46%) | 258/448 (57.59%) |
+
+SC2 returned **448/448** poses on-axis and **447/448** with the offset. The one miss was at 3 cm. With the offset, both multilevel AprilTag layouts fell to 3.12% recall at 0.5 m and returned no poses at 0.15 m or 0.03 m.
+
+### Suite F — Structured clutter, false positives and memory safety
+
+Each detector saw the same 288 hostile 640×480 frames without markers. FAR, GRID, ARRAY16 and SC2 each searched all four mirror and polarity combinations with `ALLOW_MIRRORED | ALLOW_INVERTED`. The timings include that 4× search.
+
+| Detector | Frames with false positives | Crashes | p50 (ms) | p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Caracal FAR | 0/288 | 0/288 | 164.977 | 371.195 |
+| Caracal GRID | 0/288 | 0/288 | 438.458 | 791.798 |
+| Caracal ARRAY16 | 0/288 | 0/288 | 238.759 | 451.326 |
+| Caracal SC2 | 0/288 | 0/288 | 20.705 | 48.631 |
+| AprilTag 3 (C, dec=1) | 0/288 | 0/288 | 19.268 | 25.052 |
+| AprilTag 3 (C, dec=2) | 0/288 | 0/288 | 4.978 | 6.970 |
+| STag HD15 | 0/288 | 10/288 | 4.153 | 9.001 |
+| OpenCV ArUco 6×6 | 0/288 | 0/288 | 9.048 | 25.306 |
+| OpenCV AprilTag 36h11 | 0/288 | 0/288 | 58.441 | 79.535 |
+| OpenCV ChArUco 5×5 | 0/288 | 0/288 | 8.939 | 26.877 |
+
+No detector reported a false positive. The upstream C++ STag HD15 build crashed on **10/288 frames (3.47%)** with `SIGSEGV` or `SIGABRT` and reports of heap corruption. Crashes count separately from false positives. These observations apply to the builds and frames tested. A crash-free run cannot establish memory safety.
+
+### Reproducing the figure
+
+Run the [plotter](../scripts/plot_competitor_comparison.py) from the repository root with Matplotlib installed.
+
+```sh
+python3 -B -W error::UserWarning scripts/plot_competitor_comparison.py
+```
+
+The command redraws the chart from its embedded verified table. To plot a fresh shootout run, append `--csv` followed by the path to its results.
 
 ## Printable Optical Data-Tag Benchmarks (16 / 32 / 64 B)
 
