@@ -116,7 +116,7 @@ fn resolve_bobcat_root(manifest_dir: &Path, repo_root: &Path, out_dir: &Path) ->
             if is_bobcat_root(&p) {
                 return p.canonicalize().unwrap_or(p);
             }
-            panic!("CARACAL_BOBCAT_DIR={} must point to the unified Bobcat 1.0 source tree", p.display());
+            panic!("CARACAL_BOBCAT_DIR={} must point to the unified Bobcat 2.0.0 source tree", p.display());
         }
     }
     let mut cands = vec![
@@ -132,7 +132,7 @@ fn resolve_bobcat_root(manifest_dir: &Path, repo_root: &Path, out_dir: &Path) ->
             return cand.canonicalize().unwrap_or(cand);
         }
     }
-    let revision = "af0def745952f8d78749e7dffb184d1efdc423eb";
+    let revision = "8a5f8ccc7208289f8b54ed353759292c1b8ce47e";
     let cloned = out_dir.join(format!("bobcat_{revision}"));
     if !is_bobcat_root(&cloned) {
         fs::create_dir_all(&cloned).expect("create Bobcat source directory");
@@ -142,8 +142,8 @@ fn resolve_bobcat_root(manifest_dir: &Path, repo_root: &Path, out_dir: &Path) ->
             &["checkout", "--detach", "FETCH_HEAD"],
         ] {
             let st = Command::new("git").current_dir(&cloned).args(args).status()
-                .expect("run Git for Bobcat 1.0");
-            assert!(st.success(), "Bobcat 1.0 checkout failed (set CARACAL_BOBCAT_DIR for offline builds)");
+                .expect("run Git for Bobcat 2.0.0");
+            assert!(st.success(), "Bobcat 2.0.0 checkout failed (set CARACAL_BOBCAT_DIR for offline builds)");
         }
     }
     cloned.canonicalize().unwrap_or(cloned)
@@ -435,7 +435,7 @@ fn main() {
         }
     }
 
-    // Privately embedded Bobcat 1.0 FEC object TUs
+    // Privately embedded Bobcat 2.0.0 FEC object TUs
     let bc_inc_flag = if is_msvc {
         format!("/I{}", bobcat_root.join("src/fec").display())
     } else {
@@ -448,16 +448,12 @@ fn main() {
     if is_msvc {
         bc_common.push("/UNDEBUG".to_string());
         bc_common.push("/DBOBCAT_BUILDING".to_string());
-        bc_common.push("/DBOBCAT_ENABLE_REGIME_SHORT=0".to_string());
-        bc_common.push("/DBOBCAT_ENABLE_REGIME_TBCC=1".to_string());
-        bc_common.push("/DBOBCAT_ENABLE_REGIME_LDPC=1".to_string());
+        bc_common.push("/DBOBCAT_MAX_BLOCK=2048".to_string());
     } else {
         bc_common.extend(["-UNDEBUG", "-fno-strict-aliasing", "-fno-tree-vectorize",
                           "-fno-tree-slp-vectorize"].into_iter().map(str::to_string));
         bc_common.push("-DBOBCAT_BUILDING".to_string());
-        bc_common.push("-DBOBCAT_ENABLE_REGIME_SHORT=0".to_string());
-        bc_common.push("-DBOBCAT_ENABLE_REGIME_TBCC=1".to_string());
-        bc_common.push("-DBOBCAT_ENABLE_REGIME_LDPC=1".to_string());
+        bc_common.push("-DBOBCAT_MAX_BLOCK=2048".to_string());
         bc_common.push("-DBOBCAT_HAS_TU_TARGET_FLAGS=1".to_string());
         if is_wasm {
             bc_common.push("-DBOBCAT_HAS_WASM32=1".to_string());

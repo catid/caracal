@@ -121,19 +121,21 @@ static inline CvEnergy cv_dot(const int16_t *x, const int16_t *y, int n) {
   auto votes = vdupq_n_s16(0);
   for (; i + 8 <= n; i += 8) {
     auto a = vld1q_s16(x + i), b = vld1q_s16(y + i);
-    auto keep = vmvnq_u16(vorrq_u16(vceqzq_s16(a), vceqzq_s16(b)));
+    auto zero = vdupq_n_s16(0);
+    auto keep = vmvnq_u16(vorrq_u16(vceqq_s16(a, zero), vceqq_s16(b, zero)));
     votes = vsubq_s16(votes, vreinterpretq_s16_u16(keep));
     a = vandq_s16(a, vreinterpretq_s16_u16(keep));
     b = vandq_s16(b, vreinterpretq_s16_u16(keep));
     auto add = [](int64x2_t acc, int16x8_t u, int16x8_t v) {
       auto s = vmull_s16(vget_low_s16(u), vget_low_s16(v));
-      return vpadalq_s32(acc, vmlal_high_s16(s, u, v));
+      return vpadalq_s32(acc, vmlal_s16(s, vget_high_s16(u), vget_high_s16(v)));
     };
     xx = add(xx, a, a);
     yy = add(yy, b, b);
     xy = add(xy, a, b);
   }
-  e = {vaddvq_s64(xy), vaddvq_s64(xx), vaddvq_s64(yy), vaddvq_s16(votes)};
+  auto sum = [](int64x2_t v) { return vgetq_lane_s64(v, 0) + vgetq_lane_s64(v, 1); };
+  e = {sum(xy), sum(xx), sum(yy), int(sum(vpaddlq_s32(vpaddlq_s16(votes))))};
 #elif defined(__SSE2__) && defined(__x86_64__)
   auto zero = _mm_setzero_si128(), xx = zero, yy = zero, xy = zero, votes = zero;
   for (; i + 8 <= n; i += 8) {
@@ -250,7 +252,7 @@ static inline int cv_prepare(const CaracalVideoCombiner *s, int n, const int8_t 
   typedef uint8_t Bytes8 __attribute__((vector_size(8)));
   typedef int16_t Wide8 __attribute__((vector_size(16)));
   Wide8 diff = {0}, bad = {0}, nz = {0};
-  for (; i + 8 <= n; i += 8) {
+  for (; i < (n & ~7); i += 8) {
     Signed8 values;
     Wide8 y, w = {16, 16, 16, 16, 16, 16, 16, 16};
     __builtin_memcpy(&values, q + i, 8);

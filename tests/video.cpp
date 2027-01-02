@@ -1,5 +1,19 @@
+// Exercise the Windows include order even on hosts that define NOMINMAX.
+#ifdef _WIN32
+#include <windows.h>
+#endif
+#ifndef min
+#define min(a, b) ((a) < (b) ? (a) : (b))
+#endif
+#ifndef max
+#define max(a, b) ((a) > (b) ? (a) : (b))
+#endif
 #include <caracal/caracal.hpp>
+static_assert(min(2, 3) == 2 && max(2, 3) == 3);
+#undef min
+#undef max
 #include "caracal_data/combine.hpp"
+#include "caracal/image.hpp"
 #include <array>
 #include <algorithm>
 #include <cstdio>
@@ -42,6 +56,115 @@ void *__wrap_aligned_alloc(size_t a, size_t n) {
   } while (0)
 using Bytes = std::vector<uint8_t>;
 
+static void packed_luma() {
+  uint32_t seed = 17;
+  for (auto format : {CARACAL_PIXFMT_RGB24, CARACAL_PIXFMT_BGR24,
+                      CARACAL_PIXFMT_RGBA32, CARACAL_PIXFMT_BGRA32}) {
+    const int n = caracal::video::channels(format);
+    const int r = format == CARACAL_PIXFMT_RGB24 || format == CARACAL_PIXFMT_RGBA32 ? 0 : 2;
+    for (int w = 1; w <= 67; ++w) {
+      const size_t pitch = w * n + 7;
+      // No readable padding after the last pixel.
+      Bytes src(1 + 2 * pitch + w * n), dst(3 * w + 2, 13);
+      for (auto &v : src) {
+        seed = 1664525u * seed + 1013904223u;
+        v = uint8_t(seed >> 24);
+      }
+      std::fill_n(src.data() + 1, n, 255);
+      const caracal_image_t image{uint32_t(format), w, 3, 0, src.data() + 1, pitch,
+                                  nullptr, 0, nullptr, 0};
+      for (int backend : {CARACAL_AUTO, CARACAL_SCALAR}) {
+        std::fill(dst.begin(), dst.end(), 13);
+        const auto gray = caracal::video::luma(image, dst.data() + 1, backend);
+        CHECK(gray.data == dst.data() + 1 && gray.stride_bytes == size_t(w));
+        CHECK(dst.front() == 13 && dst.back() == 13);
+        for (int i = 0; i < 3 * w; ++i) {
+          auto *p = image.data + (i / w) * pitch + (i % w) * n;
+          CHECK(gray.data[i] == (77 * p[r] + 150 * p[1] + 29 * p[2 - r] + 128) / 256);
+        }
+      }
+    }
+  }
+}
+
+static void energy() {
+  // Start one sample off a vector boundary and include erasures and tails.
+  alignas(16) int16_t x[1025], y[1025];
+  CvEnergy expected{};
+  for (int n = 1; n <= 1024; ++n) {
+    int a = x[n] = n % 5 ? (n % 3 ? 16256 : -16256) : 0;
+    int b = y[n] = n % 7 ? (n % 4 ? -14321 : 11234) : 0;
+    if (a && b) {
+      expected.xy += a * b;
+      expected.xx += a * a;
+      expected.yy += b * b;
+      ++expected.n;
+    }
+    auto d = cv_dot(x + 1, y + 1, n);
+    CHECK(d.xy == expected.xy && d.xx == expected.xx && d.yy == expected.yy && d.n == expected.n);
+  }
+#if defined(__i386__)
+  CHECK(!caracal_available(CARACAL_AVX512BW));
+#endif
+}
+
+static void pinhole_refit() {
+  constexpr int size = 160;
+  Bytes image(size * size);
+  caracal_render_options_t opt;
+  caracal_render_options_init(&opt);
+  opt.pixels = size;
+  opt.id = 23;
+  opt.quiet = .125;
+  CHECK(!caracal_render_gray(&opt, image.data(), size, image.size()));
+  caracal_image_t frame{0, size, size, 0, image.data(), size, nullptr, 0, nullptr, 0};
+  double depth[2]{};
+  for (auto model : {CARACAL_PINHOLE, CARACAL_BROWN_CONRADY, CARACAL_KANNALA_BRANDT}) {
+    caracal_video_config_t c;
+    caracal_video_config_init(&c);
+    c.max_width = c.max_height = size;
+    c.max_tracks = 1;
+    c.detector.detect_flags = CARACAL_FLAG_POSE | CARACAL_FLAG_REFINE;
+    auto &cam = c.detector.camera;
+    cam.fx = cam.fy = 400;
+    cam.cx = cam.cy = (size - 1) * .5;
+    cam.model = model;
+    cam.k1 = -.18;
+    size_t bytes = caracal_video_workspace_size(&c);
+    Bytes memory(bytes + 63);
+    auto *base = memory.data() + ((-uintptr_t(memory.data())) & 63);
+    caracal_video_t *stream = nullptr;
+    CHECK(!caracal_video_init(&c, base, bytes, &stream));
+    for (unsigned i = 0; i < 2; ++i) {
+      caracal_detection_t d;
+      int n;
+      CHECK(!caracal_video_push(stream, &frame, &d, 1, &n));
+      CHECK(n == 1 && d.id == 23 && d.pose_valid && d.age_frames == i + 1);
+      if (model == CARACAL_PINHOLE)
+        depth[i] = d.translation[2];
+      else
+        CHECK(d.translation[2] == depth[i]);
+    }
+  }
+}
+
+static void prepare_tail() {
+  CaracalVideoCombiner state{};
+  int8_t values[17];
+  int16_t weighted[18];
+  for (int i = 0; i < 17; ++i)
+    values[i] = int8_t(i - 8);
+  for (int n = 1; n <= 17; ++n) {
+    weighted[n] = 123;
+    int proportional;
+    CHECK(cv_prepare(&state, n, values, nullptr, nullptr, 0, weighted, &proportional) ==
+          n - (n > 8));
+    for (int i = 0; i < n; ++i)
+      CHECK(weighted[i] == 16 * values[i]);
+    CHECK(weighted[n] == 123);
+  }
+}
+
 static void seam() {
   CaracalVideoCombiner state{};
   int8_t a[1024], b[1024], out[1024];
@@ -55,6 +178,29 @@ static void seam() {
   auto r = cv_push(&state, 1024, b, row, nullptr, 0, .9f, 1, out);
   CHECK(r.event == CV_SPLIT && r.split == 16 && state.sum[511] == 0 && state.sum[512] < 0);
   CHECK(out[511] == out[510] && out[511] > out[512]);
+
+  // Reset after a split must discard its suffix, mask and cached row bins.
+  cv_reset(&state);
+  CHECK(!state.partial && !state.count && !state.n && !state.cached_n);
+  for (int i = 0; i < 1024; ++i)
+    a[i] = i & 1 ? -127 : 127;
+  for (int look = 1; look <= 8; ++look) {
+    r = cv_push(&state, 1024, a, row, nullptr, 3, .9f, 1, out);
+    CHECK(r.event == (look == 1 ? CV_SEED : CV_SAME));
+    CHECK(r.count == look && r.mask == 3);
+    CHECK(state.sum[511] == -127 * 16 * look && state.sum[512] == 127 * 16 * look);
+    CHECK(out[511] < 0 && out[512] > 0);
+  }
+  // Invalid and empty inputs consume no look, even at the reseed boundary.
+  std::memset(out, 17, sizeof out);
+  a[1023] = -128;
+  CHECK(cv_push(&state, 1024, a, row, nullptr, 2, .9f, 1, out).event == CV_INVALID);
+  std::memset(a, 0, sizeof a);
+  CHECK(cv_push(&state, 1024, a, row, nullptr, 2, .9f, 1, out).event == CV_EMPTY);
+  CHECK(state.count == 8 && state.mask == 3 && out[0] == 17 && out[1023] == 17);
+  r = cv_push(&state, 1024, b, row, nullptr, 2, .9f, 1, out);
+  CHECK(r.event == CV_SEED && r.count == 1 && r.mask == 2);
+  CHECK(!std::memcmp(out, b, sizeof out));
 }
 
 static void scene(int count, int family, int frames) {
@@ -276,6 +422,13 @@ static void lifetime(unsigned size, unsigned bytes) {
     CHECK(!push());
   draw(0, 4);
   CHECK(push() == 1 && hits[0].age_frames == 1 && hits[0].track_id != first);
+  // Reacquire a zero-ink tag on gray paper with no retained evidence.
+  stream.reset();
+  std::fill(frame.begin(), frame.end(), 235);
+  CHECK(!push());
+  draw(1, 5);
+  std::replace(frame.begin(), frame.end(), uint8_t(255), uint8_t(235));
+  CHECK(push() == 1 && hits[0].payload[0] == 5 && hits[0].looks == 1);
   stream.reset();
   unsigned rng = 981;
   for (int i = 0; i < 16; i++) {
@@ -357,6 +510,15 @@ static void simultaneous_recovery() {
   CHECK(hit[1].verified && hit[1].source == CARACAL_VIDEO_FUSED &&
         !memcmp(hit[1].payload, fused.data(), 16));
   CHECK(hit[0].track_id != hit[1].track_id && hit[1].looks == 2);
+
+  // A one-check budget leaves no room for a stitch or a second decode.
+  cfg.detector.max_verify_calls = 1;
+  Bytes limited(need + 64);
+  caracal::data_stream single(cfg, std::span(limited).subspan((-uintptr_t(limited.data())) & 63, need));
+  for (auto *frame : {&a, &b}) {
+    caracal_image_t im{0, w, s, 0, frame->data(), w, nullptr, 0, nullptr, 0};
+    CHECK(single.push(im, hit) == 0 && single.status() == CARACAL_OK);
+  }
 }
 
 static void jitter_and_pan() {
@@ -454,6 +616,10 @@ static void jitter_and_pan() {
 
 int main(int argc, char **argv) {
   setbuf(stdout, nullptr);
+  packed_luma();
+  energy();
+  prepare_tail();
+  pinhole_refit();
   seam();
   if (argc == 1 || std::atoi(argv[1]) == 5)
     jitter_and_pan();

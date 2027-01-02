@@ -1,4 +1,4 @@
-# Caracal 1.0 · Marker architecture and worked examples
+# Caracal marker architecture and worked examples
 
 ## Architecture and core innovations
 
@@ -168,7 +168,7 @@ Combine diffs     1 + (−5) =  −4        1 − (−5) =   6
 
 The −16 scores `+ + − −`. Flip all four signs to get `− − + +`, the start of ID 195, and its score is +16. Flipping the pattern behind −4 gives the start of ID 0 and its score of +4.
 
-This is a four-point **fast Walsh–Hadamard transform** (FWHT). The full reader puts the 64 measurements into a 4,096-entry array at positions specified by the codebook. Twelve rounds of sums and differences evaluate 4,096 patterns together.
+This is a four-point **fast Walsh–Hadamard transform** (FWHT). The full reader puts the 64 measurements into a 4,096-entry array at positions specified by the codebook. Twelve stages of sums and differences evaluate 4,096 patterns together.
 
 Eight choices of the starting signs cover the coarse dictionary. A lookup table discards unused entries and translates the others into IDs and orientations.
 
@@ -493,13 +493,21 @@ Gamma can shift every apparent edge midpoint toward the same shade. The fit remo
 
 Fiducial IDs name an entry in a table. A Data tag can carry the record itself, such as a 16-byte serial number or a 64-byte configuration, along with the pattern used to estimate its pose.
 
-`CARACAL_DATA_16B`, `CARACAL_DATA_32B` and `CARACAL_DATA_64B` wrap an `S × S` active square (`20 × 20`, `26 × 26` or `34 × 34` cells) inside a one-cell dark outer frame and a two-cell white quiet zone. Every 2 × 2 block of active cells has one of three jobs:
+`CARACAL_DATA_16B`, `CARACAL_DATA_32B` and `CARACAL_DATA_64B` wrap an `S × S` active square (`20 × 20`, `26 × 26` or `34 × 34` cells) inside a one-cell dark outer frame and a two-cell white quiet zone. The active grid contains fixed pilots, format bits and 2 × 2 data blocks.
 
 | Tag size | Payload + 40-bit check (`k`) | Coded cells (`n`) | Active `S × S` | Outer frame `F × F` | Padded print `P × P` | Fixed pilots / format / data quads |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | `CARACAL_DATA_16B` | 128 + 40 = 168 bits | 336 | 20 × 20 | 22 × 22 | 26 × 26 | 48 pilots, 16 format, 84 data quads |
 | `CARACAL_DATA_32B` | 256 + 40 = 296 bits | 592 | 26 × 26 | 28 × 28 | 32 × 32 | 68 pilots, 16 format, 148 data quads |
 | `CARACAL_DATA_64B` | 512 + 40 = 552 bits | 1,024 | 34 × 34 | 36 × 36 | 40 × 40 | 116 pilots, 16 format, 256 data quads |
+
+### How does the reader find a narrow print in a busy frame?
+
+The [image search](src/caracal_data/data_vision.cpp) smooths the image and averages 4 × 4 blocks. For each search region it builds one 256-bin histogram of the block averages. The same counts give both the full intensity distribution and the distribution restricted to levels 2–247. The reader estimates ink and paper levels from these counts and uses their midpoint to separate dark and light areas.
+
+When several objects are visible, the contrast centroid can fall between them. If the full image yields a threshold but the pilot and format score is below 1.0, [`caracal_data_detect`](src/caracal_data/data_api.cpp) counts dark blocks in 64 bins along each axis. It looks for wide light gaps with substantial ink on both sides. It can treat a single dark bin between two gaps as texture and cut in the wider gap. A run of two or more dark bins stays separate. This keeps a narrow print intact in the [4K example](tests/test_caracal_data.cpp) with a 208 px tag between an SC2 marker and a textured region.
+
+One cut per axis gives up to four regions to try. The reader keeps the strongest match, maps it back to the full image and passes only that candidate to `bobcat_decode_soft`. The regional searches spend no payload verification calls.
 
 ### How can three edges determine a tilted square?
 
@@ -509,16 +517,18 @@ In [`complete_square_from_3_sides`](src/caracal_data/data_vision.cpp), the two o
 
 Once a candidate quadrilateral is proposed from the 144 radial boundary rays, the reader tests all four quarter-turns against the asymmetric pilot pattern (which differs in at least 16 cells under every non-identity rotation or reflection) and the 16-bit `[16, 5, 8]` first-order Reed–Muller format ring (`d_min = 8`), then polishes the 8-parameter homography across up to 192 outer-frame and internal pilot step edges.
 
-### How do the equalizer, glare filter and Bobcat 1.0 decoder cooperate?
+### How do the equalizer, glare filter and Bobcat 2.0.0 decoder cooperate?
 
-Defocus and printer dot gain bleed each dark cell into its four cardinal neighbors. Because the 48 to 116 pilot cells have known target signs (`−1` for ink, `+1` for paper), [`sample_and_equalize_grid`](src/caracal_data/data_vision.cpp) estimates one scalar spillover tap `alpha` by least squares on unsaturated pilots and subtracts `alpha` times the four neighbor deviations before quantizing to signed `Q3` soft values.
+[`sample_and_equalize_grid`](src/caracal_data/data_vision.cpp) fits local ink and paper levels. If glare filtering leaves too few cells or too little contrast to initialize the fit, it tries the median brightness of known ink and paper pilots separately.
+
+Defocus and printer dot gain spread ink into neighboring cells. The reader uses the known pilot signs (`−1` for ink, `+1` for paper) to estimate the spillover by regularized least squares. When the center and all four neighbors are usable, it can subtract the estimated spillover and rescale the contrast before quantizing to signed `Q3` values.
 
 [The glare filter](src/caracal_data/data_vision.cpp) processes blocks of up to 224 symbols. Caracal undoes the ink-balancing mask and the toroidal permutation to recover the Bobcat wire order.
 
-A large opaque patch can erase hundreds of symbols in a 64-byte tag. When the spatial detector blanks at least 128 cells in such a tag, Caracal also marks samples with a Q4 magnitude below six as erasures. This catches unreliable signs along the edge of the patch. The decoder can solve a bounded binary linear system for a burst of erasures within its 32 KiB scratch buffer.
+A large opaque patch can erase hundreds of symbols in a 64-byte tag. When the spatial detector blanks at least 128 cells in such a tag, Caracal also marks samples with a Q4 magnitude below six as erasures. This catches unreliable signs along the edge of the patch. The decoder can solve a bounded binary linear system to recover missing bits within its 32 KiB scratch buffer.
 
 On low-noise images of 64-byte tags, bright crop fill can mimic an unprinted cell. Unless the white pilots indicate full-range paper, the [sampler](src/caracal_data/data_vision.cpp) flags a cell as saturated when its measured brightness exceeds the local white estimate by more than a quarter of the local black-to-white span. It compares the measured value before equalization so that sharpening cannot trigger this check. The 64-byte path then triples the conditioned Q4 values and clamps them to the symmetric range −127 through 127. Erasures stay at zero. The [optical regression test](tests/test_caracal_data.cpp) combines a 110-column crop with glare, tilt and blur.
 
-Caracal queries the decoder scratch requirement and supplies a 64-byte-aligned slice of at most 32 KiB. `bobcat_decode_soft` uses tail-biting convolutional coding for 16 and 32-byte tags and quasi-cyclic LDPC coding for 64-byte tags. The same `bobcat_sip40_open` callback and verification budget apply after completion. The reader commits the detection only after verification and a successful nine-point pose fit.
+Caracal queries the decoder scratch requirement and supplies a 64-byte-aligned slice of at most 32 KiB. `bobcat_decode_soft` uses tail-biting convolutional coding for 16 and 32-byte tags and quasi-cyclic LDPC coding for 64-byte tags. Candidate payloads share one verification budget for calls to `bobcat_sip40_open`. The reader commits the detection only after verification and a successful nine-point pose fit.
 
 [Print and decode a data tag in C](docs/USAGE.md#how-do-i-print-and-decode-an-optical-data-tag) · [Data-tag equations](docs/math/06-printable-data-tags.md) · [Measurements](docs/BENCHMARKS.md)

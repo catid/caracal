@@ -396,31 +396,30 @@ int vertices(Image im, Vertex *v, [[maybe_unused]] uint8_t *scratch) {
           visit_site(int(hit_xs[hi]), y);
       }
 #elif defined(__SSE2__)
-      if (s == 1 && !im.hflip && !im.invert) {
-        const uint8_t *rm3 = im.data + ptrdiff_t(y - 3) * im.stride;
-        const uint8_t *rm2 = im.data + ptrdiff_t(y - 2) * im.stride;
-        const uint8_t *r0 = im.data + ptrdiff_t(y) * im.stride;
-        const uint8_t *rp2 = im.data + ptrdiff_t(y + 2) * im.stride;
-        const uint8_t *rp3 = im.data + ptrdiff_t(y + 3) * im.stride;
-        const __m128i vmask_even = _mm_set1_epi16(0x00FF);
+      if (!im.hflip && !im.invert) {
+        const uint8_t *row = im.data + ptrdiff_t(y) * im.stride;
+        const int r = 2 * s, d = 3 * s;
+        const ptrdiff_t rs = ptrdiff_t(r) * im.stride;
+        const ptrdiff_t ds = ptrdiff_t(d) * im.stride;
+        // Contrast is lane-local. Select the octave's sampling grid only
+        // after the comparison, keeping the scalar left-to-right order.
+        const unsigned sites = s == 1 ? 0x5555u : s == 2 ? 0x1111u : 0x0101u;
         const __m128i v50 = _mm_set1_epi8(50);
-        auto even8 = [&](const uint8_t *p) {
-          __m128i w = _mm_and_si128(
-              _mm_loadu_si128(reinterpret_cast<const __m128i *>(p)),
-              vmask_even);
-          return _mm_packus_epi16(w, w);
+        auto load = [](const uint8_t *p) {
+          return _mm_loadu_si128(reinterpret_cast<const __m128i *>(p));
         };
         for (; x + 16 <= im.w - pad; x += 16) {
-          __m128i tl = even8(rm2 + x - 2), tr = even8(rm2 + x + 2);
-          __m128i br = even8(rp2 + x + 2), bl = even8(rp2 + x - 2);
+          const uint8_t *p = row + x;
+          __m128i tl = load(p - rs - r), tr = load(p - rs + r);
+          __m128i br = load(p + rs + r), bl = load(p + rs - r);
           __m128i d1 =
               _mm_subs_epu8(_mm_min_epu8(tl, br), _mm_max_epu8(tr, bl));
           __m128i d2 =
               _mm_subs_epu8(_mm_min_epu8(tr, bl), _mm_max_epu8(tl, br));
           __m128i c_diag = _mm_max_epu8(d1, d2);
 
-          __m128i cl = even8(r0 + x - 3), cu = even8(rm3 + x);
-          __m128i cr = even8(r0 + x + 3), cd = even8(rp3 + x);
+          __m128i cl = load(p - d), cu = load(p - ds);
+          __m128i cr = load(p + d), cd = load(p + ds);
           __m128i e1 =
               _mm_subs_epu8(_mm_min_epu8(cl, cr), _mm_max_epu8(cu, cd));
           __m128i e2 =
@@ -429,11 +428,11 @@ int vertices(Image im, Vertex *v, [[maybe_unused]] uint8_t *scratch) {
 
           unsigned mask = unsigned(_mm_movemask_epi8(
                               _mm_cmpeq_epi8(_mm_min_epu8(mx, v50), v50))) &
-                          0xFFu;
+                          sites;
           while (mask) {
             int lane = __builtin_ctz(mask);
             mask &= mask - 1;
-            visit_site(x + 2 * lane, y);
+            visit_site(x + lane, y);
           }
         }
       }

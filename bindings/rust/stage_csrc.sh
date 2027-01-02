@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stage Caracal + Bobcat 1.0 C/C++ headers, sources, and LICENSE before `cargo package` / `cargo publish`.
+# Stage Caracal + Bobcat 2.0.0 C/C++ headers, sources, and LICENSE before `cargo package` / `cargo publish`.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -16,7 +16,7 @@ if [[ -z "${BOBCAT_DIR}" ]]; then
   done
 fi
 if [[ ! -f "${BOBCAT_DIR}/src/fec/detail/fec_unified.inl" ]]; then
-  echo "ERROR: Bobcat 1.0 source tree not found; set CARACAL_BOBCAT_DIR" >&2
+  echo "ERROR: Bobcat 2.0.0 source tree not found; set CARACAL_BOBCAT_DIR" >&2
   exit 1
 fi
 
@@ -29,4 +29,4 @@ cp -f "${BOBCAT_DIR}/LICENSE" "${DEST}/_bobcat/LICENSE"
 cp -R "${BOBCAT_DIR}/src/fec" "${DEST}/_bobcat/src/fec"
 cp -f "${REPO_ROOT}/License.md" "${SCRIPT_DIR}/caracal-sys/LICENSE"
 cp -f "${REPO_ROOT}/License.md" "${SCRIPT_DIR}/LICENSE"
-echo "Staged Caracal + Bobcat 1.0 C/C++ sources and LICENSE into ${DEST}"
+echo "Staged Caracal + Bobcat 2.0.0 C/C++ sources and LICENSE into ${DEST}"

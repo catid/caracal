@@ -683,6 +683,14 @@ void guardrails() {
       !caracal_estimate_pose(&c, ws, view(observations), &options, &result));
   REQUIRE(angle(load(result.pose), truth) < .001);
   REQUIRE(distance(load(result.pose), truth) < .001);
+  for (double depth : {-1., 0., 1e-12}) {
+    P q = pixel(c, {1, 1, depth});
+    REQUIRE(q.x == bad && q.y == bad);
+  }
+  options.seed_translation[2] = std::numeric_limits<double>::infinity();
+  REQUIRE(caracal_estimate_pose(&c, ws, view(observations), &options,
+                                &result) == CARACAL_INVALID_ARGUMENT);
+  options.seed_translation[2] = wrong.translation[2];
   options.seed_rotation[0] = NAN;
   REQUIRE(caracal_estimate_pose(&c, ws, view(observations), &options,
                                 &result) == CARACAL_INVALID_ARGUMENT);
@@ -767,7 +775,36 @@ void degeneracy() {
   REQUIRE(!caracal_localize_rig(&c, testWorkspace, markers, 2, nullptr, &out) &&
           distance(load(out.pose), truth) < .001);
 }
+static void translatedHomographies() {
+  // Exactly representable squares. The raw second moment rounds to
+  // the squared centroid on the translated plane.
+  Cam cam = lens(0);
+  cam.fx = cam.fy = 1024;
+  cam.cx = 320;
+  cam.cy = 240;
+  for (bool translateObject : {false, true}) {
+    Points pts;
+    for (int x : {-1, 1})
+      for (int y : {-1, 1}) {
+        double dx = x / 1024., dy = y / 1024.;
+        if (translateObject)
+          pts.push_back({524288 + dx, dy, 320. + x, 240. + y});
+        else
+          pts.push_back({double(x), double(y), 524288 + dx, dy});
+      }
+    for (const Cam *c : {static_cast<Cam *>(nullptr), &cam}) {
+      caracal::H map{};
+      REQUIRE(homography(view(pts), c, map));
+      for (auto p : pts) {
+        P expected = c ? unproject(*c, img(p)) : img(p);
+        REQUIRE((map(p.obj_x, p.obj_y) - expected).sq() < 1e-18);
+      }
+    }
+  }
+}
+
 int main() {
+  translatedHomographies();
   setbuf(stdout, nullptr);
   poseTests();
   handeye();

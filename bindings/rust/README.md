@@ -8,7 +8,7 @@ For a borderless Anchor, use [`xr::Detector`](#how-do-i-print-and-track-a-monoch
 
 ## How do I read a real marker?
 
-Add the package to a Rust project with `cargo add purrfec-caracal`. The import name is `purrfec_caracal`. To use a checkout, run `cargo add --path /path/to/caracal/bindings/rust` instead.
+Use Rust 1.77 or newer. Add the package to a Rust project with `cargo add purrfec-caracal`. The import name is `purrfec_caracal`. To use a checkout, run `cargo add --path /path/to/caracal/bindings/rust` instead.
 
 Here's a small test image you can generate from the Caracal repository. Run these commands at its root and put `grid.pgm` in your application's working directory.
 

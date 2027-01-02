@@ -257,7 +257,7 @@ caracal_status_t caracal_detect(const caracal_config_t *cfg,
                                 caracal_detection_t *out, int capacity,
                                 int *count) {
   caracal_image_t mono{};
-  const auto prepared = caracal::video::prepare(image, ws, {cfg,sizeof(*cfg)},
+  const auto prepared = caracal::video::prepare(image, ws, cfg,
       {out, capacity > 0 && size_t(capacity) <= SIZE_MAX / sizeof(*out) ? size_t(capacity)*sizeof(*out) : 0},
       count, {}, image ? caracal_workspace_size(image->width,image->height) : 0, mono);
   if (prepared != CARACAL_OK) return prepared;

@@ -12,6 +12,32 @@ Configure your CMake consumer with `-DCMAKE_PREFIX_PATH=/tmp/caracal` and use
 `find_package(caracal CONFIG REQUIRED)` followed by `target_link_libraries(app PRIVATE caracal::caracal)`.
 Alternatively, point `PKG_CONFIG_PATH` at the installed `pkgconfig` directory and query `pkg-config --cflags --libs caracal`.
 
+## Swift Package Manager
+
+Prepare the pinned Bobcat 2.0.0 source in a fresh build directory. Run these commands
+from the Caracal checkout with `CARACAL_BOBCAT_DIR` initially unset.
+
+```sh
+cmake -S . -B build-swift -DCARACAL_BUILD_TESTS=OFF
+export CARACAL_BOBCAT_DIR="$PWD/build-swift/_deps/bobcat-src"
+git -C "$CARACAL_BOBCAT_DIR" apply "$PWD/cmake/bobcat-swiftpm.patch"
+swift test -c release
+```
+
+Keep the absolute `CARACAL_BOBCAT_DIR` in the environment when resolving and
+building the app. Run the setup commands once per fresh checkout. They give
+SwiftPM module entry headers and an explicit source list for the scalar FEC
+backend. Leave Data detection on `CARACAL_AUTO` to use native image
+acceleration with scalar FEC.
+Forcing a SIMD backend can return `CARACAL_UNSUPPORTED_BACKEND`.
+
+## Packed camera frames
+
+Pass `RGB24`, `BGR24`, `RGBA32` or `BGRA32` in the camera’s byte order. The
+reader ignores alpha and converts to luma using AVX2, NEON or WASM SIMD128
+when available. If the camera already supplies full-range luma, pass that
+plane as `GRAY8` to skip the conversion.
+
 ## OpenCV and ROS 2
 
 Put `bindings/python` on `PYTHONPATH` and set `CARACAL_LIBRARY` to the installed shared library.

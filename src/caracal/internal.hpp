@@ -32,7 +32,7 @@ namespace caracal {
 using namespace std;
 using U = uint64_t;
 constexpr U syncMask = 0x7a8b91494275410cULL;
-constexpr double pi = numbers::pi;
+inline constexpr double pi = numbers::pi;
 struct P {
   double x, y;
   P operator+(P b) const { return {x + b.x, y + b.y}; }

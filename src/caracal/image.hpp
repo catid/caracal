@@ -89,7 +89,22 @@ template <int N, int R> static void luma_rows(const caracal_image_t &v, uint8_t 
   }
 }
 
-static inline caracal_image_t luma(const caracal_image_t &v, uint8_t *dst, bool copy = false) {
+void luma_avx2(const caracal_image_t &v, uint8_t *dst);
+void luma_wasm_simd128(const caracal_image_t &v, uint8_t *dst);
+
+static inline caracal_image_t luma(const caracal_image_t &v, uint8_t *dst,
+                                   [[maybe_unused]] uint32_t backend, bool copy = false) {
+#if (defined(__x86_64__) || defined(__i386__)) && !defined(_MSC_VER)
+  if (channels(v.format) > 1 && backend != CARACAL_SCALAR && caracal_available(CARACAL_AVX2)) {
+    luma_avx2(v, dst);
+    return {0, v.width, v.height, 0, dst, size_t(v.width), nullptr, 0, nullptr, 0};
+  }
+#elif defined(CARACAL_WASM_SIMD128_ENABLED)
+  if (channels(v.format) > 1 && backend != CARACAL_SCALAR) {
+    luma_wasm_simd128(v, dst);
+    return {0, v.width, v.height, 0, dst, size_t(v.width), nullptr, 0, nullptr, 0};
+  }
+#endif
   switch (v.format) {
   case CARACAL_PIXFMT_RGB24:
     luma_rows<3, 0>(v, dst);
@@ -116,9 +131,11 @@ static inline size_t with_luma(size_t n, int w, int h) {
   return n && n <= PTRDIFF_MAX - size_t(w) * h ? n + size_t(w) * h : 0;
 }
 
+template <class Config>
 static inline caracal_status_t prepare(const caracal_image_t *v, caracal_workspace_t &arena,
-                                       Range cfg, Range out, int *count, Range hit, size_t need,
+                                       const Config *config, Range out, int *count, Range hit, size_t need,
                                        caracal_image_t &gray) {
+  const Range cfg{config, sizeof(*config)};
   if (!count || !v || !arena.data || !cfg.ptr || !out.ptr || !out.bytes || !need ||
       !valid_view(*v, {arena.data, arena.bytes}, out, {count, sizeof(*count)}, cfg, hit))
     return CARACAL_INVALID_ARGUMENT;
@@ -127,7 +144,12 @@ static inline caracal_status_t prepare(const caracal_image_t *v, caracal_workspa
     return CARACAL_BUFFER_TOO_SMALL;
   if (channels(v->format) > 1)
     arena.bytes -= size_t(v->width) * v->height;
-  gray = luma(*v, static_cast<uint8_t *>(arena.data) + arena.bytes);
+  // Only the ABI prefix is readable on mismatch. Leave status precedence
+  // to the detector, which also checks the output and nested structs.
+  uint32_t backend = CARACAL_SCALAR;
+  if (config->abi_version == CARACAL_ABI_VERSION && config->struct_size == sizeof(*config))
+    backend = config->backend;
+  gray = luma(*v, static_cast<uint8_t *>(arena.data) + arena.bytes, backend);
   return CARACAL_OK;
 }
 } // namespace caracal::video

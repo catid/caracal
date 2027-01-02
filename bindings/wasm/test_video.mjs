@@ -12,6 +12,18 @@ export async function testVideo(binary, render) {
     if (n > 0) e.memory.grow(n);
     return new DataView(e.memory.buffer);
   }
+  // Only the ABI prefix fits before the end of linear memory. Packed
+  // conversion must not read a backend field past that prefix.
+  {
+    const w = 64, h = 64, arena = src + 4 * w * h, ws = cfg;
+    const bytes = e.caracal_data_workspace_size(w, h);
+    const mem = reserve(arena + bytes + 8);
+    const prefix = mem.byteLength - 8;
+    new Uint32Array(mem.buffer, prefix, 2).set([1, 8]);
+    new Uint32Array(mem.buffer, ws, 2).set([arena, bytes]);
+    new Uint32Array(mem.buffer, view, 10).set([3, w, h, 0, src, w * 4, 0, 0, 0, 0]);
+    assert.equal(e.caracal_data_detect(prefix, ws, view, out, count), 2); // ABI mismatch
+  }
   for (const [name, side, cam, bounds, record, id, dataSize] of [
     ['caracal_video', 240, 40, 320, 4200, 4192],
     ['caracal_xr_video', 216, 64, 328, 2784, 0],

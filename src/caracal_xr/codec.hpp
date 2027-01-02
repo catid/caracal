@@ -4,21 +4,21 @@
 #include <cstdint>
 
 namespace caracal::xr {
-constexpr int kMaxChecks = 64;
-constexpr int kMaxErrors = 4;
-constexpr int kMaxWeight = 63;
-constexpr int kPayloadBits = 15;
-constexpr int kCheckBits = 40;
-constexpr int kMessageBits = kPayloadBits + kCheckBits; // 55
-constexpr int kFlushClocks = 5;
-constexpr int kTrellisClocks = kMessageBits + kFlushClocks; // 60
-constexpr int kGridCells = 16;
-constexpr int kPaddedCells = 18;
-constexpr int kCodedBits = 160;
+inline constexpr int kMaxChecks = 64;
+inline constexpr int kMaxErrors = 4;
+inline constexpr int kMaxWeight = 63;
+inline constexpr int kPayloadBits = 15;
+inline constexpr int kCheckBits = 40;
+inline constexpr int kMessageBits = kPayloadBits + kCheckBits; // 55
+inline constexpr int kFlushClocks = 5;
+inline constexpr int kTrellisClocks = kMessageBits + kFlushClocks; // 60
+inline constexpr int kGridCells = 16;
+inline constexpr int kPaddedCells = 18;
+inline constexpr int kCodedBits = 160;
 
 // Five real zero flush clocks follow the 55 information bits. Stream 0 is
 // punctured every third clock (60 * 3 - 20 = 160 coded bits).
-constexpr int kTaps[] = {047, 053, 075};
+inline constexpr int kTaps[] = {047, 053, 075};
 constexpr bool transmitted(int t, int stream) {
   return stream != 0 || t % 3 != 0;
 }

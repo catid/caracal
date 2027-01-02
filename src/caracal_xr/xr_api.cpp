@@ -65,7 +65,7 @@ caracal_status_t caracal::video::xr_search(bool track_only, const caracal_xr_con
                                   caracal_workspace_t work, const caracal_image_t *image,
                                   caracal_xr_detection_t *out, int *count, int sensor_y, int sensor_height) {
   caracal_image_t mono{};
-  const auto prepared = caracal::video::prepare(image, work, {cfg,sizeof(*cfg)},
+  const auto prepared = caracal::video::prepare(image, work, cfg,
       {out, sizeof(*out)},
       count, {}, image ? caracal_xr_workspace_size(image->width,image->height) : 0, mono);
   if (prepared != CARACAL_OK) return prepared;

@@ -18,7 +18,7 @@ The stream retains identities and evidence inside a 64-byte-aligned workspace. A
 | XR anchors | `caracal_xr_video_` | `caracal::xr_stream` | `caracal_xr_video_detection_t` |
 | Data tags | `caracal_data_video_` | `caracal::data_stream` | `caracal_data_video_detection_t` |
 
-The following C99 example reads camera planes in place. Supply calibrated intrinsics, an arena sized from the configured limits, and eight output entries. Call `open_stream` once and `next_frame` for each capture.
+The following C99 example passes camera planes directly to the stream. Supply calibrated intrinsics, an arena sized from the configured limits, and eight output entries. Call `open_stream` once and `next_frame` for each capture.
 
 ```c
 #include <caracal/caracal.h>
@@ -48,7 +48,9 @@ caracal_status_t next_frame(caracal_data_video_t *stream,
 }
 ```
 
-For an OpenCV BGR frame set `format` to `CARACAL_PIXFMT_BGR24`, `data` to `mat.data`, `stride_bytes` to `mat.step[0]` and clear unused plane fields. For a browser canvas use `RGBA32`. Packed alternatives include `RGB24`, `BGRA32` and `GRAY8`. The decoder ignores input alpha. NV12 stores UV pairs, NV21 stores VU pairs and I420 stores U and V in `uv_data` and `v_data`. Each 4:2:0 format requires even dimensions and separate plane spans. If the camera provides only a reliable luma plane, use that plane as `GRAY8`.
+For an OpenCV BGR frame set `format` to `CARACAL_PIXFMT_BGR24`, `data` to `mat.data`, `stride_bytes` to `mat.step[0]` and clear unused plane fields. For a browser canvas use `RGBA32`. Packed alternatives include `RGB24`, `BGRA32` and `GRAY8`. The reader ignores alpha and converts packed color to luma in its workspace. [SIMD conversion](../simd_details.md#how-do-packed-camera-pixels-become-luma) supports AVX2, NEON and WASM SIMD128.
+
+NV12 stores UV pairs, NV21 stores VU pairs and I420 stores U and V in `uv_data` and `v_data`. Each 4:2:0 format requires even dimensions and separate plane spans. If the camera provides only a reliable luma plane, use that plane as `GRAY8`.
 
 Set the detector profile or print, physical size and tenant before the size query. The video minimum is 64 × 64. Choose 1–64 tracks. A successful push returns at most the output capacity, in slot order. Zero capacity with a null output advances the stream. Stable IDs start at one. An unseen track expires after more than `max_missed_frames` misses. A new marker can reuse a missed slot sooner. A missed acquisition clears Data combining history immediately. `age_frames` counts elapsed pushes from the first association. A discontinuity or size change clears all tracks.
 
@@ -500,15 +502,17 @@ Use one `caracal_xr_detection_t` initialized by `caracal_xr_detection_init` and 
 
 Choose `CARACAL_DATA_16B`, `CARACAL_DATA_32B` or `CARACAL_DATA_64B` to print 16, 32 or 64 bytes on paper. The `caracal_data_*` functions can recover the payload and estimate the marker’s pose. [Bobcat](https://github.com/catid/bobcat) handles error correction, spatial 2 × 2 glare conditioning and the 40-bit SipHash-2-4 check. In public mode anyone can generate that check.
 
-Use the Bobcat source pinned by [`CARACAL_BOBCAT_TAG`](../CMakeLists.txt) on both the printing and reading sides. Set `CARACAL_BOBCAT_DIR` to its absolute path, or pass `-DCARACAL_BOBCAT_DIR=/path/to/bobcat` to CMake. Local paths support offline builds. The embedded CMake, WebAssembly, Python and Rust builds enable tail-biting convolutional coding for 16 and 32 bytes and quasi-cyclic LDPC for 64 bytes. The 64-byte wire fingerprint is `235c39b55e194683`. For SwiftPM, set the environment variable when resolving the package. If a parent supplies `bobcat::bobcat`, use the Linux `data_bobcat` test to check the wire fingerprints and printed grids for all three sizes. A matching ABI alone cannot establish print compatibility.
+Use the same Bobcat 2.0.0 source for printing and reading. CMake fetches the revision pinned by [`CARACAL_BOBCAT_TAG`](../CMakeLists.txt) by default. For an offline build, set `CARACAL_BOBCAT_DIR` to its absolute path or pass `-DCARACAL_BOBCAT_DIR=/path/to/bobcat`. Use `BOBCAT_MAX_BLOCK=2048`. For SwiftPM, [prepare the local dependency](INTEGRATION.md#swift-package-manager) before resolving the package.
+
+If a parent supplies `bobcat::bobcat`, run the Linux [`data_bobcat` test](../tests/data_bobcat.cpp) to check the printed grids and wire fingerprints. A matching ABI alone cannot establish print compatibility.
 
 Try the same workflow in [Python](../bindings/python/README.md#how-do-i-print-and-decode-an-optical-data-tag), [Rust](../bindings/rust/README.md#how-do-i-print-and-decode-an-optical-data-tag), [Go](../bindings/go/README.md#how-do-i-print-and-decode-an-optical-data-tag) or [JavaScript](../bindings/wasm/README.md#how-do-i-print-and-decode-an-optical-data-tag).
 
-| `marker.size` | Payload bytes | Active square | Measured outer dark frame (`side_m`) | Padded print (with 2-cell white margin) |
-| --- | ---: | ---: | ---: | ---: |
-| `CARACAL_DATA_16B` | 16 B | 20 × 20 | 22 × 22 | 26 × 26 |
-| `CARACAL_DATA_32B` | 32 B | 26 × 26 | 28 × 28 | 32 × 32 |
-| `CARACAL_DATA_64B` | 64 B | 34 × 34 | 36 × 36 | 40 × 40 |
+| `marker.size` | Payload | Active grid | Outer frame | Padded print | Bobcat wire fingerprint |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `CARACAL_DATA_16B` | 16 B | 20 × 20 | 22 × 22 | 26 × 26 | `f878bed6bd043225` |
+| `CARACAL_DATA_32B` | 32 B | 26 × 26 | 28 × 28 | 32 × 32 | `b4b01dac9afccd67` |
+| `CARACAL_DATA_64B` | 64 B | 34 × 34 | 36 × 36 | 40 × 40 | `51675960b65069ae` |
 
 **Measure `side_m` across the outside of the dark outer frame (`22`, `28` or `36` cells).** The two-cell white quiet zone on each edge brings the padded print to `26`, `32` or `40` cells. Exclude that white quiet zone from `side_m`.
 
@@ -518,7 +522,9 @@ Initialize `caracal_data_print_t` with `caracal_data_print_init(&marker)` (defau
 
 - **`CARACAL_DATA_PUBLIC`** uses a deterministic public check key (`key` must be all zeros).
 - **`CARACAL_DATA_SECRET`** binds the tag to a private, nonzero 16-byte `key` and 32-bit `tenant`. The library rejects an all-zero key or the public key constant in secret mode.
-- **`cfg.effort`** accepts `CARACAL_DATA_ULTRA_FAST`, `CARACAL_DATA_FAST`, `CARACAL_DATA_BALANCED` and `CARACAL_DATA_DEEP`. Caracal forwards the requested effort to Bobcat. For 16 and 32-byte tags the convolutional decoder can search successive stages up to that effort. The 64-byte LDPC decoder uses up to 32 KiB of scratch. Set `max_verify_calls` from 1 through 64 to bound the number of candidate checks. The bound does not limit image processing or erasure completion time.
+- **`cfg.effort`** accepts `CARACAL_DATA_ULTRA_FAST`, `CARACAL_DATA_FAST`, `CARACAL_DATA_BALANCED` and `CARACAL_DATA_DEEP`. Caracal forwards the requested effort to Bobcat. The 16 B and 32 B tags use tail-biting convolutional codes. The 64 B tag uses QC-LDPC. All three use at most 32 KiB of decoder scratch within the larger image workspace. Set `max_verify_calls` from 1 through 64 to bound the number of candidate checks. The bound does not limit image processing or erasure completion time.
+
+`caracal_data_detect` returns at most one tag of the configured size. If the full image gives a weak match, the reader can [search regions separated by light gaps](../codec_details.md#how-does-the-reader-find-a-narrow-print-in-a-busy-frame) before decoding one candidate. Use `caracal_data_video_push` to track multiple tags.
 
 #### Render and decode a 32-byte payload in C
 

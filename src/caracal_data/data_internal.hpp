@@ -1,6 +1,8 @@
 #pragma once
 #include <caracal/caracal.h>
 #include <bobcat/bobcat.h>
+
+static_assert(BOBCAT_ABI_VERSION == 0x00020000u, "Bobcat 2.0.0 required");
 #include <stddef.h>
 #include <stdint.h>
 
@@ -10,7 +12,7 @@ static constexpr uint8_t kFamilyFlag       = 1u;
 static constexpr int     kMaxActiveSide    = 34;
 static constexpr int     kMaxActiveCells   = kMaxActiveSide * kMaxActiveSide; // 1156
 static constexpr int     kMaxPrintedSide   = 40;
-static constexpr int     kMaxPrintedCells  = kMaxPrintedSide * kMaxPrintedSide; // 1600
+inline constexpr int     kMaxPrintedCells  = kMaxPrintedSide * kMaxPrintedSide; // 1600
 static constexpr int     kMaxCodedBits     = 1024;
 static constexpr size_t  kBobcat32KScratch = BOBCAT_SCRATCH_MAX_LOW_RAM_32K_BYTES;
 static_assert(kBobcat32KScratch == 32u * 1024u);
@@ -520,6 +522,8 @@ struct alignas(64) DataFixedWorkspace {
 };
 
 struct VisionReport {
+  float    split_threshold;
+  double   lock_score;
   bool     detected;
   uint32_t size_id;
   uint8_t  mask_id;

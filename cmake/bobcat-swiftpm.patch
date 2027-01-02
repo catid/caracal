@@ -1,0 +1,38 @@
+--- a/Package.swift
++++ b/Package.swift
+@@ -59,7 +59,10 @@
+                 "src/fec/sources.cmake",
+                 "src/fec/bobcat_fec_wasm_simd128.inl",
+             ],
+-            sources: ["src/fec"],
++            sources: [
++                "src/fec/api.cpp",
++                "src/fec/bobcat_fec_scalar.cpp",
++            ],
+             publicHeadersPath: "include",
+             cxxSettings: [
+                 .headerSearchPath("include"),
+--- a/include/module.modulemap
++++ b/include/module.modulemap
+@@ -1,5 +1,4 @@
+ module Bobcat {
+-    header "bobcat/common.h"
+-    header "bobcat/bobcat.h"
++    header "Bobcat.h"
+     export *
+ }
+@@ -7,5 +6,4 @@
+ module BobcatSoftDecision {
+-    header "bobcat/common.h"
+-    header "bobcat/soft_decision.h"
++    header "BobcatSoftDecision.h"
+     export *
+ }
+--- /dev/null
++++ b/include/Bobcat.h
+@@ -0,0 +1 @@
++#include "bobcat/bobcat.h"
+--- /dev/null
++++ b/include/BobcatSoftDecision.h
+@@ -0,0 +1 @@
++#include "bobcat/soft_decision.h"

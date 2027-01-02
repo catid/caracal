@@ -13,6 +13,16 @@ namespace {
 
 using namespace math;
 
+// The caller supplies a valid 2x2 footprint with top-left pixel (i, j).
+inline double interpolate_f32(const float *img, int w, int i, int j,
+                              double u, double v) noexcept {
+  const double a = u - i, b = v - j;
+  const float *p = img + static_cast<ptrdiff_t>(j) * w + i;
+  const double r0 = p[0] + a * (static_cast<double>(p[1]) - p[0]);
+  const double r1 = p[w] + a * (static_cast<double>(p[w + 1]) - p[w]);
+  return r0 + b * (r1 - r0);
+}
+
 inline bool sample_bilinear_f32(
     const float *img, int w, int h, double u, double v, double &out) noexcept {
   if (!(u >= 0.0 && u <= static_cast<double>(w - 1) &&
@@ -22,11 +32,7 @@ inline bool sample_bilinear_f32(
   int i = static_cast<int>(u), j = static_cast<int>(v);
   if (i >= w - 1) i = w - 2;
   if (j >= h - 1) j = h - 2;
-  const double a = u - i, b = v - j;
-  const float *p = img + static_cast<ptrdiff_t>(j) * w + i;
-  const double r0 = p[0] + a * (static_cast<double>(p[1]) - p[0]);
-  const double r1 = p[w] + a * (static_cast<double>(p[w + 1]) - p[w]);
-  out = r0 + b * (r1 - r0);
+  out = interpolate_f32(img, w, i, j, u, v);
   return true;
 }
 
@@ -430,16 +436,13 @@ __attribute__((noinline)) bool smooth_and_find_centroid(
   }
 #endif
 
-  int hist_lo[256] = {};
   int hist_all[256] = {};
-  int hist_cnt = 0;
 
   if (blur_box_fn) {
     blur_box_fn(gray_img, width, height, stride, sm_buf, lo_buf);
     for (int idx = 0; idx < all_cnt; ++idx) {
       const int bi = clampi(round_i32(lo_buf[idx]), 0, 255);
       ++hist_all[bi];
-      if (bi > 1 && bi < 248) { ++hist_lo[bi]; ++hist_cnt; }
     }
   } else {
     for (int y = 0; y < height; ++y) {
@@ -467,32 +470,37 @@ __attribute__((noinline)) bool smooth_and_find_centroid(
         lo_buf[ly * lw + lx] = v;
         const int bi = clampi(round_i32(v), 0, 255);
         ++hist_all[bi];
-        if (bi > 1 && bi < 248) { ++hist_lo[bi]; ++hist_cnt; }
       }
     }
   }
 
-  auto quant_of = [](const int (&h)[256], int total, int pct) noexcept -> float {
+  // The interior histogram is exactly bins [2, 248) of the full one.
+  // Its ranks are positive for 32 or more samples, so they stop before
+  // bin 248. Full-range ranks may be zero and must start at bin 0.
+  int hist_cnt = all_cnt - hist_all[0] - hist_all[1];
+  for (int b = 248; b < 256; ++b) hist_cnt -= hist_all[b];
+  auto quant_of = [&](int total, int pct, int start = 0) noexcept -> float {
     const int target = (total * pct) / 100;
     int acc = 0;
-    for (int b = 0; b < 256; ++b) {
-      acc += h[b];
+    for (int b = start; b < 256; ++b) {
+      acc += hist_all[b];
       if (acc >= target) return static_cast<float>(b);
     }
     return 190.0f;
   };
   float q_dark = 0.0f, q_paper = 0.0f;
-  const bool full_range = (quant_of(hist_all, all_cnt, 78) >= 248.0f);
+  const float paper = quant_of(all_cnt, 78);
+  const bool full_range = paper >= 248.0f;
   if (!full_range && hist_cnt >= 32) {
-    q_dark  = quant_of(hist_lo, hist_cnt, 8);
-    q_paper = quant_of(hist_lo, hist_cnt, 78);
+    q_dark  = quant_of(hist_cnt, 8, 2);
+    q_paper = quant_of(hist_cnt, 78, 2);
   }
   if (full_range || (q_paper - q_dark) < 18.0f) {
-    q_dark  = quant_of(hist_all, all_cnt, 8);
-    q_paper = quant_of(hist_all, all_cnt, 78);
+    q_dark  = quant_of(all_cnt, 8);
+    q_paper = paper;
     if ((q_paper - q_dark) < 18.0f) {
-      q_dark  = quant_of(hist_all, all_cnt, 2);
-      q_paper = quant_of(hist_all, all_cnt, 98);
+      q_dark  = quant_of(all_cnt, 2);
+      q_paper = quant_of(all_cnt, 98);
     }
   }
   const float g_span = q_paper - q_dark;
@@ -593,10 +601,18 @@ __attribute__((noinline)) int scan_outer_frame_rays(
     if (uy < -1e-4) { const double r = (6.0 - cy_tag) / uy;          if (r < r_hi) r_hi = r; }
     if (r_hi < 36.0) continue;
 
+    // Every sample below, including the subpixel search, has radius
+    // in [0, r_hi]. Check the affine segment once with a pixel of
+    // slack so even the last bilinear footprint is inside the frame.
+    auto interior = [&](double x, double y) noexcept {
+      return x >= 1 && x <= width - 2 && y >= 1 && y <= height - 2;
+    };
+    if (!interior(cx_tag, cy_tag) ||
+        !interior(cx_tag + r_hi * ux, cy_tag + r_hi * uy)) continue;
     auto ray_sm = [&](double r) noexcept -> double {
-      double val = g_mid;
-      (void)sample_bilinear_f32(sm_buf, width, height, cx_tag + r * ux, cy_tag + r * uy, val);
-      return val;
+      const double u = cx_tag + r * ux, v = cy_tag + r * uy;
+      return interpolate_f32(sm_buf, width, static_cast<int>(u),
+                             static_cast<int>(v), u, v);
     };
 
     double hit_r = -1.0;
@@ -881,22 +897,28 @@ __attribute__((noinline)) bool sample_and_equalize_grid(
 
   // Detect pure digital renders or bright-white studio paper (where >50% of known white pilots >= 242)
   // vs localized specular glare on natural paper (< 242 median across known white pilots).
-  float pw_vals[64];
-  int n_pw = 0;
-  for (int p = 0; p < sp.num_pilots && n_pw < 64; ++p) {
-    if (sp.pilot_ink[p] == 0u) {
+  auto pilot_median = [&](int ink, float &median) noexcept {
+    float values[64];
+    int n = 0;
+    for (int p = 0; p < sp.num_pilots && n < 64; ++p) {
+      if (sp.pilot_ink[p] != ink) continue;
       const int c = sp.pilot_cells[p];
       const int ei = ((c / S) + 1) * E + ((c % S) + 1);
-      if (ws.ext_ok[ei]) pw_vals[n_pw++] = ws.ext_luma[ei];
+      if (ws.ext_ok[ei]) values[n++] = ws.ext_luma[ei];
     }
-  }
-  for (int i = 1; i < n_pw; ++i) {
-    const float v = pw_vals[i];
-    int j = i - 1;
-    while (j >= 0 && pw_vals[j] > v) { pw_vals[j + 1] = pw_vals[j]; --j; }
-    pw_vals[j + 1] = v;
-  }
-  const bool full_range_paper = (n_pw >= 4) && (pw_vals[n_pw >> 1] >= 242.0f);
+    if (n < 4) return false;
+    for (int i = 1; i < n; ++i) {
+      const float v = values[i];
+      int j = i - 1;
+      while (j >= 0 && values[j] > v) { values[j + 1] = values[j]; --j; }
+      values[j + 1] = v;
+    }
+    median = values[n >> 1];
+    return true;
+  };
+  float paper = 0.0f;
+  const bool have_paper = pilot_median(0, paper);
+  const bool full_range_paper = have_paper && paper >= 242.0f;
 
   double qz_diffs[160];
   int n_qzd = 0;
@@ -950,7 +972,6 @@ __attribute__((noinline)) bool sample_and_equalize_grid(
       }
     }
   }
-  if (n_act < 24) return false;
   auto act_q = [&](int pct) noexcept -> double {
     const int target = (n_act * pct) / 100;
     int acc = 0;
@@ -962,7 +983,14 @@ __attribute__((noinline)) bool sample_and_equalize_grid(
   };
   double plane_b[3] = {act_q(16), 0.0, 0.0};
   double plane_w[3] = {act_q(low_sensor_noise ? 78 : 84), 0.0, 0.0};
-  if (plane_w[0] - plane_b[0] < 14.0) return false;
+  if (n_act < 24 || plane_w[0] - plane_b[0] < 14.0) {
+    // The glare cuts can remove all zero-valued ink or most bright
+    // paper cells. Recover only from known pilots of both polarities.
+    float ink = 0.0f;
+    if (!have_paper || !pilot_median(1, ink) || paper - ink < 14.0f) return false;
+    plane_b[0] = ink;
+    plane_w[0] = paper;
+  }
 
   for (int pass = 0; pass < 2; ++pass) {
     double Ab[3][4] = {{0.06,0,0,0.06*plane_b[0]}, {0,0.25,0,0}, {0,0,0.25,0}};
@@ -1299,6 +1327,7 @@ __attribute__((noinline)) bool detect_rectify_and_condition(
     return false;
   }
 
+  rep_out.split_threshold = g_mid;
   const float q_paper_est = 2.0f * g_mid - q_dark;
   const double first_ceil = (q_paper_est >= 246.0f) ? 256.0 : 247.0;
   int n_hits = scan_outer_frame_rays(
@@ -1341,6 +1370,7 @@ __attribute__((noinline)) bool detect_rectify_and_condition(
   if (!condition_active_grid_bobcat(sp, polished_mask, fws, blanked)) return false;
 
   rep_out.detected = true;
+  rep_out.lock_score = best_lock.score;
   rep_out.size_id  = best_lock.size_id;
   rep_out.mask_id  = polished_mask;
   rep_out.rot_g    = best_lock.rot_g;

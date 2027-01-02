@@ -29,6 +29,23 @@ bool homography(View v, const Cam *c, H &h) {
   b = b * r;
   xx = xx * r - a.sq();
   yy = yy * r - b.sq();
+  // A small patch far from the origin can lose its entire variance
+  // in E[x²] - E[x]². Recenter only when cancellation costs about
+  // half the significand, keeping the usual camera path single-pass.
+  if (xx <= 1e-8 * a.sq()) {
+    xx = 0;
+    for (int i = 0; i < v.count; ++i) {
+      const auto &p = v.points[i];
+      xx += (P{p.obj_x, p.obj_y} - a).sq();
+    }
+    xx *= r;
+  }
+  if (yy <= 1e-8 * b.sq()) {
+    yy = 0;
+    for (int i = 0; i < v.count; ++i)
+      yy += (ray(v.points[i]) - b).sq();
+    yy *= r;
+  }
   if (!(xx > 1e-20 && yy > 1e-20))
     return false;
   double s = sqrt(2 / xx), q = sqrt(2 / yy);
@@ -850,7 +867,7 @@ caracal_status_t caracal_extract_points(const caracal_config_t *cfg, Ws ws,
                                         const caracal_detection_t *d,
                                         Point *out, int cap, int *count) {
   caracal_image_t mono{};
-  const auto prepared = caracal::video::prepare(image, ws, {cfg,sizeof(*cfg)},
+  const auto prepared = caracal::video::prepare(image, ws, cfg,
       {out, cap > 0 && size_t(cap) <= SIZE_MAX / sizeof(*out) ? size_t(cap)*sizeof(*out) : 0},
       count, {d,d ? sizeof(*d) : 0}, image ? (caracal::video::channels(image->format)==1 ? caracal_calibration_workspace_size(1) :
         caracal_workspace_size(image->width,image->height)) : 0, mono);

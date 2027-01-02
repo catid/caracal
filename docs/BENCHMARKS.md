@@ -8,7 +8,7 @@ These measurements use generated images and known camera parameters. They descri
 
 ## How do I run the same workloads?
 
-Run the standalone tests from the repository root on Linux with GCC, CMake and Python. The `caracal_detect` measurements for FAR, GRID, ARRAY16 and SC2 use GCC 13.3, a Release shared build and an AMD Ryzen Threadripper PRO 9985WX. Automatic dispatch selects AVX-512BW. The [XR Anchor timings](#single-core-latency) use a separate runner.
+Run the standalone tests from the repository root on Linux with GCC, CMake and Python. The native `caracal_detect` runs use GCC 13.3 and a Release shared build. Automatic dispatch selects AVX-512BW on AMD Zen 5 and NEON on NVIDIA Grace. The [XR Anchor timings](#single-core-latency) use a separate runner.
 
 Pick logical CPUs allowed on your machine.
 
@@ -28,16 +28,16 @@ The test suite checks the answers and prints diagnostics. Its elapsed times also
 
 ## How long does one frame take?
 
-[`bench`](../tests/bench.cpp) reads the same 480 × 480 frame repeatedly on one quiet pinned core (`0` heap allocations). It calls `caracal_detect` with the default flags, a single output entry and reused scratch. Every call must return ID 195 with a valid pose.
+[`bench`](../tests/bench.cpp) reads the same 480 × 480 grayscale frame repeatedly on one quiet, pinned core. It calls `caracal_detect` with the default flags, a single output entry and reused scratch. Every call must return ID 195 with a valid pose.
 
 | Profile | x86-64 AVX-512BW Median (Range) | x86-64 Rate | ARMv8.0-A NEON Median (Range) | ARMv8.0-A Rate | V8 WASM SIMD128 Median | V8 WASM Scalar Median |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| FAR | **2.888 ms** (2.886–2.908 ms) | 346.20/s | **3.429 ms** (3.426–3.455 ms) | 291.61/s | **3.475 ms** | 3.691 ms |
-| GRID | **4.035 ms** (4.032–4.039 ms) | 247.81/s | **4.786 ms** (4.779–4.794 ms) | 208.95/s | **4.380 ms** | 4.752 ms |
-| ARRAY16 | **0.231 ms** (0.230–0.246 ms) | 4,330.35/s | **0.462 ms** (0.461–0.482 ms) | 2,166.25/s | **0.543 ms** | 1.603 ms |
-| SC2 | **1.495 ms** (1.487–1.511 ms) | 669.11/s | **1.814 ms** (1.805–1.834 ms) | 551.32/s | **2.408 ms** | 2.408 ms |
+| FAR | **2.882 ms** (2.881–3.040 ms) | 347.03/s | **3.402 ms** (3.397–3.427 ms) | 293.92/s | **3.475 ms** | 3.691 ms |
+| GRID | **4.035 ms** (4.031–4.116 ms) | 247.81/s | **4.745 ms** (4.740–4.758 ms) | 210.75/s | **4.380 ms** | 4.752 ms |
+| ARRAY16 | **0.232 ms** (0.231–0.246 ms) | 4,316.25/s | **0.460 ms** (0.460–0.479 ms) | 2,171.57/s | **0.543 ms** | 1.603 ms |
+| SC2 | **1.494 ms** (1.479–1.526 ms) | 669.52/s | **1.809 ms** (1.800–1.825 ms) | 552.72/s | **2.408 ms** | 2.408 ms |
 
-The benchmark does one warm-up per profile, then nine batches of twelve calls. The middle batch mean is the median and the range spans all nine batch means; individual frames can take longer.
+The native benchmark warms up once per profile, then times nine batches of twelve calls. The range spans the nine batch means. Rates use the unrounded median. Individual frames can take longer. Grayscale input skips packed RGB conversion.
 
 <details>
 <summary>What is in the image and the timed region?</summary>
@@ -56,17 +56,17 @@ For just the codebook search, see the [separate scorer timing](../simd_details.m
 
 ## Printable Optical Data-Tag Benchmarks (16 / 32 / 64 B)
 
-The [native camera test](../tests/test_caracal_data.cpp) renders 384 × 384 images with a 900 px focal length. Each view combines a 25° tilt, 110 hidden columns, blur and glare. The reader uses `CARACAL_DATA_DEEP`. Each hit must return the original bytes and pass the pose checks.
+The [native camera test](../tests/test_caracal_data.cpp) renders 384 × 384 images with a 900 px focal length. Each view combines a 25° tilt, 110 hidden columns, Gaussian blur (σ = 1.6 px) and glare. The reader uses `CARACAL_DATA_DEEP`. Each hit must return the original bytes and pass the pose checks.
 
 ![Three example tags and the fraction of payloads recovered in the combined camera test](images/09_caracal_data_tags.png)
 
 | Payload | Bobcat (N, K) | Active grid | Framed / padded side | Pilots / format cells / data quads | Verified hits |
 | --- | --- | --- | --- | --- | ---: |
-| 16 B | (336, 168) | 20 × 20 | 22 / 26 | 48 / 16 / 84 | 83 / 100 |
-| 32 B | (592, 296) | 26 × 26 | 28 / 32 | 68 / 16 / 148 | 72 / 100 |
-| 64 B | (1024, 552) | 34 × 34 | 36 / 40 | 116 / 16 / 256 | 72 / 100 |
+| 16 B | (336, 168) | 20 × 20 | 22 / 26 | 48 / 16 / 84 | 82 / 100 |
+| 32 B | (592, 296) | 26 × 26 | 28 / 32 | 68 / 16 / 148 | 71 / 100 |
+| 64 B | (1024, 552) | 34 × 34 | 36 / 40 | 116 / 16 / 256 | 73 / 100 |
 
-The [recorded counts](images/data_recovery.csv) come from a Linux x86-64 Release shared build using the pinned Bobcat dependency. Each size has its own deterministic sequence of payloads and scenes. The single-frame test measures recovery without temporal combining.
+The [recorded counts](images/data_recovery.csv) come from a Linux x86-64 Release shared build using Bobcat 2.0.0. The 16 B and 32 B tags use tail-biting convolutional codes. The 64 B tag uses QC-LDPC. Each size has its own deterministic sequence of payloads and scenes. The single-frame test measures recovery without temporal combining.
 
 Run the full fixture from the repository root. With Matplotlib installed, the [plotter](../scripts/plot_data_tags.py) uses the Python binding to encode the example prints and reads the counts from the CSV.
 
@@ -96,26 +96,25 @@ The [native](../tests/bench_xr.cpp) and [Node V8](../tests/bench_xr.mjs) runners
 
 | Backend | Decode, clean | Decode, 56% | Track, clean | Track, 56% |
 | --- | ---: | ---: | ---: | ---: |
-| x86-64 AVX-512BW (`GCC 13.3`) | **0.628 µs** | **0.744 µs** | **70.7 µs** | **49.5 µs** |
-| x86-64 AVX2 (`GCC 13.3`) | 0.698 µs | 0.802 µs | 70.8 µs | **49.5 µs** |
-| x86-64 Scalar (`GCC 13.3`) | 0.818 µs | 0.932 µs | 70.8 µs | 49.8 µs |
-| ARMv8.0-A NEON (`GCC 13.3`) | **0.883 µs** | **0.914 µs** | 90.9 µs | 60.7 µs |
-| ARMv8.0-A Scalar (`GCC 13.3`) | 0.989 µs | 1.019 µs | 91.0 µs | 60.8 µs |
-| V8 WASM SIMD128 (`Node 24`) | **0.880 µs** | **0.797 µs** | **69.4 µs** | **49.1 µs** |
+| x86-64 AVX-512BW (`GCC 13.3`) | 0.606 µs | 0.726 µs | 70.9 µs | 49.7 µs |
+| x86-64 AVX2 (`GCC 13.3`) | 0.669 µs | 0.791 µs | 70.9 µs | 49.8 µs |
+| x86-64 Scalar (`GCC 13.3`) | 0.805 µs | 0.924 µs | 71.1 µs | 49.9 µs |
+| ARMv8.0-A NEON (`GCC 13.3`) | 0.877 µs | 0.931 µs | 90.8 µs | 60.8 µs |
+| ARMv8.0-A Scalar (`GCC 13.3`) | 0.972 µs | 1.025 µs | 91.0 µs | 60.9 µs |
+| V8 WASM SIMD128 (`Node 24`) | 0.872 µs | 0.800 µs | 68.5 µs | 47.9 µs |
 
 These medians describe fixed inputs. Individual frame times can vary with the mask and the pose seed.
 
 ### Detection records and module sizes
 
-The **five-way SHA-256 comparison** confirms byte-identical results across x86-64 GCC, x86-64 Clang, ARMv8.0-A GCC, V8 WASM SIMD128 and V8 WASM Scalar. The [parity fixture](../bindings/wasm/test_xr.mjs) checks six 2,616-byte detection records, covering clean, occluded and noisy tilted views, each with and without a pose seed.
+The x86-64 GCC, x86-64 Clang and ARMv8.0-A GCC runs produced identical SHA-256 hashes for their XR test files. The [parity fixture](../bindings/wasm/test_xr.mjs) matches each of six 2,616-byte detection records byte for byte in V8 WASM SIMD128 and Scalar. It covers clean, occluded and noisy tilted views, each with and without a pose seed.
 
-ASan+UBSan+LSan report **0 leaks**. The allocation hooks count **0** heap allocations during detection. Each freestanding module exports all 61 `CARACAL_1.0` functions, including the 18 video functions, with **zero host imports**. The following sizes use WASI SDK 25 and Brotli quality 11. Set `WASM_RELAXED_SIMD=ON` when running [the build script](../scripts/build_wasm.sh) to include the third module.
+Both freestanding modules export the same 61 C functions as the `CARACAL_1.0` native interface, including 18 video functions, with **zero host imports**. The linked sizes below use Bobcat 2.0.0, WASI SDK 27, `-O3` and Node 24.8.0. The largest reported WebAssembly stack frame is **12,048 bytes**.
 
 | Module | Raw bytes | Brotli-11 bytes | Brotli-11 KiB |
 | --- | ---: | ---: | ---: |
-| `caracal_scalar.wasm` | 2,710,758 | 783,886 | 765.5 |
-| `caracal_simd128.wasm` | 3,974,491 | 874,598 | 854.1 |
-| `caracal_relaxed_simd128.wasm` | 3,974,561 | 874,686 | 854.2 |
+| `caracal_scalar.wasm` | 1,630,247 | 530,210 | 517.8 |
+| `caracal_simd128.wasm` | 1,939,479 | 574,127 | 560.7 |
 
 <details>
 <summary>Run the XR camera, codec and timing fixtures</summary>
@@ -329,9 +328,9 @@ Zero detections in a finite set leaves uncertainty about less common backgrounds
 <details>
 <summary>What was checked about memory use?</summary>
 
-The ordinary Linux test build links allocation hooks around selected native calls. [`integration`](../tests/integration.cpp) reported zero calls to the wrapped allocators during its watched rendering and detection sections. Input images and scratch were allocated separately.
+The sanitizer run reported zero leaks. The ordinary Linux test build links allocation hooks around selected native calls. [`integration`](../tests/integration.cpp) reported zero calls to the wrapped allocators during its watched rendering and detection sections. Input images and scratch were allocated separately.
 
-The [binary audit](../tests/audit_caracal.py) verifies all 61 exports under the single `CARACAL_1.0` symbol version (27 fiducial and calibration functions, eight monochrome XR functions, eight printable data-tag functions and 18 video functions, with zero leaked internal symbols). Both x86-64 builds have zero BSS in the core objects. The largest reported stack frame is 8,992 bytes with GCC, 10,344 bytes with Clang and 12,048 bytes in freestanding WebAssembly. The limit is 12,288 bytes **per function**. See the [SIMD guide](../simd_details.md) for instruction checks and the [usage guide](USAGE.md) for workspace sizing.
+The [binary check](../tests/audit_caracal.py) verifies all 61 exports under the single `CARACAL_1.0` symbol version (27 fiducial and calibration functions, eight monochrome XR functions, eight printable data-tag functions and 18 video functions, with zero leaked internal symbols). Both x86-64 builds have zero BSS in the core objects. Including the embedded Bobcat objects, the largest reported stack frames were 11,616 bytes with GCC 13 and 11,528 bytes with Clang 20. The limit is 12,288 bytes **per function**. See the [SIMD guide](../simd_details.md) for instruction checks and the [usage guide](USAGE.md) for workspace sizing.
 
 </details>
 

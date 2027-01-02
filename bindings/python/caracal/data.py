@@ -1,4 +1,4 @@
-"""Printable optical data tags (16 / 32 / 64 B) with Bobcat 1.0 FEC and 40-bit SipHash-2-4."""
+"""Printable optical data tags (16 / 32 / 64 B) with Bobcat 2.0.0 FEC and 40-bit SipHash-2-4."""
 import ctypes as C
 import math
 import threading

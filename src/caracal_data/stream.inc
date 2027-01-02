@@ -913,14 +913,24 @@ void submit(Receiver &t, const DataSizeSpec &sp, const Image &im, const VisionRe
   out.looks = r.count;
   bool same = r.event == CV_SAME;
   bool repeat = same && r.mask == o.mask && !partial;
+  const bool stitch = p.rejected && !glare && (r.event == CV_NEW || r.event == CV_UNCERTAIN)
+                      && o.rho > .48f;
+  // Leave one check for each cut/mask pair. Even the smallest budget
+  // gives the current observation first priority.
+  unsigned reserve = stitch ? (t.verify_limit > 12 ? 12 : t.verify_limit - 1) : 0;
   unsigned remaining = t.verify_limit;
   auto decode = [&](const int8_t *block, int mask, int src, bool hard = false) {
-    if (out.payload_bytes || !remaining)
+    if (src == CARACAL_VIDEO_STITCH && reserve)
+      --reserve;
+    if (out.payload_bytes || remaining <= reserve)
       return;
     for (int j = 0; j < n; j++)
       t.current[j] = int8_t(block[j] * sign(sp, j, mask));
     auto effort = t.effort;
-    if (t.decoder.decode(t.print, t.current, out.payload, effort, remaining, hard) == BOBCAT_OK) {
+    unsigned available = remaining - reserve;
+    auto status = t.decoder.decode(t.print, t.current, out.payload, effort, available, hard);
+    remaining = available + reserve;
+    if (status == BOBCAT_OK) {
       out.payload_bytes = sp.payload_bytes;
       out.source = src;
     }
@@ -950,11 +960,21 @@ void submit(Receiver &t, const DataSizeSpec &sp, const Image &im, const VisionRe
     detail(t, sp);
   if (!duplicate || !p.uniform || !repeat || use_sr || glare || o.rho < .90f) {
     if (repeat) {
-      // One combined search. Subpixel and blurred observations benefit
+      // Subpixel and blurred observations benefit
       // from an inverse filter. Bright highlights favor local weights.
       bool linear = use_sr || glare || (!glare && q.pitch > 3.9 && o.rho < .85f);
       decode(linear ? t.alt : t.combined, mask,
              linear && !extending ? CARACAL_VIDEO_CURRENT : CARACAL_VIDEO_FUSED);
+      // For two differently damaged views of the same print, treat
+      // disagreements as erasures if the weighted combination failed.
+      if (!out.payload_bytes && remaining && p.detail_valid && !glare && p.mask == o.mask &&
+          !duplicate) {
+        for (int j = 0; j < n; ++j) {
+          int a = p.last[j], b = o.q[j];
+          t.alt[j] = a * b > 0 ? (a > 0 ? 64 : -64) : 0;
+        }
+        decode(t.alt, o.mask, CARACAL_VIDEO_FUSED);
+      }
     } else {
       if ((!glare || same) && (o.rho < .90f || use_sr))
         decode(t.alt, mask, extending ? CARACAL_VIDEO_FUSED : CARACAL_VIDEO_CURRENT);
@@ -975,8 +995,7 @@ void submit(Receiver &t, const DataSizeSpec &sp, const Image &im, const VisionRe
     }
     // Only consecutive rejected singles are eligible. Each printed
     // sign is selected in its own sensor orientation before unmasking.
-    if (!out.payload_bytes && p.rejected && !glare &&
-        (r.event == CV_NEW || r.event == CV_UNCERTAIN) && o.rho > .48f) {
+    if (!out.payload_bytes && stitch) {
       const int cuts[3] = {16, 12, 20};
       for (int cut : cuts) {
         if (out.payload_bytes)

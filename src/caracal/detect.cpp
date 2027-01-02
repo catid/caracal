@@ -43,7 +43,12 @@ Levels measure(Image im, Layout l, H h) {
 namespace {
 struct Tile {
   int64_t energy;
-  int parent, head, next, count;
+  int parent, head;
+  // Union by size finishes before we thread the component lists.
+  union {
+    int count;
+    int next;
+  };
   uint8_t low, high;
 };
 struct Component {
@@ -238,10 +243,10 @@ struct Scene {
     for (int i = 0; i < nx * ny; i++)
       if (t[i].parent >= 0) {
         int r = root(i);
-        t[i].next = t[r].head;
-        t[r].head = i;
         if (r == i && t[i].count >= 3 && t[i].energy > 165)
           comps[n++] = {t[i].energy, r};
+        t[i].next = t[r].head;
+        t[r].head = i;
       }
     int k = min(n, 32);
     partial_sort(comps, comps + k, comps + n,

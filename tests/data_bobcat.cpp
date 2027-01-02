@@ -19,9 +19,9 @@ struct Tag {
   uint64_t fingerprint;
 };
 constexpr Tag tags[] = {
-    {CARACAL_DATA_16B, 336, 168, 0x18cb4937u, 26, UINT64_C(0x2aa3289d6944939d)},
-    {CARACAL_DATA_32B, 592, 296, 0x37b9da14u, 32, UINT64_C(0x79c3b69edfda45c5)},
-    {CARACAL_DATA_64B, 1024, 552, 0xf1fdb111u, 40, UINT64_C(0x235c39b55e194683)},
+    {CARACAL_DATA_16B, 336, 168, 0xd2a02f05u, 26, UINT64_C(0xf878bed6bd043225)},
+    {CARACAL_DATA_32B, 592, 296, 0xbc5e024au, 32, UINT64_C(0xb4b01dac9afccd67)},
+    {CARACAL_DATA_64B, 1024, 552, 0xf67ca9dau, 40, UINT64_C(0x51675960b65069ae)},
 };
 enum class Channel { normal, minimum, clipped, erased };
 thread_local Channel channel;

@@ -57,7 +57,7 @@ a_j=\sum_{i:c_i=j} b_i y_i,\qquad
 C(u)=\sum_{j=0}^{4095}(-1)^{\langle u,j\rangle_2}a_j.
 ```
 
-Twelve rounds of $`(a,b)\mapsto(a+b,a-b)`$ compute all 4,096 entries. A lookup table discards unused patterns and returns the ID and orientation associated with each valid entry.
+Twelve stages of $`(a,b)\mapsto(a+b,a-b)`$ compute all 4,096 entries. A lookup table discards unused patterns and returns the ID and orientation associated with each valid entry.
 
 A hole in the print rotates with the paper. If the hole has the same symmetry as the square, zero its cells just once. For an asymmetric `erasure_mask`, the reader reorients the measurements before applying the mask and evaluates the scores in groups of four cells.
 
@@ -231,9 +231,9 @@ A 4 m marker has both. A successful read still requires enough visible features.
 \qquad \gcd(ad-bc, S)=1,
 ```
 
-pre-composed in `CARACAL_DATA_*` with the modular inverse $`s^{-1}\bmod N`$ of the Caracal placement stride. This permutation maps Bobcat wire coordinates to printable cells.
+where $`S`$ is the active grid width. Skip the reserved cells to get the ordered data cells. For Data tags, the reader multiplies each Bobcat 2.0.0 wire index by the inverse placement stride $`s^{-1}`$ modulo $`N`$ to index this list of $`N`$ cells.
 
-When a thumb hides one side of the frame, the other three sides can determine a square up to scale. The reader estimates relative corner depths, refines the projected edges and uses pilot cells to estimate blur. The measured print size supplies the metric scale.
+When a thumb hides one side of a Data tag’s frame, the other three sides can determine a square up to scale. The reader estimates relative corner depths, refines the projected edges and uses pilot cells to estimate blur. The measured print size supplies the metric scale.
 
 Each Data verification budget permits $`B\le64`$ checks. Assuming each wrong candidate passes with probability at most $`2^{-40}`$, the chance of a false accept within that budget is at most $`B\cdot 2^{-40}\le 2^{-34}`$. A video stream can spend a separate budget per track per frame. A public check cannot authenticate the printer.
 

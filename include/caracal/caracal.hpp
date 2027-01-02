@@ -1,8 +1,15 @@
 #pragma once
+// Windows headers may define function-like macros before the standard headers.
+#pragma push_macro("min")
+#pragma push_macro("max")
+#undef min
+#undef max
 #include "caracal.h"
 #include <climits>
 #include <span>
 #include <utility>
+#pragma pop_macro("max")
+#pragma pop_macro("min")
 
 namespace caracal {
 // Borrow a stable arena. The owner keeps it alive until the session ends.

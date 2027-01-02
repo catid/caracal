@@ -118,6 +118,58 @@ bool sip40_verify_cb(const uint8_t *cand_bytes, uint32_t k_bits, void *user_ctx)
              cand_bytes, c->payload_out) == BOBCAT_OK;
 }
 
+// Find the widest light band separating two substantial groups of ink.
+// Work on the existing quarter-resolution box filter, with at most 64
+// bins per axis. Ignore isolated dark pixels in the quiet zones.
+struct Projection {
+  int ink[64] = {};
+  int split(int pixels) const noexcept {
+    int peak = 0, total = 0;
+    for (int n : ink) {
+      peak = n > peak ? n : peak;
+      total += n;
+    }
+    int before = 0, widest = 1, cut = pixels;
+    for (int i = 0; i < 64;) {
+      if (ink[i] * 8 > peak) {
+        before += ink[i++];
+        continue;
+      }
+      int start = i, left = before;
+      while (i < 64 && ink[i] * 8 <= peak)
+        before += ink[i++];
+      // A 1-bin strip of background texture may divide a gap in two; never
+      // bridge a multi-bin object (e.g. a narrow 4K print) or absorb an outer print.
+      int cut_start = start, cut_end = i;
+      int end = i;
+      while (end < 64 && ink[end] * 8 > peak) ++end;
+      if (left * 8 > total && i - start >= 2 && end - i == 1 && end + 1 < 64 &&
+          ink[end] * 8 <= peak && ink[end + 1] * 8 <= peak) {
+        const int second_start = end;
+        while (end < 64 && ink[end] * 8 <= peak) ++end;
+        // Merge only if both outer groups survive, and place the cut in the wider gap half.
+        int merged = before;
+        for (int j = i; j < end; ++j) merged += ink[j];
+        if ((total - merged) * 8 > total) {
+          if (end - second_start >= i - start) {
+            cut_start = second_start;
+            cut_end = end;
+          }
+          before = merged;
+          i = end;
+        }
+      }
+      int mid = (cut_start + cut_end) * pixels / 128;
+      if (i - start > widest && left * 8 > total && (total - before) * 8 > total &&
+          mid >= 64 && pixels - mid >= 64) {
+        widest = i - start;
+        cut = mid;
+      }
+    }
+    return cut;
+  }
+};
+
 __attribute__((noinline)) void rectify_distorted_frame(
     const caracal_camera_t &cam,
     const uint8_t *src_gray,
@@ -179,7 +231,7 @@ caracal_status_t caracal_data_detect(
     caracal_data_detection_t *out,
     int *count) {
   caracal_image_t mono{};
-  const auto prepared = caracal::video::prepare(image, work, {cfg,sizeof(*cfg)},
+  const auto prepared = caracal::video::prepare(image, work, cfg,
       {out, sizeof(*out)},
       count, {}, image ? caracal_data_workspace_size(image->width,image->height) : 0, mono);
   if (prepared != CARACAL_OK) return prepared;
@@ -252,12 +304,50 @@ caracal_status_t caracal_data_detect(
   }
 
   VisionReport vrep{};
-  if (!detect_rectify_and_condition(
-          pin_gray, w, h, pin_stride,
-          cfg->camera.fx, cfg->camera.fy, cfg->camera.cx, cfg->camera.cy,
-          cfg->marker.size, fws, sm_buf, lo_buf, vrep, active_be)) {
-    return CARACAL_OK;
+  detect_rectify_and_condition(pin_gray, w, h, pin_stride,
+                               cfg->camera.fx, cfg->camera.fy, cfg->camera.cx, cfg->camera.cy,
+                               cfg->marker.size, fws, sm_buf, lo_buf, vrep, active_be);
+  // A global contrast centroid can land between prints. On a miss or weak
+  // pilot/format match, compare separated regions before spending any
+  // verification calls. A clean pilot and format match scores about 1.55.
+  if (vrep.lock_score < 1.0 && vrep.split_threshold > 0 && (w >= 128 || h >= 128)) {
+    Projection cols, rows;
+    const int lw = w / 4, lh = h / 4;
+    for (int y = 0; y < lh; ++y)
+      for (int x = 0; x < lw; ++x)
+        if (lo_buf[y * lw + x] < vrep.split_threshold) {
+          ++cols.ink[(4 * x + 2) * 64 / w];
+          ++rows.ink[(4 * y + 2) * 64 / h];
+        }
+    const int sx = cols.split(w), sy = rows.split(h);
+    if (sx < w || sy < h) {
+      // The decoder scratch is idle until we have selected a single lock.
+      static_assert(kMaxCodedBits <= kBobcat32KScratch);
+      const int bits = get_data_spec(cfg->marker.size).n_bits;
+      if (vrep.detected) memcpy(scratch_buf, fws.codeword_llr_q4, bits);
+      const int xs[] = {0, sx, w}, ys[] = {0, sy, h};
+      for (int j = 0; j < 2 && ys[j] < h; ++j) {
+        for (int i = 0; i < 2 && xs[i] < w; ++i) {
+          const int x = xs[i], y = ys[j];
+          VisionReport local{};
+          if (!detect_rectify_and_condition(
+                  pin_gray + y * pin_stride + x, xs[i + 1] - x, ys[j + 1] - y, pin_stride,
+                  cfg->camera.fx, cfg->camera.fy, cfg->camera.cx - x, cfg->camera.cy - y,
+                  cfg->marker.size, fws, sm_buf, lo_buf, local, active_be) ||
+              local.lock_score <= vrep.lock_score) continue;
+          vrep = local;
+          // Translate in pinhole coordinates before applying lens distortion.
+          for (int k = 0; k < 3; ++k) {
+            vrep.H_frame[k] += x * vrep.H_frame[6 + k];
+            vrep.H_frame[3 + k] += y * vrep.H_frame[6 + k];
+          }
+          memcpy(scratch_buf, fws.codeword_llr_q4, bits);
+        }
+      }
+      if (vrep.detected) memcpy(fws.codeword_llr_q4, scratch_buf, bits);
+    }
   }
+  if (!vrep.detected) return CARACAL_OK;
 
   const DataSizeSpec &sp = get_data_spec(vrep.size_id);
   const auto effort = static_cast<bobcat_effort_t>(cfg->effort);

@@ -15,6 +15,48 @@
 #define KERNEL fwht_avx2
 #include "fwht_simd.hpp"
 
+namespace caracal::video {
+template <int N> static void packed_luma(const caracal_image_t &v, uint8_t *dst) {
+  const bool rgb = v.format == CARACAL_PIXFMT_RGB24 || v.format == CARACAL_PIXFMT_RGBA32;
+  const int first = rgb ? 77 : 29, last = rgb ? 29 : 77;
+  // End the second load exactly at the end of the group, even for RGB24.
+  constexpr int s = 16 - 4 * N;
+  const auto order = _mm256_setr_epi8(
+      0,1,2,1, N,N+1,N+2,N+1, 2*N,2*N+1,2*N+2,2*N+1, 3*N,3*N+1,3*N+2,3*N+1,
+      s,s+1,s+2,s+1, s+N,s+N+1,s+N+2,s+N+1, s+2*N,s+2*N+1,s+2*N+2,s+2*N+1, 16-N,17-N,18-N,17-N);
+  // Split green between the two pairs. Each dot product is <= 128*255,
+  // so maddubs never saturates. The biased sum fits an unsigned word.
+  const auto weights = _mm256_set1_epi32(first | ((128 - first) << 8) |
+                                         (last << 16) | ((128 - last) << 24));
+  for (int y = 0; y < v.height; ++y, dst += v.width) {
+    auto *p = v.data + y * v.stride_bytes;
+    int x = 0;
+    for (; x + 16 <= v.width; x += 16, p += 16 * N) {
+      auto pairs = [&](const uint8_t *q) {
+        auto lo = _mm_loadu_si128(reinterpret_cast<const __m128i *>(q));
+        auto hi = _mm_loadu_si128(reinterpret_cast<const __m128i *>(q + 8 * N - 16));
+        auto bytes = _mm256_shuffle_epi8(_mm256_set_m128i(hi, lo), order);
+        return _mm256_maddubs_epi16(bytes, weights);
+      };
+      auto sum = _mm256_hadd_epi16(pairs(p), pairs(p + 8 * N));
+      sum = _mm256_permute4x64_epi64(sum, 0xd8);
+      auto gray = _mm256_srli_epi16(_mm256_add_epi16(sum, _mm256_set1_epi16(128)), 8);
+      auto out = _mm_packus_epi16(_mm256_castsi256_si128(gray), _mm256_extracti128_si256(gray, 1));
+      _mm_storeu_si128(reinterpret_cast<__m128i *>(dst + x), out);
+    }
+    for (; x < v.width; ++x, p += N)
+      dst[x] = uint8_t((first * p[0] + 150 * p[1] + last * p[2] + 128) >> 8);
+  }
+}
+
+void luma_avx2(const caracal_image_t &v, uint8_t *dst) {
+  if (v.format == CARACAL_PIXFMT_RGB24 || v.format == CARACAL_PIXFMT_BGR24)
+    packed_luma<3>(v, dst);
+  else
+    packed_luma<4>(v, dst);
+}
+} // namespace caracal::video
+
 namespace caracal {
 namespace {
 __attribute__((noinline)) void run_asym_orient_avx2(

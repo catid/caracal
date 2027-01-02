@@ -1,6 +1,4 @@
-# Caracal 1.0 · SIMD architecture and kernel design
-
-## SIMD architecture and kernel design
+# Caracal SIMD architecture and kernel design
 
 The [dispatcher](src/caracal/api.cpp#L29-L38) selects an available backend at run time. CMake builds the architecture-specific kernels in separate translation units. Fixed-width integer scores can be compared exactly across those kernels. Geometry and pose tests use numerical tolerances.
 
@@ -24,6 +22,7 @@ These are the explicit vector paths in [detect.cpp](src/caracal/detect.cpp), [me
 
 | Work | x86-64 (GCC or Clang) | AArch64 | WebAssembly SIMD128 |
 | --- | --- | --- | --- |
+| Packed RGB or RGBA to luma | AVX2, 16 pixels | NEON, 8 pixels | SIMD128, 8 pixels |
 | Tile extrema, clipping counts and row thresholds | SSE2 | NEON | 16-byte comparisons and reductions |
 | Collect candidate edges | SSE2 rejects empty patches | NEON rejects empty patches | 16-pixel edge mask |
 | Accumulate a tile's gradient products | Common C++ loop | Widening multiply-adds | Pairwise dot products |
@@ -31,11 +30,22 @@ These are the explicit vector paths in [detect.cpp](src/caracal/detect.cpp), [me
 | Project and interpolate a cell's 16 samples | Common C++ loop | Common C++ loop | Two positions per `f64x2` vector |
 | Walsh transforms and masked codeword scores | Scalar, AVX2 or AVX-512BW | Scalar or NEON | Scalar or SIMD128 |
 | XR Anchor Viterbi states and distance sums | Scalar, AVX2 or AVX-512BW | Scalar or NEON | Scalar or SIMD128 |
-| Data-tag 2 × 2 glare filter and low-memory decoding (`Bobcat 1.0`) | Scalar, AVX2 or AVX-512BW | Scalar or NEON | Scalar or SIMD128 |
+| Data-tag smoothing, 4 × 4 averages and strip extrema | Scalar, AVX2 or AVX-512BW | Scalar or NEON | Scalar or SIMD128 |
+| Data-tag glare filtering and soft decoding (`Bobcat 2.0.0`) | Scalar, SSSE3, AVX2 or AVX-512BW | Scalar or NEON | Scalar or SIMD128 |
 
 The frame and lattice searches use different subsets of this work. FAR and GRID can start from a quadrilateral.
 
 GRID and ARRAY16 can start from interior crossings. [SC2](src/caracal_sc2.cpp) has its own ring, bullseye and square searches and doesn't call the Walsh scorer.
+
+### How do packed camera pixels become luma?
+
+For `RGB24`, `BGR24`, `RGBA32` and `BGRA32`, the [image adapter](src/caracal/image.hpp) ignores alpha and computes `Y = (77*R + 150*G + 29*B + 128) >> 8`. All paths honor the byte stride and finish partial groups with the scalar formula. Grayscale and 4:2:0 inputs supply luma directly.
+
+- [AVX2](src/caracal/fwht_avx2.cpp) splits the green weight between two byte pairs so each pair sums to at most 32,640. It also handles packed input when the scorer uses AVX-512BW.
+- NEON deinterleaves three or four channels on load and uses a rounding shift to narrow the weighted sum to bytes.
+- [WASM SIMD128](src/caracal/fwht_wasm_simd128.cpp) shuffles the channels from two loads. For three-byte pixels the loads overlap to stay within the group.
+
+`CARACAL_SCALAR` bypasses the AVX2 and WASM SIMD128 conversion paths. NEON conversion is part of the ARM baseline when compiled with NEON.
 
 ### How do pixels turn into a quadrilateral?
 
@@ -207,13 +217,13 @@ On x86, GCC and Clang builds using the GNU-style flags compile the AVX2 scorer s
 
 The glibc build uses compiler CPU checks. The other x86 path checks CPUID and the register state enabled by the OS via XGETBV.
 
-AArch64 uses ARMv8-A NEON. The common native core disables exceptions, RTTI and link-time optimization. Keeping specialized functions in separate object files lets the [binary audit](tests/audit_caracal.py) check which instructions reached the baseline.
+AArch64 uses ARMv8-A NEON. The common native core disables exceptions, RTTI and link-time optimization. Keeping specialized functions in separate object files lets the [binary checks](tests/audit_caracal.py) identify which instructions reached the baseline.
 
 **WebAssembly needs a module choice before instantiation.** `scripts/build_wasm.sh` builds `caracal_simd128.wasm` and `caracal_scalar.wasm`. `caracal.wasm` is a copy of the SIMD128 module.
 
 Set `WASM_RELAXED_SIMD=ON` to add `caracal_relaxed_simd128.wasm`. The [JS loader](bindings/wasm/caracal.mjs) accepts an explicit module or selects a compatible file with `loadCaracalWasmAuto`.
 
-The standard SIMD128 build enables vector instructions for [the Walsh scorer and Data image kernels](src/caracal/fwht_wasm_simd128.cpp), [the XR kernels](src/caracal_xr/xr_wasm_simd128.cpp) and the privately embedded `Bobcat 1.0` data-tag kernels, and disables relaxed SIMD. All three modules export all 61 C functions, memory and `__heap_base` and require zero host imports.
+The standard SIMD128 build enables vector instructions for [packed luma conversion, the Walsh scorer and Data image kernels](src/caracal/fwht_wasm_simd128.cpp), [the XR kernels](src/caracal_xr/xr_wasm_simd128.cpp) and the privately embedded `Bobcat 2.0.0` data-tag kernels, and disables relaxed SIMD. All three modules export all 61 C functions, memory and `__heap_base` and require zero host imports.
 
 ### How does SIMD decode monochrome XR?
 
@@ -246,10 +256,10 @@ The [decoder](src/caracal_xr/decode.cpp) reads the high 16 bits to reject candid
 
 ### How does SIMD accelerate printable data tags?
 
-[DATA dispatch](src/caracal_data/data_api.cpp) maps explicit decoder requests to their Bobcat 1.0 equivalents. In automatic mode Bobcat chooses from its own compiled kernels. The glare filter has independent automatic dispatch. The shared library exports only Caracal symbols.
+[DATA dispatch](src/caracal_data/data_api.cpp) maps explicit decoder requests to their Bobcat 2.0.0 equivalents. In automatic mode Bobcat chooses from its own compiled kernels, which can include SSSE3 on x86. Caracal has no explicit SSSE3 setting. The glare filter has independent automatic dispatch. The shared library exports only Caracal symbols.
 
 1. `bobcat_glare_filter_quads224_q4` processes up to 56 spatial quads at a time. Caracal passes exactly the remaining symbol count for the partial final block.
-2. `bobcat_decode_soft` uses `BOBCAT_FLAG_LOW_RAM_32K` at all three dimensions. The 16 and 32-byte printers use a tail-biting convolutional code. The 64-byte printer uses a quasi-cyclic LDPC code. The [occlusion path](codec_details.md#how-do-the-equalizer-glare-filter-and-bobcat-10-decoder-cooperate) uses Bobcat’s bounded burst-erasure solver within the same scratch buffer.
+2. `bobcat_decode_soft` uses `BOBCAT_FLAG_LOW_RAM_32K` at all three dimensions. The 16 and 32-byte printers use a tail-biting convolutional code. The 64-byte printer uses a quasi-cyclic LDPC code. The [64-byte reader](codec_details.md#how-do-the-equalizer-glare-filter-and-bobcat-200-decoder-cooperate) passes erasures as zero-valued soft inputs. Bobcat uses the same scratch buffer for erasure completion.
 
 ## 5. What speedup can I measure?
 
@@ -321,14 +331,14 @@ taskset -c 16 ./score
 
 ### How do I check the compiled kernels?
 
-From the repository root with a Linux shared build, run the [scorer comparisons](tests/caracal_tests.cpp) and the binary audit. The [XR codec tests](tests/xr_codec.cpp) compare every stored Viterbi difference against an independent 32-bit implementation and check both halves of the packed distance. The [camera tests](tests/test_caracal_xr.cpp) compare complete detection records across available backends.
+From the repository root with a Linux shared build, run the [scorer comparisons](tests/caracal_tests.cpp) and the binary checks. The [XR codec tests](tests/xr_codec.cpp) compare every stored Viterbi difference against an independent 32-bit implementation and check both halves of the packed distance. The [camera tests](tests/test_caracal_xr.cpp) compare complete detection records across available backends.
 
 ```sh
 ctest --test-dir build -R 'caracal_tests|xr_codec|test_caracal_xr|test_caracal_data' --output-on-failure
 python3 -B -O tests/audit_caracal.py build/libcaracal.so
 ```
 
-The audit checks for wide adds and subtracts in the specialized objects, forbidden instructions in baseline objects, weak symbols in AVX objects, vector spills in selected kernels, heap imports, nonzero object BSS and stack frames over 12,288 bytes. The frame limit applies per function.
+The script checks for wide adds and subtracts in the specialized objects, forbidden instructions in baseline objects, weak symbols in AVX objects, vector spills in selected kernels, heap imports, nonzero object BSS and stack frames over 12,288 bytes. The frame limit applies per function.
 
 For WebAssembly, provide Clang, `wasm-ld`, LLVM inspection tools and WASI C and C++ headers. Set `WASI_SYSROOT` if the headers are outside the [script's search paths](scripts/build_wasm.sh).
 

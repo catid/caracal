@@ -725,7 +725,7 @@ void test_occlusion_boundary() {
                                    sizeof(grid), &side) == CARACAL_OK);
   render_projective_scene(grid, side, kSceneOcc25, seed, h.image.data(), h.stride);
   REQUIRE(h.run() == CARACAL_OK && h.count == 1);
-  REQUIRE(h.hit.verify_calls == 1 && h.hit.payload_bytes == sizeof(payload));
+  REQUIRE(h.hit.verify_calls == 2 && h.hit.payload_bytes == sizeof(payload));
   REQUIRE(std::memcmp(h.hit.payload, payload, sizeof(payload)) == 0);
   check_pose_valid(h.hit.pose);
 }
@@ -837,9 +837,198 @@ void test_projective_torture_and_noise() {
   }
 }
 
+void test_pilot_contrast() {
+  for (const auto &si : kSizes) {
+    const int n = si.printed_side * 12;
+    DataHarness t(n, n, n + 9);
+    t.cfg.marker.size = si.size;
+    uint8_t payload[64] = {};
+    for (size_t i = 0; i < si.payload_bytes; ++i)
+      payload[i] = static_cast<uint8_t>(i);
+    for (bool noisy : {false, true}) {
+      REQUIRE(caracal_data_render_gray(&t.cfg.marker, payload, si.payload_bytes,
+                                       n, t.image.data(), t.stride, t.image.size()) == CARACAL_OK);
+      uint64_t rng = 195;
+      for (int y = 0; y < n; ++y)
+        for (int x = 0; x < n; ++x) {
+          auto &pixel = t.image[y * t.stride + x];
+          pixel = noisy ? (pixel ? 240 : 12) + int(splitmix64(rng) % 17) - 8
+                        : (pixel ? 235 : 0);
+        }
+      for (int backend : {CARACAL_AUTO, CARACAL_SCALAR}) {
+        t.cfg.backend = backend;
+        REQUIRE(t.run() == CARACAL_OK && t.count == 1);
+        REQUIRE(!std::memcmp(t.hit.payload, payload, si.payload_bytes));
+        check_pose_valid(t.hit.pose);
+      }
+      // Keep the frame and quiet zone, but erase the entire active area.
+      for (int y = 36; y < n - 36; ++y)
+        std::memset(t.image.data() + y * t.stride + 36, 128, n - 72);
+      t.expect_reject(CARACAL_OK);
+    }
+  }
+}
+
+// Exercise the full ray sweep with asymmetric margins, last-row padding,
+// both intensity ranges and a saturated patch over the coded cells.
+void test_odd_pitched_frame() {
+  DataHarness t(413, 325, 432);
+  uint8_t payload[16] = {195, 14, 37};
+  constexpr int n = 312;
+  std::vector<uint8_t> tag(n * n);
+  REQUIRE(caracal_data_render_gray(&t.cfg.marker, payload, sizeof payload, n,
+                                   tag.data(), n, tag.size()) == CARACAL_OK);
+  for (int paper : {235, 255}) {
+    for (int y = 0; y < t.h; ++y) {
+      for (int x = 0; x < t.w; ++x) {
+        const int u = x - 84, v = y - 3;
+        bool ink = u >= 0 && u < n && v >= 0 && v < n && !tag[v * n + u];
+        bool glare = (u - 142) * (u - 142) + (v - 126) * (v - 126) < 81;
+        t.image[y * t.stride + x] = glare ? 255 : ink ? 18 : paper;
+      }
+    }
+    t.cfg.backend = CARACAL_SCALAR;
+    REQUIRE(t.run() == CARACAL_OK && t.count == 1);
+    REQUIRE(!std::memcmp(t.hit.payload, payload, sizeof payload));
+    REQUIRE(std::abs(t.hit.pose.pose.translation[2] - 0.375) < 0.002);
+    const auto reference = t.hit;
+    t.cfg.backend = CARACAL_AUTO;
+    REQUIRE(t.run() == CARACAL_OK && t.count == 1);
+    REQUIRE(!std::memcmp(t.hit.payload, payload, sizeof payload));
+    REQUIRE(!std::memcmp(t.hit.corners, reference.corners, sizeof t.hit.corners));
+  }
+}
+
+// The global centroid falls in a quiet zone between differently sized tags.
+// The fitted pose and corners must still refer to the original sensor.
+void test_separated_prints() {
+  DataHarness t(729, 653, 747);
+  uint8_t payload[64] = {11, 42, 73};
+  const int left[] = {43, 406, 358}, top[] = {31, 8, 317};
+  // A different family can give a weak optical match to a Data print.
+  caracal_render_options_t pad;
+  caracal_render_options_init(&pad);
+  pad.profile = CARACAL_SC2;
+  pad.id = 195;
+  pad.pixels = 275;
+  const size_t offset = 330 * t.stride + 24;
+  REQUIRE(caracal_render_gray(&pad, t.image.data() + offset, t.stride,
+                              t.image.size() - offset) == CARACAL_OK);
+  for (int j = 0; j < 3; ++j) {
+    const auto &s = kSizes[j];
+    t.cfg.marker.size = s.size;
+    const int n = 8 * s.printed_side;
+    std::vector<uint8_t> tag(n * n);
+    REQUIRE(caracal_data_render_gray(&t.cfg.marker, payload, s.payload_bytes, n,
+                                     tag.data(), n, tag.size()) == CARACAL_OK);
+    for (int y = 0; y < n; ++y)
+      std::memcpy(t.image.data() + (top[j] + y) * t.stride + left[j],
+                  tag.data() + y * n, n);
+  }
+  for (int j = 0; j < 3; ++j) {
+    const auto &s = kSizes[j];
+    t.cfg.marker.size = s.size;
+    for (int backend : {CARACAL_SCALAR, CARACAL_AUTO}) {
+      t.cfg.backend = backend;
+      REQUIRE(t.run() == CARACAL_OK && t.count == 1);
+      REQUIRE(t.hit.size == s.size && t.hit.payload_bytes == s.payload_bytes);
+      REQUIRE(!std::memcmp(t.hit.payload, payload, s.payload_bytes));
+      check_pose_valid(t.hit.pose);
+      REQUIRE(std::abs(t.hit.corners[0] - (left[j] + 15.5)) < 1);
+      REQUIRE(std::abs(t.hit.corners[1] - (top[j] + 15.5)) < 1);
+      const auto &xyz = t.hit.pose.pose.translation;
+      REQUIRE(std::abs(xyz[2] - 99.0 / (8 * s.frame_side)) < .003);
+      REQUIRE(std::abs(t.cfg.camera.fx * xyz[0] / xyz[2] + t.cfg.camera.cx -
+                       (left[j] + 4 * s.printed_side - .5)) < 1);
+      REQUIRE(std::abs(t.cfg.camera.fy * xyz[1] / xyz[2] + t.cfg.camera.cy -
+                       (top[j] + 4 * s.printed_side - .5)) < 1);
+    }
+  }
+  ++t.cfg.marker.tenant;
+  t.expect_reject(CARACAL_OK);
+}
+
+// Each 176 px ink frame spans four of the 64 projection bins. Neither
+// outer quiet margin may absorb a print as background texture.
+void test_narrow_prints() {
+  constexpr int length = 2816;
+  const uint8_t payload[16] = {11, 42, 73};
+  for (bool vertical : {false, true}) {
+    const int w = vertical ? 256 : length, h = vertical ? length : 256;
+    DataHarness t(w, h, w + 7);
+    for (int mid : {length / 8, 7 * length / 8}) {
+      const int x = vertical ? 24 : mid - 104;
+      const int y = vertical ? mid - 104 : 24;
+      const size_t off = y * t.stride + x;
+      REQUIRE(caracal_data_render_gray(&t.cfg.marker, payload, sizeof payload, 208,
+          t.image.data() + off, t.stride, t.image.size() - off) == CARACAL_OK);
+    }
+    for (int backend : {CARACAL_SCALAR, CARACAL_AUTO}) {
+      t.cfg.backend = backend;
+      REQUIRE(t.run() == CARACAL_OK && t.count == 1);
+      REQUIRE(t.hit.payload_bytes == sizeof payload);
+      REQUIRE(!std::memcmp(t.hit.payload, payload, sizeof payload));
+      const double center = t.hit.corners[vertical ? 1 : 0] + 88.5;
+      REQUIRE(std::abs(center - length / 8) < 1 || std::abs(center - 7 * length / 8) < 1);
+      REQUIRE(std::abs(t.hit.corners[vertical ? 0 : 1] - 39.5) < 1);
+    }
+  }
+}
+
+void test_narrow_4k_bridge_not_bisected() {
+  // 4K scene: left SC2 + narrow 3-bin (208 px) Data print at center + right text block.
+  // The 64-bin light-gap splitter must not merge a multi-bin print as texture or cut through it.
+  constexpr int W = 3840, H = 2160;
+  std::vector<uint8_t> img(static_cast<size_t>(W) * H, 235u);
+  std::vector<uint8_t> sc(500 * 500);
+  caracal_render_options_t ro;
+  caracal_render_options_init(&ro);
+  ro.profile = CARACAL_SC2;
+  ro.pixels = 500;
+  ro.id = 11;
+  REQUIRE(caracal_render_gray(&ro, sc.data(), 500, sc.size()) == CARACAL_OK);
+  for (int y = 0; y < 500; ++y)
+    std::memcpy(img.data() + static_cast<size_t>(y + 830) * W + 120, sc.data() + y * 500, 500);
+  for (int y = 900; y < 1200; ++y)
+    if ((y % 4) == 0)
+      for (int x = 3120; x < 3520; ++x)
+        if ((x % 2) == 0) img[static_cast<size_t>(y) * W + x] = 40u;
+
+  caracal_data_print_t dp;
+  caracal_data_print_init(&dp);
+  dp.size = CARACAL_DATA_16B;
+  dp.tenant = 1;
+  dp.key_mode = CARACAL_DATA_PUBLIC;
+  dp.side_m = 0.1;
+  uint8_t pay[16];
+  for (int i = 0; i < 16; ++i) pay[i] = static_cast<uint8_t>(0x41 + i);
+  std::vector<uint8_t> tag(208 * 208);
+  REQUIRE(caracal_data_render_gray(&dp, pay, 16, 208, tag.data(), 208, tag.size()) == CARACAL_OK);
+  for (int y = 0; y < 208; ++y)
+    std::memcpy(img.data() + static_cast<size_t>(y + 976) * W + 1800, tag.data() + y * 208, 208);
+
+  caracal_data_config_t cfg;
+  caracal_data_config_init(&cfg);
+  cfg.marker = dp;
+  cfg.effort = CARACAL_DATA_BALANCED;
+  std::vector<uint8_t> ws(caracal_data_workspace_size(W, H) + 64u);
+  void *wsp = reinterpret_cast<void *>((reinterpret_cast<uintptr_t>(ws.data()) + 63u) & ~uintptr_t{63u});
+  caracal_image_t ci{CARACAL_PIXFMT_GRAY8, W, H, 0, img.data(), W, nullptr, 0, nullptr, 0};
+  caracal_data_detection_t det;
+  caracal_data_detection_init(&det);
+  int cnt = 0;
+  REQUIRE(caracal_data_detect(&cfg, {wsp, ws.size() - 64u}, &ci, &det, &cnt) == CARACAL_OK);
+  REQUIRE(cnt == 1 && det.payload_bytes == 16 && !std::memcmp(det.payload, pay, 16));
+}
+
 } // namespace
 
 int main() {
+  test_narrow_4k_bridge_not_bisected();
+  test_narrow_prints();
+  test_separated_prints();
+  test_pilot_contrast();
+  test_odd_pitched_frame();
   test_contract_and_abi();
   test_digital_roundtrip_and_backends();
   test_distorted_camera();

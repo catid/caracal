@@ -338,7 +338,7 @@ CARACAL_API caracal_status_t caracal_xr_detect(
     const caracal_xr_config_t *, caracal_workspace_t, const caracal_image_t *image, caracal_xr_detection_t *, int *count);
 
 /* Printable optical data tags (16 / 32 / 64 B) with RM(1,4) format ring,
-   spatial 2x2-quad glare conditioning, 2D toroidal Bobcat 1.0 FEC, and
+   spatial 2x2-quad glare conditioning, 2D toroidal Bobcat 2.0.0 FEC, and
    40-bit SipHash-2-4 authentication. */
 typedef enum {
   CARACAL_DATA_16B = 1, /* 16 B payload, 22x22 outer frame, 26x26 padded print */

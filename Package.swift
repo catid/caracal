@@ -10,7 +10,7 @@ if let path = Context.environment["CARACAL_BOBCAT_DIR"], !path.isEmpty {
     bobcat = .package(name: "bobcat", path: path)
 } else {
     bobcat = .package(url: "https://github.com/catid/bobcat.git",
-                      revision: "af0def745952f8d78749e7dffb184d1efdc423eb")
+                      revision: "8a5f8ccc7208289f8b54ed353759292c1b8ce47e")
 }
 
 let package = Package(
@@ -103,7 +103,15 @@ let package = Package(
                 .headerSearchPath("include"),
                 .headerSearchPath("src"),
                 .define("BOBCAT_STATIC"),
+            ],
+            linkerSettings: [
+                .linkedLibrary("m", .when(platforms: [.linux])),
             ]
+        ),
+        .testTarget(
+            name: "CaracalTests",
+            dependencies: ["Caracal"],
+            path: "tests/swift"
         ),
     ],
     cLanguageStandard: .c99,

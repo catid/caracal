@@ -313,7 +313,7 @@ static caracal_status_t position(Position &p, caracal_config_t &cfg, const carac
     for (unsigned i = 0; i < p.limit; ++i)
       if (!p.slots[i].id || p.slots[i].misses)
         return false;
-    auto gray = luma(image, p.pixels);
+    auto gray = luma(image, p.pixels, cfg.backend);
     for (unsigned i = 0; i < p.limit; ++i) {
       const auto &s = p.slots[i];
       Box b = s.predicted();
@@ -391,7 +391,10 @@ static caracal_status_t position(Position &p, caracal_config_t &cfg, const carac
           pts[a] = {(a == 1 || a == 2) ? r : -r, a >= 2 ? r : -r, d.corners[2 * a],
                     d.corners[2 * a + 1]};
         caracal_pose_t pose{};
-        if (caracal_estimate_pose(&cfg.camera, work, {pts, 4}, &opt, &pose) == CARACAL_OK) {
+        auto camera = cfg.camera;
+        if (!(cfg.detect_flags & CARACAL_FLAG_UNDISTORT))
+          camera.model = CARACAL_PINHOLE;
+        if (caracal_estimate_pose(&camera, work, {pts, 4}, &opt, &pose) == CARACAL_OK) {
           // Resolve a branch only when the fit is comparably good.
           if (pose.reproj_err_px <= d.reproj_err_px + .1 && d.pose_ambiguity > .5) {
             memcpy(d.rotation, pose.pose.rotation, sizeof(d.rotation));
@@ -446,7 +449,7 @@ static void stabilize(caracal_xr_video_detection_t &result, const caracal_xr_det
 
 static caracal_status_t anchors(Anchors &p, caracal_xr_config_t &cfg,
                                 const caracal_image_t &image) {
-  auto gray = luma(image, p.pixels);
+  auto gray = luma(image, p.pixels, cfg.backend);
   bool discovering = false;
   auto erase = [&](Box b) {
     int left = clampi(int(b.x - 1.18 * b.r), 0, p.width);
@@ -488,7 +491,7 @@ static caracal_status_t anchors(Anchors &p, caracal_xr_config_t &cfg,
   // Only discovery needs a writable frame for masking accepted anchors.
   discovering = true;
   if (gray.data != p.pixels)
-    gray = luma(gray, p.pixels, true);
+    gray = luma(gray, p.pixels, cfg.backend, true);
   for (unsigned i = 0; i < p.limit; i++)
     if (p.slots[i].seen)
       erase(p.slots[i].box);
@@ -580,9 +583,27 @@ static bool corners(const data::VisionReport &v, int x, int y, double *out) {
   }
   return true;
 }
+static bool inside_print(const double *quad, const double *candidate) {
+  // A convex print contains all four corners strictly on the same side
+  // of each edge, in either winding order.
+  int sign = 0;
+  for (int i = 0; i < 8; i += 2) {
+    int k = (i + 2) % 8;
+    double dx = quad[k] - quad[i], dy = quad[k + 1] - quad[i + 1];
+    for (int j = 0; j < 8; j += 2) {
+      double cross = dx * (candidate[j + 1] - quad[i + 1]) - dy * (candidate[j] - quad[i]);
+      if (!sign)
+        sign = cross > 0 ? 1 : -1;
+      if (!(cross * sign > 0))
+        return false;
+    }
+  }
+  return true;
+}
+
 static caracal_status_t tags(Tags &p, caracal_data_config_t &cfg, const caracal_image_t &image) {
   namespace dv = data::video;
-  const auto gray = luma(image, p.pixels);
+  const auto gray = luma(image, p.pixels, cfg.backend);
   dv::Image frame{gray.data, p.width, p.height, int(gray.stride_bytes), &image};
   auto &t = p.scratch;
   t.print = cfg.marker;
@@ -652,8 +673,13 @@ static caracal_status_t tags(Tags &p, caracal_data_config_t &cfg, const caracal_
       return;
     int j = p.match(b);
     bool fresh = j < 0;
-    if (fresh)
+    if (fresh) {
+      // A pattern wholly inside a verified print must not evict a missing track.
+      for (unsigned i = 0; i < p.limit; ++i)
+        if (p.slots[i].delivered && inside_print(p.results[i].corners, xy))
+          return;
       j = p.spare();
+    }
     if (j < 0 || (existing >= 0 && existing != j))
       return;
     p.assign(j, b, fresh);

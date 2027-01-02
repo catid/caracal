@@ -19,7 +19,7 @@ On an $`S \times S`$ grid indexed by $`(x,y)\in(\mathbb{Z}/S\mathbb{Z})^2`$, sca
 \pmod{S}.
 ```
 
-Over the commutative ring $`\mathbb{Z}/S\mathbb{Z}`$, $`A`$ is invertible if and only if its determinant $`\Delta = ad - bc`$ is a unit modulo $`S`$, meaning $`\gcd(\Delta \bmod S, S) = 1`$. When this holds, Cramér's rule gives an explicit two-sided inverse:
+Over the commutative ring $`\mathbb{Z}/S\mathbb{Z}`$, $`A`$ is invertible if and only if its determinant $`\Delta = ad - bc`$ is a unit modulo $`S`$, meaning $`\gcd(\Delta \bmod S, S) = 1`$. When this holds, Cramer's rule gives an explicit two-sided inverse:
 
 ```math
 A^{-1} \equiv \Delta^{-1}\begin{pmatrix}d & -b\\-c & a\end{pmatrix}\pmod S,
@@ -52,7 +52,7 @@ w \equiv s\cdot j \pmod{N}.
 \mathrm{place\_torus}\bigl[(s\cdot j)\bmod N\bigr] = T[j].
 ```
 
-This bijection holds independently of the code family selected by Bobcat 1.0.
+Bobcat 2.0.0 supplies the coded bits. The placement rule depends only on the number of coded cells and the grid layout.
 
 ## 2. How do chiral pilots, format words and coset masks lock the grid?
 
@@ -76,13 +76,19 @@ c_i = \kappa_i \oplus b_0 \oplus \bigoplus_{r=1}^{4} b_r\, i_{r-1},
 
 Distinct descriptors differ in at least $`8`$ of the $`16`$ format cells. Soft maximum-likelihood correlation over the four candidate masks $`m\in\{0,1,2,3\}`$ for each candidate size recovers `mask_id` and contributes to the orientation lock score.
 
-3. **DC-balanced 2D spatial coset masking:** Large solid ink or paper patches bias local adaptive thresholding and glare histograms. Before printing, [`encode_printed_grid`](../../src/caracal_data/data_print.cpp) evaluates four structured 2D masks $`\mu_m(x,y)\in\{0,1\}`$—checkerboard $`(x+y)\bmod 2`$, horizontal pair-checker $`(\lfloor x/2\rfloor + y)\bmod 2`$, vertical pair-checker $`(x + \lfloor y/2\rfloor)\bmod 2`$, and nonlinear $`((x\oplus y) + (x\land y))\bmod 2`$—and selects
+3. **DC-balanced 2D spatial coset masking:** Large solid ink or paper patches bias local adaptive thresholding and glare histograms. Before printing, [`encode_printed_grid`](../../src/caracal_data/data_print.cpp) evaluates four structured 2D masks $`\mu_m(x,y)\in\{0,1\}`$—checkerboard $`(x+y)\bmod 2`$, horizontal pair-checker $`(\lfloor x/2\rfloor + y)\bmod 2`$, vertical pair-checker $`(x + \lfloor y/2\rfloor)\bmod 2`$, and nonlinear $`((x\oplus y) + (x\mathbin{\&} y))\bmod 2`$—and selects
 
 ```math
 m^* = \arg\min_{m\in\{0,1,2,3\}} \bigl\lvert 2\,\#\text{ink}(m) - S^2 \bigr\rvert,
 ```
 
-minimizing the active grid's deviation from exact `50%` ink coverage.
+minimizing the active grid's deviation from `50%` ink coverage. The count includes pilots and format cells. The smallest mask index wins a tie.
+
+### How does the reader estimate ink and paper levels?
+
+For each region, [`smooth_and_find_centroid`](../../src/caracal_data/data_vision.cpp) builds a single 256-bin histogram of rounded 4 × 4 block averages after smoothing. For a range containing $`n`$ samples, the implementation takes the first bin whose cumulative count within that range reaches $`\lfloor np/100\rfloor`$ for percentile $`p`$.
+
+The reader tries the 8th and 78th percentiles of bins 2–247 when they contain at least 32 samples and the full 78th percentile is below 248. If that estimate is unavailable or spans fewer than 18 levels, it uses the full histogram, first at 8% and 78%, then at 2% and 98%. A final span below 18 stops the search. The midpoint of the two levels gives the threshold for [separating prints](../../codec_details.md#how-does-the-reader-find-a-narrow-print-in-a-busy-frame).
 
 ## 3. How do three visible sides reconstruct a tilted 3D square?
 
@@ -121,6 +127,8 @@ L = (z_2 u_2 - u_1)\cdot d_{\mathrm{mid}}.
 Choosing the sign of $`d_{\parallel}`$ toward the detected tag centroid places the two missing corners at $`P_0 = P_1 + L\,d_{\parallel}`$ and $`P_3 = P_2 + L\,d_{\parallel}`$, which reproject to sensor pixels via $`K`$. If $`\lVert d_{\parallel}\times N_{\mathrm{mid}}\rVert\le0.035`$, the solver assumes equal corner depths and uses the distance between the normalized rays for $`L`$. Up to three iterations of damped Gauss–Newton homography refinement ([`polish_homography_subpixel`](../../src/caracal_data/data_vision.cpp)) then align $`H \in \mathrm{PGL}_3(\mathbb{R})`$ directly against up to `192` normal step-edge profiles across the outer frame and interior pilot transitions.
 
 ## 4. How does the 5-tap 2D equalizer invert optical blur?
+
+The grid sampler initializes the ink and paper planes from cell intensities. If fewer than 24 samples survive the intensity cuts or the estimated levels differ by less than 14, it uses pilot medians instead. This requires at least four usable pilots of each polarity and a paper median at least 14 levels above the ink median.
 
 Let $`z(x,y) \in [-1.8, +1.8]`$ denote the illumination-normalized contrast of cell $`(x,y)`$ relative to the fitted local ink/paper planes $`(b_{\mathrm{est}}, w_{\mathrm{est}})`$, where clean paper has target $`t = +1`$ and clean ink has target $`t = -1`$. Isotropic optical defocus and printer dot gain couple each cell to its four cardinal neighbors $`\mathcal{N}_4(x,y)`$:
 

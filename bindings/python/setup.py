@@ -111,7 +111,7 @@ def find_bobcat_root(caracal_root: Path, clone_fallback_dir: Path | None = None)
         p = Path(env_dir).resolve()
         if _is_complete_bobcat(p):
             return p
-        raise RuntimeError(f"CARACAL_BOBCAT_DIR={p} must point to the unified Bobcat 1.0 source tree")
+        raise RuntimeError(f"CARACAL_BOBCAT_DIR={p} must point to the unified Bobcat 2.0.0 source tree")
     for cand in (
         caracal_root / "_bobcat",
         HERE / "_csrc" / "_bobcat",
@@ -121,7 +121,7 @@ def find_bobcat_root(caracal_root: Path, clone_fallback_dir: Path | None = None)
         if _is_complete_bobcat(cand):
             return cand.resolve()
     if clone_fallback_dir is not None:
-        revision = "af0def745952f8d78749e7dffb184d1efdc423eb"
+        revision = "8a5f8ccc7208289f8b54ed353759292c1b8ce47e"
         dest = clone_fallback_dir / f"bobcat_{revision}"
         if not _is_complete_bobcat(dest):
             subprocess.run(["git", "init", "-q", str(dest)], check=True)
@@ -130,7 +130,7 @@ def find_bobcat_root(caracal_root: Path, clone_fallback_dir: Path | None = None)
             subprocess.run(["git", "checkout", "--detach", "FETCH_HEAD"], cwd=dest, check=True)
         return dest.resolve()
     raise RuntimeError(
-        "Could not locate Bobcat 1.0 sources; set CARACAL_BOBCAT_DIR or place ../bobcat alongside caracal."
+        "Could not locate Bobcat 2.0.0 sources; set CARACAL_BOBCAT_DIR or place ../bobcat alongside caracal."
     )
 
 
@@ -214,8 +214,7 @@ class CaracalBuildExt(build_ext):
                         cl_exe,
                         *common_cl,
                         "/UNDEBUG", "/DBOBCAT_BUILDING",
-                        "/DBOBCAT_ENABLE_REGIME_SHORT=0", "/DBOBCAT_ENABLE_REGIME_TBCC=1",
-                        "/DBOBCAT_ENABLE_REGIME_LDPC=1",
+                        "/DBOBCAT_MAX_BLOCK=2048",
                         f"/I{bobcat_root / 'src' / 'fec'}",
                         "/c",
                         str(src),
@@ -261,8 +260,7 @@ class CaracalBuildExt(build_ext):
         bc_common = [
             "-UNDEBUG", "-fno-strict-aliasing", "-fno-tree-vectorize", "-fno-tree-slp-vectorize",
             "-DBOBCAT_BUILDING",
-            "-DBOBCAT_ENABLE_REGIME_SHORT=0", "-DBOBCAT_ENABLE_REGIME_TBCC=1",
-            "-DBOBCAT_ENABLE_REGIME_LDPC=1",
+            "-DBOBCAT_MAX_BLOCK=2048",
             "-DBOBCAT_HAS_TU_TARGET_FLAGS=1",
             f"-I{bobcat_root / 'src' / 'fec'}",
         ]

@@ -5,6 +5,40 @@
 #include <utility>
 #include <wasm_simd128.h>
 
+namespace caracal::video {
+template <int N> static void packed_luma(const caracal_image_t &v, uint8_t *dst) {
+  const bool rgb = v.format == CARACAL_PIXFMT_RGB24 || v.format == CARACAL_PIXFMT_RGBA32;
+  const int first = rgb ? 77 : 29, last = rgb ? 29 : 77;
+  // End the second load exactly at the end of the group, even for RGB24.
+  constexpr int s = 16 - 4 * N;
+  for (int y = 0; y < v.height; ++y, dst += v.width) {
+    auto *p = v.data + y * v.stride_bytes;
+    int x = 0;
+    for (; x + 8 <= v.width; x += 8, p += 8 * N) {
+      auto a = wasm_v128_load(p), b = wasm_v128_load(p + 8 * N - 16);
+      // Collect each channel in the low eight bytes, ignoring alpha.
+      auto c0 = wasm_i8x16_shuffle(a,b,0,N,2*N,3*N,16+s,16+s+N,16+s+2*N,32-N, 0,0,0,0,0,0,0,0);
+      auto c1 = wasm_i8x16_shuffle(a,b,1,N+1,2*N+1,3*N+1,17+s,17+s+N,17+s+2*N,33-N, 0,0,0,0,0,0,0,0);
+      auto c2 = wasm_i8x16_shuffle(a,b,2,N+2,2*N+2,3*N+2,18+s,18+s+N,18+s+2*N,34-N, 0,0,0,0,0,0,0,0);
+      auto sum = wasm_i16x8_add(wasm_u16x8_extmul_low_u8x16(c0, wasm_i8x16_splat(first)),
+                                wasm_u16x8_extmul_low_u8x16(c2, wasm_i8x16_splat(last)));
+      sum = wasm_i16x8_add(sum, wasm_u16x8_extmul_low_u8x16(c1, wasm_u8x16_splat(150)));
+      auto gray = wasm_u16x8_shr(wasm_i16x8_add(sum, wasm_i16x8_splat(128)), 8);
+      wasm_v128_store64_lane(dst + x, wasm_u8x16_narrow_i16x8(gray, gray), 0);
+    }
+    for (; x < v.width; ++x, p += N)
+      dst[x] = uint8_t((first * p[0] + 150 * p[1] + last * p[2] + 128) >> 8);
+  }
+}
+
+void luma_wasm_simd128(const caracal_image_t &v, uint8_t *dst) {
+  if (v.format == CARACAL_PIXFMT_RGB24 || v.format == CARACAL_PIXFMT_BGR24)
+    packed_luma<3>(v, dst);
+  else
+    packed_luma<4>(v, dst);
+}
+} // namespace caracal::video
+
 namespace caracal {
 namespace {
 // 8 precomputed 8-lane Walsh rows (128 B in .rodata; coset signs pre-applied to yq = t + 4032!)

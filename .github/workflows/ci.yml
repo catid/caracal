@@ -23,6 +23,8 @@ jobs:
       - run: |
           export LD_LIBRARY_PATH="$PWD/build" CARACAL_LIB_DIR="$PWD/build" CARACAL_LIBRARY="$PWD/build/libcaracal.so"
           PYTHONPATH=bindings/python python3 -m unittest discover -s bindings/python/tests
+          rustup toolchain install 1.77.0 --profile minimal
+          cargo +1.77.0 test --offline --workspace --manifest-path bindings/rust/Cargo.toml
           cargo test --offline --manifest-path bindings/rust/Cargo.toml
           export CGO_LDFLAGS="-L$PWD/build"
           cd bindings/go && go test ./...
@@ -37,7 +39,10 @@ jobs:
       - run: cmake --build build --config Release --parallel 4
       - run: ctest --test-dir build -C Release --output-on-failure
       - if: runner.os == 'macOS'
-        run: swift build -c release
+        run: |
+          export CARACAL_BOBCAT_DIR="$PWD/build/_deps/bobcat-src"
+          git -C "$CARACAL_BOBCAT_DIR" apply "$PWD/cmake/bobcat-swiftpm.patch"
+          swift test -c release
   wasm:
     runs-on: ubuntu-24.04
     steps:

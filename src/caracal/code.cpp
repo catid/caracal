@@ -53,7 +53,9 @@ namespace {
   return (uint64_t(edx) << 32) | eax;
 }
 constexpr unsigned kCapAvx2 = 1u;
+#if defined(__x86_64__)
 constexpr unsigned kCapAvx512 = 2u;
+#endif
 inline unsigned compute_x86_simd_caps() {
 #if defined(__GLIBC__) && (defined(__GNUC__) || defined(__clang__))
   unsigned caps = __builtin_cpu_supports("avx2") ? kCapAvx2 : 0u;

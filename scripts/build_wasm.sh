@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build freestanding 0-import WebAssembly SIMD128 & Scalar modules for the unified CARACAL_1.0 C API.
-# Zero sysroot archives or host imports are linked; cmake/wasm_runtime.c supplies bounded libm/mem primitives.
+# Zero sysroot archives or host imports are linked; Bobcat supplies bulk memory and cmake/wasm_runtime.c provides math.
 # Set WASM_RELAXED_SIMD=ON for an additional *_relaxed_simd128.wasm.
 set -euo pipefail
 
@@ -15,7 +15,7 @@ if [[ -z "$BOBCAT_DIR" ]]; then
     "bindings/python/_csrc/_bobcat" \
     "../bobcat" \
     "build/_deps/bobcat-src" \
-    "$out/_bobcat_af0def7"; do
+    "$out/_bobcat_8a5f8cc"; do
     if [[ -f "$cand/include/bobcat/bobcat.h" && -f "$cand/src/fec/detail/fec_unified.inl" ]]; then
       BOBCAT_DIR="$cand"
       break
@@ -23,13 +23,13 @@ if [[ -z "$BOBCAT_DIR" ]]; then
   done
 fi
 if [[ -z "$BOBCAT_DIR" ]]; then
-  BOBCAT_DIR="$out/_bobcat_af0def7"
+  BOBCAT_DIR="$out/_bobcat_8a5f8cc"
   git init -q "$BOBCAT_DIR"
-  git -C "$BOBCAT_DIR" fetch --depth 1 https://github.com/catid/bobcat.git af0def745952f8d78749e7dffb184d1efdc423eb
+  git -C "$BOBCAT_DIR" fetch --depth 1 https://github.com/catid/bobcat.git 8a5f8ccc7208289f8b54ed353759292c1b8ce47e
   git -C "$BOBCAT_DIR" checkout -q --detach FETCH_HEAD
 fi
 if [[ ! -f "$BOBCAT_DIR/include/bobcat/bobcat.h" || ! -f "$BOBCAT_DIR/src/fec/detail/fec_unified.inl" ]]; then
-  echo "ERROR: Bobcat 1.0 source directory invalid: $BOBCAT_DIR" >&2
+  echo "ERROR: Bobcat 2.0.0 source directory invalid: $BOBCAT_DIR" >&2
   exit 1
 fi
 
@@ -93,7 +93,7 @@ compile_variant() {
   local pids=() pid
   local common_cxx=(
     "$CXX_BIN" --target=wasm32 ${RES_ARGS[@]+"${RES_ARGS[@]}"} -D__wasi__
-    -isystem "$CXX_INC" -isystem "$SYS_INC" -Iinclude -I"$BOBCAT_DIR/include"
+    -Iinclude -I"$BOBCAT_DIR/include"
     -std=c++20 -O3 -ffreestanding -fno-exceptions -fno-rtti -fno-lto -fstack-usage -fno-math-errno
     -fvisibility=hidden -fvisibility-inlines-hidden -ffunction-sections -fdata-sections
     -DBOBCAT_STATIC
@@ -113,7 +113,7 @@ compile_variant() {
       extra_fp+=("-ffp-contract=off")
     fi
     local target="${unit#src/caracal/}"
-    "${common_cxx[@]}" ${defs[@]+"${defs[@]}"} ${extra_fp[@]+"${extra_fp[@]}"} \
+    "${common_cxx[@]}" -isystem "$CXX_INC" -isystem "$SYS_INC" ${defs[@]+"${defs[@]}"} ${extra_fp[@]+"${extra_fp[@]}"} \
       "$opts" "$relaxed" -c "$unit" -o "$objdir/${target//\//_}.o" &
     pids+=("$!")
     if (( ${#pids[@]} == 8 )); then
@@ -124,7 +124,7 @@ compile_variant() {
 
   local bc_defs=(
     -I"$BOBCAT_DIR/src/fec" -UNDEBUG -fno-strict-aliasing -fno-tree-vectorize -fno-tree-slp-vectorize
-    -DBOBCAT_ENABLE_REGIME_SHORT=0 -DBOBCAT_ENABLE_REGIME_TBCC=1 -DBOBCAT_ENABLE_REGIME_LDPC=1 -DBOBCAT_HAS_FEC_SCALAR=1
+    -nostdinc++ -nostdlibinc -DBOBCAT_WASM_ONLY -mbulk-memory -DBOBCAT_MAX_BLOCK=2048 -DBOBCAT_HAS_FEC_SCALAR=1
     -DBOBCAT_BUILDING -DBOBCAT_HAS_TU_TARGET_FLAGS=1 -DBOBCAT_HAS_WASM32=1
   )
   if [[ "$mode" != scalar ]]; then
